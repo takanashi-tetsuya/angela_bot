@@ -1,0 +1,23 @@
+[runtime]
+max_retries = 0
+
+# Give the main reply time to finish. Other tasks can share its model while
+# keeping their own latency budgets.
+[runtime.task_timeout_seconds]
+chat = 180
+
+[defaults]
+timeout_seconds = 90
+max_tokens = 2048
+
+# All unlisted generation tasks (including extraction) inherit the chat profile.
+[engines.chat]
+provider = "codex_cli"
+model = "gpt-6.2-sol"
+reasoning_effort = "low"
+
+[engines.embedding]
+provider = "openai"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+model = "baai/bge-m3"

@@ -1,0 +1,27 @@
+# Copy to memory_domains.toml and set SENNMEM_DOMAINS_CONFIG to its path.
+# Paths are relative to this file. No model credentials belong here.
+version = 1
+
+[storage]
+user_database_dir = "../../../data/sennmem/users"
+common_database_path = "../../../data/sennmem/common.sqlite"
+
+[[knowledge_base]]
+id = "stories"
+path = "../../../data/sennmem/knowledge/stories"
+readers = ["*"]
+default = true
+
+[[knowledge_base]]
+id = "science"
+path = "../../../data/sennmem/knowledge/science"
+readers = ["*"]
+default = false
+
+# Optional restricted library. The host supplies the authenticated platform ID.
+# [[knowledge_base]]
+# id = "research"
+# path = "../../../data/sennmem/knowledge/research"
+# readers = ["telegram:123456"]
+# default = false
+# allowed_scopes = ["block-001", "block-002"]

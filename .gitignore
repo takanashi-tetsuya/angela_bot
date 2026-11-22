@@ -1,0 +1,27 @@
+# Private configuration and application state
+.env
+.env.*
+!.env.example
+data/
+logs/
+/cache/
+/.cache/
+plugins/memory/config/model_config.toml
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
+*.pt
+*.pth
+*.safetensors
+
+# Local environments, build output and tooling
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+build/
+dist/

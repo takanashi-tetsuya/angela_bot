@@ -1,0 +1,303 @@
+{
+  "format_version": 1,
+  "index_nodes": [
+    {
+      "id": "idx:collect",
+      "label": "領取樣本",
+      "kind": "action",
+      "source": "example:manual",
+      "scope": "example"
+    },
+    {
+      "id": "idx:equivalent",
+      "label": "領樣",
+      "kind": "action",
+      "scope": "example",
+      "source": "example:manual"
+    },
+    {
+      "id": "idx:opposite",
+      "label": "退還樣本",
+      "kind": "action",
+      "scope": "example",
+      "source": "example:manual"
+    },
+    {
+      "id": "idx:who",
+      "label": "小林",
+      "kind": "person",
+      "scope": "example",
+      "source": "example:manual"
+    },
+    {
+      "id": "idx:when",
+      "label": "週二",
+      "kind": "thing",
+      "scope": "example",
+      "source": "example:manual"
+    },
+    {
+      "id": "idx:why",
+      "label": "避免樣本受熱",
+      "kind": "action",
+      "scope": "example",
+      "source": "example:manual"
+    },
+    {
+      "id": "idx:where",
+      "label": "北站",
+      "kind": "thing",
+      "scope": "example",
+      "source": "example:manual"
+    }
+  ],
+  "exploration_edges": [
+    {
+      "id": "edge:equivalent",
+      "source_id": "idx:collect",
+      "target_id": "idx:equivalent",
+      "relation": "equivalent",
+      "weight": 1.0,
+      "confidence": 1.0,
+      "source": "example:episode:equivalent",
+      "status": "asserted"
+    },
+    {
+      "id": "edge:opposite",
+      "source_id": "idx:collect",
+      "target_id": "idx:opposite",
+      "relation": "opposite",
+      "weight": 1.0,
+      "confidence": 1.0,
+      "source": "example:episode:opposite",
+      "status": "asserted"
+    },
+    {
+      "id": "edge:who",
+      "source_id": "idx:collect",
+      "target_id": "idx:who",
+      "relation": "Who",
+      "weight": 1.0,
+      "confidence": 1.0,
+      "source": "example:episode:who",
+      "status": "asserted"
+    },
+    {
+      "id": "edge:when",
+      "source_id": "idx:collect",
+      "target_id": "idx:when",
+      "relation": "When",
+      "weight": 1.0,
+      "confidence": 1.0,
+      "source": "example:episode:when",
+      "status": "asserted"
+    },
+    {
+      "id": "edge:why",
+      "source_id": "idx:collect",
+      "target_id": "idx:why",
+      "relation": "Why",
+      "weight": 1.0,
+      "confidence": 1.0,
+      "source": "example:episode:why",
+      "status": "asserted"
+    },
+    {
+      "id": "edge:where",
+      "source_id": "idx:collect",
+      "target_id": "idx:where",
+      "relation": "Where",
+      "weight": 1.0,
+      "confidence": 1.0,
+      "source": "example:episode:where",
+      "status": "asserted"
+    }
+  ],
+  "concepts": [
+    {
+      "id": "c:collect",
+      "name": "領取樣本",
+      "source": "example:manual"
+    },
+    {
+      "id": "c:equivalent",
+      "name": "領樣",
+      "source": "example:episode:equivalent"
+    },
+    {
+      "id": "c:opposite",
+      "name": "退還樣本",
+      "source": "example:episode:opposite"
+    },
+    {
+      "id": "c:who",
+      "name": "小林",
+      "source": "example:episode:who"
+    },
+    {
+      "id": "c:when",
+      "name": "週二",
+      "source": "example:episode:when"
+    },
+    {
+      "id": "c:why",
+      "name": "避免樣本受熱",
+      "source": "example:episode:why"
+    },
+    {
+      "id": "c:where",
+      "name": "北站",
+      "source": "example:episode:where"
+    }
+  ],
+  "episodes": [
+    {
+      "id": "ep:equivalent",
+      "summary": "領取樣本也稱為領樣。",
+      "source": "example:episode:equivalent",
+      "source_text": "領取樣本也稱為領樣。這個詞用於本例的樣本交接。樣本由研究站保存。交接需要登記。這是人工編寫的測試資料。",
+      "sentence_count": 5
+    },
+    {
+      "id": "ep:opposite",
+      "summary": "退還樣本代表把樣本交回研究站。",
+      "source": "example:episode:opposite",
+      "source_text": "退還樣本代表把樣本交回研究站。它與領取樣本方向相反。交回時需要登記。研究站會核對編號。這是人工編寫的測試資料。",
+      "sentence_count": 5
+    },
+    {
+      "id": "ep:who",
+      "summary": "小林負責領取樣本。",
+      "source": "example:episode:who",
+      "source_text": "小林負責領取樣本。她帶著交接單到達研究站。站員核對了姓名。小林簽收樣本。這是人工編寫的測試資料。",
+      "sentence_count": 5
+    },
+    {
+      "id": "ep:when",
+      "summary": "樣本預定於週二領取。",
+      "source": "example:episode:when",
+      "source_text": "樣本預定於週二領取。這個時間已寫在交接單上。研究站週二開放。工作人員已排班。這是人工編寫的測試資料。",
+      "sentence_count": 5
+    },
+    {
+      "id": "ep:why",
+      "summary": "樣本應盡快領取以避免受熱。",
+      "source": "example:episode:why",
+      "source_text": "樣本應盡快領取以避免受熱。高溫可能影響樣本。研究站準備了保冷箱。交接後立即冷藏。這是人工編寫的測試資料。",
+      "sentence_count": 5
+    },
+    {
+      "id": "ep:where",
+      "summary": "樣本在北站交接。",
+      "source": "example:episode:where",
+      "source_text": "樣本在北站交接。北站設有領取窗口。小林會到窗口辦理。站員在此核對交接單。這是人工編寫的測試資料。",
+      "sentence_count": 5
+    }
+  ],
+  "associations": [
+    {
+      "id": "assoc:equivalent",
+      "concept_id": "c:equivalent",
+      "episode_id": "ep:equivalent",
+      "weight": 0.8,
+      "confidence": 1.0,
+      "relation": "involves",
+      "source": "example:episode:equivalent",
+      "status": "asserted"
+    },
+    {
+      "id": "assoc:opposite",
+      "concept_id": "c:opposite",
+      "episode_id": "ep:opposite",
+      "weight": 0.8,
+      "confidence": 1.0,
+      "relation": "involves",
+      "source": "example:episode:opposite",
+      "status": "asserted"
+    },
+    {
+      "id": "assoc:who",
+      "concept_id": "c:who",
+      "episode_id": "ep:who",
+      "weight": 0.8,
+      "confidence": 1.0,
+      "relation": "involves",
+      "source": "example:episode:who",
+      "status": "asserted"
+    },
+    {
+      "id": "assoc:when",
+      "concept_id": "c:when",
+      "episode_id": "ep:when",
+      "weight": 0.8,
+      "confidence": 1.0,
+      "relation": "involves",
+      "source": "example:episode:when",
+      "status": "asserted"
+    },
+    {
+      "id": "assoc:why",
+      "concept_id": "c:why",
+      "episode_id": "ep:why",
+      "weight": 0.8,
+      "confidence": 1.0,
+      "relation": "involves",
+      "source": "example:episode:why",
+      "status": "asserted"
+    },
+    {
+      "id": "assoc:where",
+      "concept_id": "c:where",
+      "episode_id": "ep:where",
+      "weight": 0.8,
+      "confidence": 1.0,
+      "relation": "involves",
+      "source": "example:episode:where",
+      "status": "asserted"
+    }
+  ],
+  "hardlinks": [
+    {
+      "id": "hl:collect",
+      "abstract_id": "idx:collect",
+      "target_kind": "concept",
+      "target_id": "c:collect"
+    },
+    {
+      "id": "hl:equivalent",
+      "abstract_id": "idx:equivalent",
+      "target_kind": "concept",
+      "target_id": "c:equivalent"
+    },
+    {
+      "id": "hl:opposite",
+      "abstract_id": "idx:opposite",
+      "target_kind": "concept",
+      "target_id": "c:opposite"
+    },
+    {
+      "id": "hl:who",
+      "abstract_id": "idx:who",
+      "target_kind": "concept",
+      "target_id": "c:who"
+    },
+    {
+      "id": "hl:when",
+      "abstract_id": "idx:when",
+      "target_kind": "concept",
+      "target_id": "c:when"
+    },
+    {
+      "id": "hl:why",
+      "abstract_id": "idx:why",
+      "target_kind": "concept",
+      "target_id": "c:why"
+    },
+    {
+      "id": "hl:where",
+      "abstract_id": "idx:where",
+      "target_kind": "concept",
+      "target_id": "c:where"
+    }
+  ]
+}

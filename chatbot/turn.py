@@ -1,0 +1,38 @@
+"""One incoming message and its authorized recall results."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Awaitable
+
+from chatbot.conversation import ChatTurn
+from chatbot.request_planning import PlannedChatRequest
+from chatbot.web_answer import WebEvidence
+from chatbot.web_terms import TurnNeeds
+from plugin_api.identity import PlatformIdentity
+from plugin_api.memory import RetrievedMemory
+
+
+@dataclass(frozen=True, slots=True)
+class IncomingTurn:
+    identity: PlatformIdentity
+    text: str
+    source_text: str
+    session_key: str
+    allowed_scopes: tuple[str, ...] | None
+    knowledge_bases: tuple[str, ...] | None
+    public_group_context: str
+    web: WebEvidence | None
+    mentioned_web: Awaitable[WebEvidence | None] | None
+    needs: TurnNeeds | None
+
+
+@dataclass(slots=True)
+class RecalledTurn:
+    request: IncomingTurn
+    plan: PlannedChatRequest
+    memory: RetrievedMemory
+    messages: list[ChatTurn]
+    delivery_id: str
+    recorded_at: str | None
+    clarification_of: tuple[str, str] | None
+    timings: dict[str, float]
