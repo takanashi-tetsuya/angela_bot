@@ -105,10 +105,12 @@ def test_readonly_gaze_accepts_only_bound_relative_samples(tmp_path):
     gaze.directory, gaze._kwin, gaze._pid = tmp_path, ":1.42", 321
     def send(sender, pid, x, y):
         return gaze._message(Message(path="/Gaze", interface="org.angela.DesktopGaze", member="Observe",
-            signature="iii", sender=sender, serial=1, body=[pid, x, y]))
+            signature="s", sender=sender, serial=1, body=[f"{pid} {x} {y}"]))
     assert send(":1.43", 321, 0, 0).message_type == MessageType.ERROR
     assert send(":1.42", 322, 0, 0).message_type == MessageType.ERROR
     assert send(":1.42", 321, -32768, 0).message_type == MessageType.ERROR
+    assert send(":1.42", 321, "NaN", 0).message_type == MessageType.ERROR
+    assert send(":1.42", 321, 2, "20 extra").message_type == MessageType.ERROR
     assert not (tmp_path/"sample").exists()
     assert send(":1.42", 321, 2000, -300).message_type == MessageType.METHOD_RETURN
     assert (tmp_path/"sample").read_text() == "1 2000 -300"

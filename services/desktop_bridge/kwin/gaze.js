@@ -4,7 +4,7 @@ const bridge = __BRIDGE_ADDRESS__;
 const appId = "org.angela.Desktop";
 const timer = new QTimer();
 timer.interval = 65;
-let pet = null, pending = false, lastX = null, lastY = null, lastSent = 0;
+let pet = null, lastX = null, lastY = null, lastSent = 0;
 
 function matches(w) {
     return w.pid === godotPid && w.normalWindow && !w.transient && w.managed &&
@@ -12,10 +12,9 @@ function matches(w) {
         /^KWin::XdgToplevelWindow\(/.test(String(w));
 }
 
-workspace.windowRemoved.connect(w => { if (w === pet) timer.stop(); });
+workspace.windowRemoved.connect(w => { if (w === pet) pet = null; });
 
 timer.timeout.connect(() => {
-    if (pending) return;
     if (!pet) {
         const matchesPid = workspace.windowList().filter(matches);
         if (matchesPid.length !== 1) return;
@@ -31,9 +30,9 @@ timer.timeout.connect(() => {
     const y = quantize((cursor.y - frame.y) / frame.height);
     const now = Date.now();
     if (x === lastX && y === lastY && now - lastSent < 1000) return;
-    pending = true;
     lastX = x; lastY = y; lastSent = now;
-    callDBus(bridge, "/Gaze", "org.angela.DesktopGaze", "Observe", godotPid, x, y,
-             function () { pending = false; });
+    // Qt can infer different D-Bus number types for rounded JavaScript coordinates.
+    // Publishing a sample needs no answer. KWin skips reply callbacks on an error.
+    callDBus(bridge, "/Gaze", "org.angela.DesktopGaze", "Observe", [godotPid, x, y].join(" "));
 });
 timer.start();

@@ -20,7 +20,7 @@ Godot 會先提交空白的 Wayland surface，再發佈 app_id。啟動器在私
 
 ## 跨螢幕視線
 
-在 KDE Wayland 上啟動桌寵後，Angela 的頭部與眼睛會跟隨整個桌面上的滑鼠，包括相鄰螢幕。啟動器為這個 Godot 程序載入唯讀的 KWin 腳本，依它自己的視窗位置與尺寸換算滑鼠的相對位置。每個程序的私人暫存通道只保留最新一筆量化結果，結束時會卸載腳本、刪除通道。視線在本機計算，由 Godot 依角色頭部骨骼的位置平滑轉動。使用 `--no-screen-gaze` 可切回視窗內追蹤。在其他桌面環境也會沿用視窗內追蹤。[KWin 視線腳本](../services/desktop_bridge/kwin/gaze.js) · [雙螢幕實測](../tests/integration/test_kwin_gaze.py)
+在 KDE Wayland 上啟動桌寵後，Angela 的頭部與眼睛會跟隨整個桌面上的滑鼠，包括相鄰螢幕。啟動器為這個 Godot 程序載入唯讀的 KWin 腳本，依它自己的視窗位置與尺寸換算滑鼠的相對位置。每個程序的私人暫存通道只保留最新一筆量化結果，結束時會卸載腳本、刪除通道。KWin 使用固定格式傳送相對座標，每次取樣可獨立送出，單筆傳送錯誤後，下一次取樣仍會更新視線。視線在本機計算，由 Godot 依角色頭部骨骼的位置平滑轉動。使用 `--no-screen-gaze` 可切回視窗內追蹤。在其他桌面環境也會沿用視窗內追蹤。[KWin 視線腳本](../services/desktop_bridge/kwin/gaze.js) · [雙螢幕實測](../tests/integration/test_kwin_gaze.py)
 
 ## 角色與測試指令
 

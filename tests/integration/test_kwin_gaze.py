@@ -16,7 +16,19 @@ ROOT = HERE.parents[1]
 
 def run_launcher():
     from apps.desktop import launcher
+    from dbus_next import Message
+    from services.desktop_bridge import GazeBridge
     original = launcher._run_godot
+    handle_message = GazeBridge._message
+    rejected = False
+
+    def reject_first_sample(bridge, msg):
+        nonlocal rejected
+        if not rejected and msg.sender == bridge._kwin and msg.path == "/Gaze" and msg.member == "Observe":
+            rejected = True
+            print("Rejected one isolated test sample", flush=True)
+            return Message.new_error(msg, "org.angela.Invalid", "Injected transient rejection")
+        return handle_message(bridge, msg)
 
     async def observe(executable, args, env, on_started=None):
         if "--display-driver" in args:
@@ -24,6 +36,7 @@ def run_launcher():
         return await original(executable, args, env, on_started)
 
     launcher._run_godot = observe
+    GazeBridge._message = reject_first_sample
     raise SystemExit(launcher.main(["--standalone", "--kwin-movement", *sys.argv[2:]]))
 
 
@@ -55,6 +68,10 @@ def session(work):
             raise AssertionError(log_path.read_text()[-2500:])
 
         wait_for(lambda: any(d.joinpath("sample").exists() for d in runtime.glob("angela-gaze-*")))
+        assert "Rejected one isolated test sample" in log_path.read_text()
+        sample, = runtime.glob("angela-gaze-*/sample")
+        initial = int(sample.read_text().split()[0])
+        wait_for(lambda: int(sample.read_text().split()[0]) >= initial + 2)
         channels = list(runtime.glob("angela-gaze-*")) + list(runtime.glob("angela-motion-*"))
         assert len(channels) == 2
 
