@@ -1,4 +1,4 @@
-extends SubViewportContainer
+extends TextureRect
 
 signal speaking_changed
 
@@ -6,6 +6,7 @@ const Model = preload("res://scripts/AvatarModel.gd")
 const LocalPose = preload("res://scripts/LocalPose.gd")
 const SuitLights = preload("res://scripts/SuitLights.gd")
 const PLACEHOLDER := "res://assets/characters/placeholder/observatory.glb"
+const RENDER_SAMPLES_PER_PIXEL := 1.5
 const STATE_ACTION := {"idle": "idle", "thinking": "think", "working": "work", "speaking": "speak"}
 
 @onready var motion = $World/Stage/Motion
@@ -23,6 +24,10 @@ var _window_walking := false
 
 
 func _ready() -> void:
+	texture = $World.get_texture()
+	resized.connect(_resize_render_target)
+	get_viewport().size_changed.connect(_resize_render_target)
+	_resize_render_target()
 	var path := OS.get_environment("ANGELA_AVATAR_PATH")
 	if path.is_empty():
 		path = PLACEHOLDER
@@ -52,6 +57,14 @@ func _ready() -> void:
 			set_action(argument.trim_prefix("--action="))
 		elif argument.begins_with("--emotion="):
 			face.set_emotion(argument.trim_prefix("--emotion="))
+
+
+func _resize_render_target() -> void:
+	# Use the drawable's pixel scale, including fractional Wayland scaling.
+	# TextureRect downsamples the result into the existing logical avatar rectangle.
+	var to_pixels := get_viewport().get_final_transform() * get_global_transform_with_canvas()
+	var samples := (size * to_pixels.get_scale().abs() * RENDER_SAMPLES_PER_PIXEL).ceil()
+	$World.size = Vector2i(samples).max(Vector2i(2, 2))
 
 
 func _process(_delta: float) -> void:

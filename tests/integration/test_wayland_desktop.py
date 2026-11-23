@@ -114,6 +114,9 @@ def test_native_wayland_desktop():
         assert sample["backend"].lower() == "wayland" and sorted(sample["screens"]) == [1, 2], sample
         assert sample["borderless"] and sample["transparent"], sample
         assert sample["avatar_corner_alpha"] == sample["window_corner_alpha"] == 0, sample
+        assert sample["avatar_render_size"] == pytest.approx(
+            [n * 1.5 for n in sample["avatar_drawable_size"]], abs=1)
+        assert sample["avatar_msaa"] == 1  # Godot's MSAA_2X
         assert sample["placeholder"].endswith("/placeholder/observatory.glb") and sample["opaque_samples"] > 50, sample
 
 

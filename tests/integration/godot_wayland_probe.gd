@@ -20,6 +20,8 @@ func _measure() -> void:
 				return
 	var view: SubViewport = main.get_node("Avatar/World")
 	var avatar := view.get_texture().get_image()
+	var control: Control = main.get_node("Avatar")
+	var displayed_pixels := control.size * control.get_viewport_transform().get_scale()
 	var opaque := 0
 	for y in range(0, avatar.get_height(), 4):
 		for x in range(0, avatar.get_width(), 4):
@@ -32,6 +34,9 @@ func _measure() -> void:
 		"backend": DisplayServer.get_name(),
 		"screens": scales,
 		"placeholder": main.get_node("Avatar").model_path,
+		"avatar_drawable_size": [displayed_pixels.x, displayed_pixels.y],
+		"avatar_render_size": [avatar.get_width(), avatar.get_height()],
+		"avatar_msaa": view.msaa_3d,
 		"transparent": root.transparent,
 		"borderless": root.borderless,
 		"window_corner_alpha": window_image.get_pixel(0, 0).a,
