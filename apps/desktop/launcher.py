@@ -13,7 +13,6 @@ import sys
 import tempfile
 
 from packages.protocol.contracts.paths import application_home
-from services.core.agent import DesktopAgent
 
 
 def find_godot(configured: str | None = None) -> str | None:
@@ -83,7 +82,11 @@ async def launch(executable: str, options: argparse.Namespace) -> int:
         for name in ("scenes", "scripts", "shaders", "addons", "assets"):
             if (source / name).is_dir():
                 shutil.copytree(source / name, project / name)
-        if sys.platform.startswith("linux") and not options.headless:
+        if options.playground:
+            shutil.copytree(source / "playground", project / "playground")
+            shutil.copy2(source / "playground/window.override.cfg", project / "override.cfg")
+            env.pop("ANGELA_WAYLAND_INPUT_REQUIRED", None)
+        elif sys.platform.startswith("linux") and not options.headless:
             from .wayland_input import prepare_input_region
             prepare_input_region(executable, project)
         base = ["--path", str(project)]
@@ -95,13 +98,16 @@ async def launch(executable: str, options: argparse.Namespace) -> int:
             args.append("--headless")
         elif sys.platform.startswith("linux"):
             env.pop("DISPLAY", None)
-            # Negotiate the borderless surface directly with KWin from the first frame.
-            env["GODOT_WAYLAND_DISABLE_LIBDECOR"] = "1"
-            env["ANGELA_WAYLAND_INPUT_REQUIRED"] = "1"
             args.extend(["--display-driver", "wayland"])
-            executable = str(materialize_wayland_engine(executable, project))
+            if not options.playground:
+                # Negotiate the borderless surface directly with KWin from the first frame.
+                env["GODOT_WAYLAND_DISABLE_LIBDECOR"] = "1"
+                env["ANGELA_WAYLAND_INPUT_REQUIRED"] = "1"
+                executable = str(materialize_wayland_engine(executable, project))
         if options.quit_after:
             args.extend(["--quit-after", str(options.quit_after)])
+        if options.playground:
+            return await _run_godot(executable, [*args, "--audio-driver", "Dummy"], env)
         preview = [f"--{key}={value}" for key, value in
                    (("action", options.action), ("emotion", options.emotion)) if value]
         if preview:
@@ -109,6 +115,8 @@ async def launch(executable: str, options: argparse.Namespace) -> int:
 
         async with AsyncExitStack() as stack:
             if not options.standalone:
+                from services.core.agent import DesktopAgent
+
                 token = secrets.token_urlsafe(32)
                 agent = DesktopAgent(token, mock=options.mock)
                 stack.push_async_callback(agent.close)
@@ -147,6 +155,7 @@ def main(argv=None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--mock", action="store_true", help="use the local deterministic WebSocket mock")
     mode.add_argument("--standalone", action="store_true", help="run without a chat server")
+    mode.add_argument("--playground", action="store_true", help="open the offline 3D animation workbench")
     parser.add_argument("--avatar", default=os.environ.get("ANGELA_AVATAR_PATH"), help="private VRM 1.0 or GLB file")
     parser.add_argument("--action", metavar="BASE_ID", help="initial standalone base pose from the motion library")
     parser.add_argument("--emotion", choices=("neutral", "happy", "sad", "angry", "surprised", "confused"),
@@ -166,6 +175,8 @@ def main(argv=None) -> int:
         parser.error("--quit-after must be positive")
     if (options.action or options.emotion) and not options.standalone:
         parser.error("use --standalone with --action or --emotion")
+    if options.playground and options.kwin_movement:
+        parser.error("--kwin-movement requires the desktop pet")
     executable = find_godot(options.godot)
     if not executable:
         parser.exit(1, "Install Godot 4.7.2 or specify its executable with --godot.\n")

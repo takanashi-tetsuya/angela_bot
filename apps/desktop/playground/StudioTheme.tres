@@ -1,0 +1,82 @@
+[gd_resource type="Theme" load_steps=9 format=3]
+
+[sub_resource type="SystemFont" id="Interface"]
+font_names = PackedStringArray("Inter", "Noto Sans CJK TC", "Noto Sans TC", "Microsoft JhengHei")
+
+[sub_resource type="StyleBoxFlat" id="Surface"]
+bg_color = Color(0.118, 0.149, 0.18, 1)
+content_margin_left = 2.0
+content_margin_right = 2.0
+content_margin_top = 2.0
+content_margin_bottom = 2.0
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_left = 6
+corner_radius_bottom_right = 6
+
+[sub_resource type="StyleBoxFlat" id="Button"]
+bg_color = Color(0.19, 0.23, 0.27, 1)
+content_margin_left = 11.0
+content_margin_right = 11.0
+content_margin_top = 4.0
+content_margin_bottom = 4.0
+corner_radius_top_left = 5
+corner_radius_top_right = 5
+corner_radius_bottom_left = 5
+corner_radius_bottom_right = 5
+
+[sub_resource type="StyleBoxFlat" id="Hover"]
+bg_color = Color(0.22, 0.31, 0.34, 1)
+content_margin_left = 11.0
+content_margin_right = 11.0
+content_margin_top = 4.0
+content_margin_bottom = 4.0
+corner_radius_top_left = 5
+corner_radius_top_right = 5
+corner_radius_bottom_left = 5
+corner_radius_bottom_right = 5
+
+[sub_resource type="StyleBoxFlat" id="Selected"]
+bg_color = Color(0.17, 0.36, 0.34, 1)
+content_margin_left = 13.0
+content_margin_right = 13.0
+content_margin_top = 4.0
+content_margin_bottom = 4.0
+corner_radius_top_left = 5
+corner_radius_top_right = 5
+corner_radius_bottom_left = 5
+corner_radius_bottom_right = 5
+
+[sub_resource type="StyleBoxFlat" id="Rail"]
+bg_color = Color(0.27, 0.32, 0.35, 1)
+content_margin_top = 2.0
+content_margin_bottom = 2.0
+
+[sub_resource type="StyleBoxFlat" id="Fill"]
+bg_color = Color(0.42, 0.77, 0.71, 1)
+content_margin_top = 2.0
+content_margin_bottom = 2.0
+
+[sub_resource type="StyleBoxLine" id="Divider"]
+color = Color(0.25, 0.29, 0.33, 1)
+
+[resource]
+default_font = SubResource("Interface")
+default_font_size = 14
+Label/colors/font_color = Color(0.91, 0.94, 0.95, 1)
+Button/styles/normal = SubResource("Button")
+Button/styles/hover = SubResource("Hover")
+Button/styles/pressed = SubResource("Selected")
+OptionButton/styles/normal = SubResource("Button")
+OptionButton/styles/hover = SubResource("Hover")
+OptionButton/styles/pressed = SubResource("Selected")
+PanelContainer/styles/panel = SubResource("Surface")
+TabContainer/styles/panel = SubResource("Surface")
+TabContainer/styles/tab_unselected = SubResource("Button")
+TabContainer/styles/tab_hovered = SubResource("Hover")
+TabContainer/styles/tab_selected = SubResource("Selected")
+TabContainer/constants/side_margin = 0
+HSlider/styles/slider = SubResource("Rail")
+HSlider/styles/grabber_area = SubResource("Fill")
+HSlider/styles/grabber_area_highlight = SubResource("Fill")
+HSeparator/styles/separator = SubResource("Divider")

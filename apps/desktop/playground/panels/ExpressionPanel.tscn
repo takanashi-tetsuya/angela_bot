@@ -1,0 +1,84 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://playground/panels/ExpressionPanel.gd" id="1"]
+
+[node name="ExpressionPanel" type="ScrollContainer"]
+horizontal_scroll_mode = 0
+script = ExtResource("1")
+
+[node name="Margin" type="MarginContainer" parent="."]
+size_flags_horizontal = 3
+theme_override_constants/margin_left = 14
+theme_override_constants/margin_top = 12
+theme_override_constants/margin_right = 14
+theme_override_constants/margin_bottom = 16
+
+[node name="Controls" type="VBoxContainer" parent="Margin"]
+theme_override_constants/separation = 10
+
+[node name="MoodTitle" type="Label" parent="Margin/Controls"]
+text = "主表情"
+
+[node name="Mood" type="OptionButton" parent="Margin/Controls"]
+unique_name_in_owner = true
+fit_to_longest_item = false
+clip_text = true
+
+[node name="StrengthRow" type="HBoxContainer" parent="Margin/Controls"]
+
+[node name="Label" type="Label" parent="Margin/Controls/StrengthRow"]
+size_flags_horizontal = 3
+text = "表情強度"
+
+[node name="IntensityValue" type="Label" parent="Margin/Controls/StrengthRow"]
+unique_name_in_owner = true
+text = "—"
+
+[node name="Intensity" type="HSlider" parent="Margin/Controls"]
+unique_name_in_owner = true
+max_value = 1.0
+step = 0.01
+
+[node name="Divider" type="HSeparator" parent="Margin/Controls"]
+
+[node name="ShapeRow" type="HBoxContainer" parent="Margin/Controls"]
+
+[node name="Label" type="Label" parent="Margin/Controls/ShapeRow"]
+size_flags_horizontal = 3
+text = "模型形變 · Blend Shapes"
+
+[node name="ShapeCount" type="Label" parent="Margin/Controls/ShapeRow"]
+unique_name_in_owner = true
+
+[node name="Shape" type="OptionButton" parent="Margin/Controls"]
+unique_name_in_owner = true
+fit_to_longest_item = false
+clip_text = true
+
+[node name="MeshName" type="Label" parent="Margin/Controls"]
+unique_name_in_owner = true
+text_overrun_behavior = 3
+
+[node name="RawRow" type="HBoxContainer" parent="Margin/Controls"]
+
+[node name="Override" type="CheckBox" parent="Margin/Controls/RawRow"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+text = "手動控制此形變"
+
+[node name="RawValue" type="Label" parent="Margin/Controls/RawRow"]
+unique_name_in_owner = true
+text = "0.00"
+
+[node name="RawWeight" type="HSlider" parent="Margin/Controls"]
+unique_name_in_owner = true
+max_value = 1.0
+step = 0.01
+
+[node name="Takeover" type="Label" parent="Margin/Controls"]
+text = "手動值會接管該形變的眨眼、口型或表情。若情緒綁定互斥，最後調整的形變優先。"
+autowrap_mode = 3
+
+[node name="Clear" type="Button" parent="Margin/Controls"]
+unique_name_in_owner = true
+text = "清除全部手動權重"

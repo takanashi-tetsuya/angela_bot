@@ -2,6 +2,7 @@ extends RefCounted
 ## One filtered OneShot lane. Finish the outgoing fade before changing its mask or clip.
 
 var playing := ""
+var strength := 1.0
 var suspended: Array[Dictionary] = []
 var _pending := ""
 var _tree: AnimationTree
@@ -10,6 +11,8 @@ var _clip: AnimationNodeAnimation
 var _shot: AnimationNodeOneShot
 var _prefix: String
 var _paths: Array[NodePath] = []
+var _entry_position := 0.0
+var _release_level := 1.0
 
 
 func setup(name: String, tree: AnimationTree, graph: AnimationNodeBlendTree, catalog, input: String) -> String:
@@ -29,13 +32,15 @@ func setup(name: String, tree: AnimationTree, graph: AnimationNodeBlendTree, cat
 	return name + "Shot"
 
 
-func request(id: String) -> bool:
+func accepts(id: String) -> bool:
+	var incumbent := _pending if not _pending.is_empty() else playing
+	return incumbent.is_empty() or _catalog.entries[id].priority > _catalog.entries[incumbent].priority
+
+
+func request(id: String) -> void:
 	if playing.is_empty():
 		_start(id, 0.0)
-		return true
-	var incumbent: String = _pending if not _pending.is_empty() else playing
-	if _catalog.entries[id].priority <= _catalog.entries[incumbent].priority:
-		return false
+		return
 	if _pending.is_empty():
 		# Capture the outgoing clip's phase, before the compositor fades it away.
 		var position := float(_tree.get(_prefix + "Clip/current_position"))
@@ -43,7 +48,6 @@ func request(id: String) -> bool:
 			suspended.append({"id":playing, "position":position})
 		_fade_out()
 	_pending = id
-	return true
 
 
 func _start(id: String, position: float) -> void:
@@ -56,10 +60,15 @@ func _start(id: String, position: float) -> void:
 			var path: NodePath = _catalog.tracks_by_role[role]
 			_shot.set_filter_path(path, true)
 			_paths.append(path)
-	_shot.fadein_time = spec.fade
 	_shot.fadeout_time = spec.fade
 	_clip.animation = id
 	playing = id
+	_entry_position = position
+	_release_level = 1.0
+	# Godot evaluates OneShot's fade curve directly as the filtered track weight.
+	# Span the whole take so its hold can also have a user-adjustable weight.
+	_shot.fadein_time = spec.duration - position + spec.fade
+	_update_curves()
 	_tree.set(_prefix + "Seek/seek_request", position)
 	_tree.set(_prefix + "Shot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 
@@ -69,7 +78,8 @@ func update(base: String) -> void:
 		return
 	if _tree.get(_prefix + "Shot/request") != AnimationNodeOneShot.ONE_SHOT_REQUEST_NONE:
 		return
-	if _tree.get(_prefix + "Shot/internal_active"):
+	# "active" includes the outgoing fade. Replacing its mask earlier would pop.
+	if _tree.get(_prefix + "Shot/active"):
 		return
 	playing = ""
 	if not _pending.is_empty():
@@ -113,17 +123,56 @@ func cancel() -> void:
 
 
 func _fade_out() -> void:
+	if _tree.get(_prefix + "Shot/active") and not _tree.get(_prefix + "Shot/internal_active"):
+		return
+	_release_level = _envelope_at(float(_tree.get(_prefix + "Clip/current_position")))
+	_update_release_curve()
 	_tree.set(_prefix + "Shot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
 
 
+func set_strength(value: float) -> void:
+	strength = value
+	if not playing.is_empty():
+		_update_curves()
+
+
+func _envelope_at(position: float) -> float:
+	var spec = _catalog.entries[playing]
+	return clampf(minf(position - _entry_position, spec.duration - position) / spec.fade, 0.0, 1.0)
+
+
+func _update_curves() -> void:
+	var spec = _catalog.entries[playing]
+	var remaining: float = spec.duration - _entry_position
+	var ramp: float = minf(spec.fade, remaining / 2.0)
+	var curve := Curve.new()
+	var peak := strength * _envelope_at(_entry_position + ramp)
+	_add_linear_point(curve, 0.0, 0.0)
+	_add_linear_point(curve, ramp / _shot.fadein_time, peak)
+	if remaining > 2.0 * ramp:
+		_add_linear_point(curve, (remaining - ramp) / _shot.fadein_time, peak)
+	_add_linear_point(curve, remaining / _shot.fadein_time, 0.0)
+	_shot.fadein_curve = curve
+	_update_release_curve()
+
+
+func _update_release_curve() -> void:
+	var curve := Curve.new()
+	# Godot samples fade-out as 1 - curve(1 - remaining / duration).
+	_add_linear_point(curve, 0.0, 1.0 - strength * _release_level)
+	_add_linear_point(curve, 1.0, 1.0)
+	_shot.fadeout_curve = curve
+
+
+func _add_linear_point(curve: Curve, time: float, gain: float) -> void:
+	curve.add_point(Vector2(time, gain), 0.0, 0.0, Curve.TANGENT_LINEAR, Curve.TANGENT_LINEAR)
+
+
 func weight() -> float:
-	if playing.is_empty() or not _tree.get(_prefix + "Shot/internal_active"):
+	if playing.is_empty() or not _tree.get(_prefix + "Shot/active"):
 		return 0.0
-	var fade_in: float = _tree.get(_prefix + "Shot/fade_in_remaining")
-	var fade_out: float = _tree.get(_prefix + "Shot/fade_out_remaining")
-	var position: float = _tree.get(_prefix + "Clip/current_position")
-	var length: float = _catalog.entries[playing].duration
-	var gain := 1.0 - maxf(0.0, fade_in) / _shot.fadein_time
-	if fade_out >= 0.0 and not _tree.get(_prefix + "Shot/active"):
-		gain = minf(gain, fade_out / _shot.fadeout_time)
-	return clampf(minf(gain, (length - position) / _shot.fadeout_time), 0.0, 1.0)
+	if not _tree.get(_prefix + "Shot/internal_active"):
+		var remaining: float = _tree.get(_prefix + "Shot/fade_out_remaining")
+		return strength * _release_level * clampf(remaining / _shot.fadeout_time, 0.0, 1.0)
+	var remaining: float = _tree.get(_prefix + "Shot/fade_in_remaining")
+	return _shot.fadein_curve.sample(1.0 - remaining / _shot.fadein_time)

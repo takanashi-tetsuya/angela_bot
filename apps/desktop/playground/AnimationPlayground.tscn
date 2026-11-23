@@ -1,0 +1,117 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://playground/AnimationPlayground.gd" id="1"]
+[ext_resource type="Theme" path="res://playground/StudioTheme.tres" id="2"]
+[ext_resource type="Script" path="res://playground/StageView.gd" id="3"]
+[ext_resource type="PackedScene" path="res://scenes/Avatar.tscn" id="4"]
+
+[sub_resource type="Gradient" id="BackdropGradient"]
+offsets = PackedFloat32Array(0, 0.6, 1)
+colors = PackedColorArray(0.18,0.24,0.29,1, 0.145,0.19,0.23,1, 0.115,0.16,0.19,1)
+
+[sub_resource type="GradientTexture2D" id="Backdrop"]
+gradient = SubResource("BackdropGradient")
+fill_from = Vector2(0.4, 0.1)
+fill_to = Vector2(0.5, 1)
+
+[node name="AnimationPlayground" type="Control"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+theme = ExtResource("2")
+script = ExtResource("1")
+
+[node name="Background" type="ColorRect" parent="."]
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+color = Color(0.075, 0.095, 0.115, 1)
+
+[node name="Page" type="VBoxContainer" parent="."]
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 18.0
+offset_top = 12.0
+offset_right = -18.0
+offset_bottom = -12.0
+theme_override_constants/separation = 10
+
+[node name="Header" type="HBoxContainer" parent="Page"]
+theme_override_constants/separation = 12
+
+[node name="Title" type="Label" parent="Page/Header"]
+text = "Animation Playground"
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 24
+
+[node name="Rig" type="Label" parent="Page/Header"]
+size_flags_horizontal = 3
+horizontal_alignment = 2
+unique_name_in_owner = true
+theme_override_colors/font_color = Color(0.62, 0.79, 0.79, 1)
+text_overrun_behavior = 3
+
+[node name="Workspace" type="HSplitContainer" parent="Page"]
+size_flags_vertical = 3
+dragging_enabled = true
+
+[node name="Preview" type="VBoxContainer" parent="Page/Workspace"]
+size_flags_horizontal = 3
+custom_minimum_size = Vector2(250, 0)
+theme_override_constants/separation = 8
+
+[node name="StageView" type="Control" parent="Page/Workspace/Preview"]
+unique_name_in_owner = true
+size_flags_vertical = 3
+clip_contents = true
+script = ExtResource("3")
+
+[node name="Backdrop" type="TextureRect" parent="Page/Workspace/Preview/StageView"]
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+texture = SubResource("Backdrop")
+expand_mode = 1
+
+[node name="Avatar" parent="Page/Workspace/Preview/StageView" instance=ExtResource("4")]
+unique_name_in_owner = true
+offset_right = 350.0
+offset_bottom = 288.0
+
+[node name="Fps" type="Label" parent="Page/Workspace/Preview/StageView"]
+unique_name_in_owner = true
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -92.0
+offset_right = -12.0
+offset_top = 8.0
+horizontal_alignment = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 12
+theme_override_colors/font_color = Color(0.73, 0.82, 0.84, 1)
+
+[node name="ViewControls" type="HBoxContainer" parent="Page/Workspace/Preview"]
+unique_name_in_owner = true
+theme_override_constants/separation = 8
+
+[node name="ViewLabel" type="Label" parent="Page/Workspace/Preview/ViewControls"]
+text = "視角"
+
+[node name="Views" type="OptionButton" parent="Page/Workspace/Preview/ViewControls"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(112, 0)
+accessibility_name = "預覽視角"
+
+[node name="Grid" type="CheckButton" parent="Page/Workspace/Preview/ViewControls"]
+unique_name_in_owner = true
+text = "地面"
+button_pressed = true
+
+[node name="CameraHint" type="Label" parent="Page/Workspace/Preview"]
+text = "左鍵旋轉　·　中鍵平移　·　滾輪縮放"
+theme_override_colors/font_color = Color(0.65, 0.71, 0.75, 1)
+theme_override_font_sizes/font_size = 13
+
+[node name="Inspector" type="TabContainer" parent="Page/Workspace"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(386, 0)
