@@ -102,11 +102,11 @@ func _assert_layers(rig: Dictionary, reference: Dictionary) -> void:
 	assert(snap.weights.upper > 0.9 and snap.weights.head > 0.9)
 	assert(snap.gestures == {"upper":"fixture_hold", "head":"nod"})
 	assert(snap.cooldowns.has("fixture_hold"))
-	# Higher priority preempts at a fade boundary; lower priority cannot preempt.
+	# Capture the outgoing phase before the higher-priority take replaces it.
+	var position_before: float = rig.tree.get("parameters/upperClip/current_position")
 	assert(motion.play_gesture("fixture_urgent"))
 	assert(not motion.play_gesture("palm_up"))
 	assert(motion.snapshot().suspended.upper == ["fixture_hold"])
-	var position_before: float = rig.tree.get("parameters/upperClip/current_position")
 	_step(rig, 10)
 	assert(motion.snapshot().gestures.upper == "fixture_urgent")
 	for i in 90:

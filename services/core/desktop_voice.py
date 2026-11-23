@@ -160,16 +160,17 @@ class DesktopVoice:
                     if duration > audio.MAX_PLAYBACK_SECONDS:
                         await self.bus.publish("voice.playback.done", epoch=self.epoch, truncated=True)
                         return
-                    await self._send_segment(rate, pcm, envelope)
+                    performance = {"text": segment, "emotion": passage.emotion, "intensity": passage.intensity}
+                    await self._send_segment(rate, pcm, envelope, performance)
             await self.bus.publish("voice.playback.done", epoch=self.epoch, truncated=truncated)
         except audio.SynthesisError as exc:
             await self._error(str(exc))
         except (OSError, ValueError, wave.Error, EOFError):
             await self._error("語音合成失敗，請確認本機語音引擎與發音檔。")
 
-    async def _send_segment(self, rate, pcm, envelope):
+    async def _send_segment(self, rate, pcm, envelope, performance):
         await self.bus.publish("voice.playback.begin", epoch=self.epoch, rate=rate,
-                               length=len(pcm), mouth=envelope)
+                               length=len(pcm), mouth=envelope, performance=performance)
         for offset in range(0, len(pcm), audio.CHUNK_BYTES):
             chunk = pcm[offset:offset + audio.CHUNK_BYTES]
             self._ack.clear()

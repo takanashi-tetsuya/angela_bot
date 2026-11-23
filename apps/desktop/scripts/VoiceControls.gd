@@ -39,6 +39,7 @@ func _available(value: bool) -> void:
 	$HandsFree.disabled = not value
 	$Record.disabled = not value
 	if not value:
+		_avatar.voiced_gestures = false
 		var was_listening: bool = $Capture.active
 		$Read.set_pressed_no_signal(false)
 		$HandsFree.set_pressed_no_signal(false)
@@ -69,6 +70,7 @@ func _reset() -> void:
 
 
 func _read_toggled(enabled: bool) -> void:
+	_avatar.voiced_gestures = enabled
 	_epoch += 1
 	if not enabled:
 		$HandsFree.set_pressed_no_signal(false)
@@ -118,6 +120,7 @@ func _start(source: AudioStream = null) -> void:
 
 
 func _start_utterance() -> void:
+	_avatar.voiced_gestures = true
 	# Keep the capture pre-roll when speech interrupts an earlier reply.
 	$Playback.stop()
 	_epoch += 1

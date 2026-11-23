@@ -1,8 +1,11 @@
 extends Control
 
 const MotionPanel = preload("res://playground/panels/MotionPanel.gd")
+const QualityPanel = preload("res://playground/panels/QualityPanel.gd")
 const ExpressionPanel = preload("res://playground/panels/ExpressionPanel.tscn")
 const VIEWS := {"front": "正面・全身", "side": "側面", "back": "背面", "portrait": "上半身", "desktop": "桌寵視角"}
+
+static var _replay_after_reload := {}
 
 var _next_readout := 0.0
 
@@ -51,6 +54,24 @@ func _ready() -> void:
 	face.bind(avatar)
 	%Inspector.set_tab_title(0, "動作")
 	%Inspector.set_tab_title(1, "表情")
+	var quality := QualityPanel.new()
+	quality.name = "QualityPanel"
+	%Inspector.add_child(quality)
+	quality.bind(avatar,%StageView)
+	quality.replay_requested.connect(func(config):
+		# Recreate the real Avatar to reset native spring state, clip arbitration and clocks.
+		# The editor/standalone launcher both make this the current scene.
+		if get_tree().current_scene == self:
+			_replay_after_reload = config
+			get_tree().reload_current_scene.call_deferred()
+		else:
+			quality.replay(config)
+	)
+	%Inspector.set_tab_title(2, "品質")
+	if not _replay_after_reload.is_empty():
+		%Inspector.current_tab = 2
+		quality.replay.call_deferred(_replay_after_reload)
+		_replay_after_reload = {}
 	for id in VIEWS:
 		%Views.add_item(VIEWS[id])
 		%Views.set_item_metadata(%Views.item_count - 1, id)

@@ -59,6 +59,8 @@ class DesktopListener:
 
         async def send(event: Event) -> None:
             if event["type"] != "avatar.behavior" or "avatar.behavior" in features:
+                if "speech.performance" not in features:
+                    event = _legacy_voice(event)
                 await peer.send(encode_message(event))
 
         await self._session(receive, send)
@@ -85,7 +87,7 @@ class DesktopListener:
                 event = {"type": kind, "payload": {"expression": face, "animation": clip, "mouth_open": 0.0}}
             elif kind in {"avatar.behavior", "avatar.action", "avatar.emotion", "speech.start", "speech.end", "tool.request"}:
                 return
-            writer.write(encode_event(event))
+            writer.write(encode_event(_legacy_voice(event)))
             await writer.drain()
 
         try:
@@ -105,6 +107,12 @@ class DesktopListener:
             task.cancel()
         await asyncio.gather(*clients, return_exceptions=True)
         await server.wait_closed()
+
+
+def _legacy_voice(event: Event) -> Event:
+    if event["type"] == "voice.playback.begin" and "performance" in event["payload"]:
+        return {**event, "payload": {k: v for k, v in event["payload"].items() if k != "performance"}}
+    return event
 
 
 def _local_endpoint(peer, request):

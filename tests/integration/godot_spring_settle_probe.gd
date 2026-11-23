@@ -1,7 +1,7 @@
 extends SceneTree
 ## Compare the eight authored pigtail tips with the composed pose before native physics.
 
-var frame := 0
+var elapsed := 0.0
 var pre_spring := {}
 var peak_during_sit := 0.0
 var peak_after_settling := 0.0
@@ -30,32 +30,38 @@ func _exercise() -> void:
 		for tip in tips:
 			pre_spring[tip] = rig.get_bone_global_pose(tip).origin)
 	rig.skeleton_updated.connect(func():
-		if frame < 112 or pre_spring.is_empty():
+		if elapsed < 112.0 / 24.0 or pre_spring.is_empty():
 			return
 		for tip in tips:
 			var displacement: float = rig.get_bone_global_pose(tip).origin.distance_to(pre_spring[tip]) / torso
-			if frame < 160:
+			if elapsed < 160.0 / 24.0:
 				peak_during_sit = maxf(peak_during_sit, displacement)
 			else:
 				peak_after_settling = maxf(peak_after_settling, displacement)
 		samples += 1)
 	avatar.preview_attention("target", Vector2.ZERO)
-	for i in 400:
-		frame = i
+	var argument := OS.get_environment("ANGELA_PROBE_FPS")
+	var fps := 24 if argument.is_empty() else argument.to_int()
+	assert(fps in [24, 30, 60, 144])
+	var walk := fps
+	var idle := roundi(60.0 * fps / 24.0)
+	var sit := roundi(112.0 * fps / 24.0)
+	for i in ceili(400.0 * fps / 24.0):
+		elapsed = float(i) / fps
 		match i:
-			24: assert(avatar.preview_motion("walk"))
-			60:
+			walk: assert(avatar.preview_motion("walk"))
+			idle:
 				assert(avatar.preview_motion("idle"))
 				assert(avatar.preview_motion("explain"))
 				assert(avatar.preview_motion("tilt"))
 				avatar.preview_attention("target", Vector2(-0.6, -0.1))
-			112:
+			sit:
 				assert(avatar.preview_motion("seated"))
 				assert(avatar.preview_motion("nod"))
 				avatar.preview_attention("target", Vector2(0.6, 0.0))
 		await process_frame
-	# At fixed 24 FPS, sample ten seconds of held sitting starting two seconds after entry.
-	assert(samples >= 280 and peak_during_sit > 0.001)
+	# Observe the same ten-second interval beginning two seconds after entry at every step size.
+	assert(samples >= floori(280.0 * fps / 24.0) and peak_during_sit > 0.001)
 	assert(peak_during_sit < 0.65, "tip displacement during transition / torso length: %f" % peak_during_sit)
 	assert(peak_after_settling < 0.16, "settled tip displacement / torso length: %f" % peak_after_settling)
 	print("Hair settled: ", peak_during_sit, " -> ", peak_after_settling)

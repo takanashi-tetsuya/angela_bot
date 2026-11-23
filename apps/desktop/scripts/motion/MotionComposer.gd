@@ -39,8 +39,11 @@ func setup(tree: AnimationTree, catalog) -> void:
 	playback.start("idle")
 
 
-func set_base(id: String) -> void:
-	playback.travel(id)
+func set_base(id: String, direct: bool) -> void:
+	if direct:
+		playback.start(id)
+	else:
+		playback.travel(id)
 	for lane in lanes.values():
 		lane.on_base_changed(id)
 

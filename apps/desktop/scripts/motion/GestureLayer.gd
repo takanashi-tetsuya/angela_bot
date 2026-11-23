@@ -1,6 +1,7 @@
 extends RefCounted
-## One filtered OneShot lane. Finish the outgoing fade before changing its mask or clip.
+## A filtered native OneShot. Direct replacement delegates outgoing pose decay to the compositor.
 
+var direct := true
 var playing := ""
 var strength := 1.0
 var suspended: Array[Dictionary] = []
@@ -37,14 +38,33 @@ func accepts(id: String) -> bool:
 	return incumbent.is_empty() or _catalog.entries[id].priority > _catalog.entries[incumbent].priority
 
 
-func request(id: String) -> void:
+func position() -> float:
+	return float(_tree.get(_prefix + "Clip/current_position")) if not playing.is_empty() else 0.0
+
+
+func request(id: String, entry := 0.0, resume := true) -> void:
 	if playing.is_empty():
-		_start(id, 0.0)
+		_start(id, entry)
 		return
+	if direct:
+		if resume and position() < _catalog.entries[playing].duration - _shot.fadeout_time:
+			suspended.append({"id":playing, "position":position()})
+		elif not resume:
+			suspended.clear()
+		_pending = ""
+		# FIRE on an active native OneShot retains the outgoing take's timers.
+		# Consume ABORT before replacing its clip/filter. The compositor restores
+		# the last visible pose after this zero-time graph evaluation.
+		_tree.set(_prefix + "Shot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_ABORT)
+		_tree.advance(0.0)
+		_start(id, entry)
+		return
+	if not resume:
+		suspended.clear()
 	if _pending.is_empty():
 		# Capture the outgoing clip's phase, before the compositor fades it away.
 		var position := float(_tree.get(_prefix + "Clip/current_position"))
-		if position < _catalog.entries[playing].duration - _shot.fadeout_time:
+		if resume and position < _catalog.entries[playing].duration - _shot.fadeout_time:
 			suspended.append({"id":playing, "position":position})
 		_fade_out()
 	_pending = id
@@ -138,7 +158,8 @@ func set_strength(value: float) -> void:
 
 func _envelope_at(position: float) -> float:
 	var spec = _catalog.entries[playing]
-	return clampf(minf(position - _entry_position, spec.duration - position) / spec.fade, 0.0, 1.0)
+	var attack: float = 1.0 if direct else (position - _entry_position) / spec.fade
+	return clampf(minf(attack, (spec.duration - position) / spec.fade), 0.0, 1.0)
 
 
 func _update_curves() -> void:
@@ -147,7 +168,7 @@ func _update_curves() -> void:
 	var ramp: float = minf(spec.fade, remaining / 2.0)
 	var curve := Curve.new()
 	var peak := strength * _envelope_at(_entry_position + ramp)
-	_add_linear_point(curve, 0.0, 0.0)
+	_add_linear_point(curve, 0.0, strength if direct else 0.0)
 	_add_linear_point(curve, ramp / _shot.fadein_time, peak)
 	if remaining > 2.0 * ramp:
 		_add_linear_point(curve, (remaining - ramp) / _shot.fadein_time, peak)

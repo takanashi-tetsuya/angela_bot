@@ -21,7 +21,7 @@
 
 ## M1 · 分層與外部動作
 
-`MotionLibrary` 讀取宣告式資料，依選定模型的實際關節建立 `AnimationLibrary`。`MotionComposer` 連接基礎狀態機、上身 OneShot 和頭部 OneShot。同層新動作等舊動作淡出後才換骨骼遮罩。從中斷恢復時會尋回被中斷的時間點。基礎狀態繼續推進。角色的眼睛、臉部和嘴型各自保有後續控制權。[Godot AnimationTree](https://docs.godotengine.org/en/stable/tutorials/animation/animation_tree.html) · [程式入口](../apps/desktop/scripts/AnimationController.gd)
+`MotionLibrary` 讀取宣告式資料，依選定模型的實際關節建立 `AnimationLibrary`。`MotionComposer` 連接基礎狀態機、上身 OneShot 和頭部 OneShot。預設先擷取已顯示姿態和速度，再切換同層 OneShot 與遮罩，讓骨骼偏移逐步歸零。一般優先級插入可以恢復被中斷的時間點，明確指定的替換會結束舊手勢。Playground 可切回原交叉淡化作對照。基礎狀態繼續推進。角色的眼睛、臉部和嘴型各自保有後續控制權。[Godot AnimationTree](https://docs.godotengine.org/en/stable/tutorials/animation/animation_tree.html) · [程式入口](../apps/desktop/scripts/AnimationController.gd)
 
 將 `*.motion.json` 放在一個目錄，設定 `ANGELA_MOTION_LIBRARY_DIR` 指向該目錄，再重新啟動。新的 ID 會出現在 F3 選單。每段動作宣告層級、秒數、骨骼語意遮罩和關鍵幀。手勢另可設定適用的基礎動作、優先級、淡入淡出時間與冷卻。執行時會檢查數值、資料大小、角色可用的骨骼和重名 ID。以下例子在待機及思考期間可用，播放一次後需等六秒才能再次觸發。[格式檢查](../apps/desktop/scripts/motion/MotionMetadata.gd) · [內建範例](../assets/animations/gestures.motion.json)
 
@@ -38,36 +38,16 @@
 
 ## M2 · 程序化動作與狀態事件
 
-1. AnimationTree 計算基礎姿態和兩個遮罩手勢。
+1. 正式管線以手動時鐘推進 AnimationTree 的基礎姿態和兩個遮罩手勢，再求出慣性轉場後的局部姿態。
 2. Godot 的 SkeletonModifier3D 在混合後的姿態上加上呼吸、重心及視線偏移。眼球先對準目標，頭部慢速跟進，頭部手勢佔用該層時，會降低頭部的視線偏移。每次注視停留 0.11～0.25 秒。待機時移重心的間隔約 12～30 秒。
-3. 可映射的 VRM 彈簧鏈由後置的 SpringBoneSimulator3D 接手。當前支援相連、無自訂中心與碰撞組的骨鏈。其餘已識別的獨立髮束、衣角可以使用限幅擺動。
+3. 全身協調先分配胸、肩和骨盆的轉動，接著 IK 解算可用的手腳鏈，最後可映射的 VRM 彈簧鏈由後置的 SpringBoneSimulator3D 接手。當前支援相連、無自訂中心與碰撞組的骨鏈。其餘已識別的獨立髮束、衣角可以使用限幅擺動。
 4. 表情控制器合併情緒、隨機眨眼、模型提供的形變權重及實際語音嘴型。能量較高的情緒可加快眨眼，專注狀態可延長間隔。選取模型提供的同一形變只寫入一次。角色隱藏時會暫停渲染和程序動作。[Godot 骨骼修改順序](https://docs.godotengine.org/en/stable/classes/class_skeletonmodifier3d.html) · [程序動作](../apps/desktop/scripts/ProceduralMotion.gd)
 
-Godot 在 WebSocket 握手宣告 `X-Angela-Features: avatar.behavior`。桌面適配層將既有聊天／工具活動與情緒轉成高階快照。新的快照可與既有 `avatar.state`、`avatar.emotion`、`avatar.action` 和語音事件共存。舊 WebSocket 和 JSON Lines 用戶端維持原本的事件序列。實際回話期間，手勢強度升至 0.5 可觸發一次 `explain`，仍需通過圖庫冷卻。連線中斷會清除注意力與預覽、淡出手勢、返回自然待機。人格、記憶及心理插件沿用既有實作。[協定](../packages/protocol/avatar.schema.json) · [桌面狀態轉接](../apps/desktop/scripts/AvatarBehaviorBridge.gd)
+Godot 在 WebSocket 握手宣告 `avatar.behavior, speech.performance`。朗讀時從實際播放時鐘、該段文字、情緒與最終 PCM 的能量曲線挑選動作；文字模式可直接由語意觸發。斷線後返回待機。舊客戶端收到原有格式。[協定](../packages/protocol/voice.schema.json) · [狀態轉接](../apps/desktop/scripts/AvatarBehaviorBridge.gd)
 
-## M3、M4 的接口與驗收設計
+## 目前的開發入口
 
-| 階段 | 輸入、輸出與責任 | 預定測試 |
-| --- | --- | --- |
-| M3 BehaviorDirector | 讀取高階快照、說話／工作／互動旗標、閒置秒數、當前 base、手勢歷史及具有作用域的人格權重設定。輸出候選的 base 或每層至多一個手勢 ID，由 AnimationController 執行 | 固定種子與模擬時鐘推進 30 分鐘。比較相同種子的決策序列，在靜默區間允許持續不動，檢查冷卻與互斥，插入工作或提醒事件測試中斷、結束與恢復 |
-| M3 UtilityScorer | 對 `MotionMetadata` 候選先套硬條件，再給上下文分數、近期重複懲罰與理由。Director 可在正分候選及安靜選項間加權抽樣。Debug Panel 的候選來源屆時接此輸出 | 相同候選在專注、閒置、發言時得到不同排序。檢查被遮罩或冷卻的項目不能選、角色參數可替換、沒有候選也能待機 |
-| M4 IK、坐起與場景物件 | 接受角色局部座標的地面、座面、手部錨點與關節限制。在 base/手勢後解算接地及手部目標，再執行次級物理 | 用不同腿長、缺腳骨和無椅子的模型測試。檢查腳底高度、滑動距離、關節上限，同時檢查坐起動畫的反向切換及中斷 |
-| M4 桌面移動 | `DesktopMotion` 向既有 KWin Bridge 提出限域移動。後續以已確認的步進量／時間驅動步態相位，負責轉身、靠近或遠離物件。保留現有視窗身分與螢幕邊界 | 私有 KWin 雙螢幕、分數縮放、跨邊界，取消與 ACK 遺失時停止步進，Bridge 不可用時留在原位，角色仍可回話。對另一個視窗的幾何做前後比對 |
-
-建議的呼叫邊界如下。以下方法名稱供後續實作與測試共用。
-
-```text
-UtilityScorer.score(context, metadata, history, personality) → {eligible, score, reasons}
-BehaviorDirector.decide(context, now_seconds, rng) → {base?, upper?, head?, next_check_seconds}
-AnimationController.set_action(base_id) / play_gesture(id) → 既有的動作播放接口
-IKController.solve(composed_pose, local_targets, joint_limits, delta) → 受限的骨骼偏移
-DesktopMotion.request_walk() → accepted，walking_changed → 現有確認
-M4 桌面步進回饋 → {request_id, actual_delta, elapsed_seconds, finished}
-```
-
-未來的 Director 可在狀態變化或預定時間到達時決策。候選全部冷卻或與工作互斥時，保留原姿態。分數、隨機種子與歷史只留在本機。M4 收到過期或取消請求的步進回饋時，應依請求 ID 丟棄，避免把位移算進下一步。
-
-這兩個階段的候選評分、接地、物件互動與步態相位控制列入後續開發。本次 F3 顯示目前層的實測狀態，候選評分欄標示 M3。
+[自然動作架構與研究](natural-motion.md) 記錄控制權、素材限制及決策。可在 [Playground](animation-playground.md) 進行中斷、接觸和跨幀率比較，新片段請依照[動作製作規範](motion-authoring.md)標記。後續可增加含明確足底接觸的轉身及坐起素材，再把步態相位接到 KWin 回報的實際位移。
 
 ## 驗收與人工觀察
 

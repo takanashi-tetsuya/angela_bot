@@ -7,6 +7,7 @@ const Model = preload("res://scripts/AvatarModel.gd")
 const ScreenGaze = preload("res://scripts/ScreenGaze.gd")
 const LocalPose = preload("res://scripts/LocalPose.gd")
 const SuitLights = preload("res://scripts/SuitLights.gd")
+const SpeechPerformance = preload("res://scripts/motion/SpeechPerformance.gd")
 const PLACEHOLDER := "res://assets/characters/placeholder/observatory.glb"
 const RENDER_SAMPLES_PER_PIXEL := 1.5
 const STATE_ACTION := {"idle": "idle", "thinking": "think", "working": "work", "speaking": "speak"}
@@ -28,6 +29,10 @@ var _speech_until := 0
 var _pending_end := false
 var _speech_active := false
 var _voice_playing := false
+var voiced_gestures := false
+var speech_performance := SpeechPerformance.new()
+var _voice_context := {}
+var _explain_after := -1
 var _target_action := "idle"
 var _window_walking := false
 
@@ -59,6 +64,7 @@ func _ready() -> void:
 	face.model = model
 	local_pose = LocalPose.new()
 	local_pose.model = model
+	local_pose.set_performance(motion)
 	model.skeleton.add_child(local_pose)
 	local_pose.suit_lights = SuitLights.new(model.meshes)
 	_sync_behavior()
@@ -100,6 +106,10 @@ func _process(_delta: float) -> void:
 		_pending_end = false
 		_speech_active = false
 		_apply_motion()
+	if _explain_after >= 0 and Time.get_ticks_msec() >= _explain_after:
+		_explain_after = -1
+		if not voiced_gestures and behavior.activity == "conversation" and motion.play_gesture("explain"):
+			_preview_gestures.erase("explain")
 
 
 func set_action(action: String) -> void:
@@ -137,13 +147,31 @@ func set_voice_mouth(weight: float) -> void:
 		_apply_motion()
 
 
+func begin_voice_performance(data: Dictionary, envelope: Array, duration: float) -> void:
+	_voice_context = data.duplicate()
+	speech_performance.begin(data, envelope, duration)
+	_sync_behavior()
+
+
+func advance_voice_performance(audible: float) -> void:
+	speech_performance.advance(motion, audible)
+
+
+func end_voice_performance(interrupted: bool, awaiting_segment := false) -> void:
+	speech_performance.end(motion, interrupted, awaiting_segment)
+	_voice_context = {}
+	_sync_behavior()
+
+
 func set_voice_pending() -> void:
+	end_voice_performance(false, true)
 	face.voice_mouth = 0.0
 	_voice_playing = false
 	_apply_motion()
 
 
-func clear_voice_mouth() -> void:
+func clear_voice_mouth(interrupted := false) -> void:
+	end_voice_performance(interrupted)
 	face.voice_mouth = -1.0
 	if _voice_playing:
 		_voice_playing = false
@@ -151,6 +179,7 @@ func clear_voice_mouth() -> void:
 
 
 func reset_activity() -> void:
+	_explain_after = -1
 	_preview_base = ""
 	_preview_attention = ""
 	_window_walking = false
@@ -167,14 +196,21 @@ func reset_activity() -> void:
 
 func handle_event(kind: String, data: Dictionary) -> void:
 	match kind:
+		"chat.reply":
+			if not voiced_gestures and behavior.activity == "conversation" and behavior.gesture_intensity > 0:
+				var intent := SpeechPerformance.intent_for(data.get("text", ""), behavior.emotion)
+				if intent != "beat":
+					var id: String = motion.choose_gesture(intent, behavior.emotion)
+					if motion.cue_gesture(id):
+						_explain_after = -1
+						_preview_gestures.erase(id)
 		"avatar.behavior":
 			var explaining := behavior.activity == "conversation" and behavior.gesture_intensity >= 0.5
 			if behavior.read(data):
 				_sync_behavior()
-				# A single explicit conversational cue, gated by the clip's cooldown.
-				if (not explaining and behavior.activity == "conversation" and behavior.gesture_intensity >= 0.5
-						and motion.play_gesture("explain")):
-					_preview_gestures.erase("explain")
+				# Allow an accompanying text cue to choose a specific gesture first.
+				if not voiced_gestures and not explaining and behavior.activity == "conversation" and behavior.gesture_intensity >= 0.5:
+					_explain_after = Time.get_ticks_msec() + 150
 		"avatar.emotion":
 			behavior.from_emotion(data.get("emotion", "neutral"))
 			_sync_behavior()
@@ -204,10 +240,16 @@ func handle_event(kind: String, data: Dictionary) -> void:
 func _sync_behavior() -> void:
 	if not local_pose:
 		return
-	local_pose.set_context(behavior.activity, behavior.emotion, behavior.intensity)
-	face.set_context(behavior.activity, behavior.emotion, behavior.intensity)
+	var activity: String = behavior.activity if _voice_context.is_empty() else "conversation"
+	var emotion: String = _voice_context.get("emotion", behavior.emotion)
+	var intensity: float = _voice_context.get("intensity", behavior.intensity)
+	local_pose.set_context(activity, emotion, intensity)
+	face.set_context(activity, emotion, intensity)
 	var attention := behavior.attention if _preview_attention.is_empty() else _preview_attention
-	if attention == "center":
+	if _preview_attention.is_empty() and _voice_context.has("gaze_target"):
+		var target: Array = _voice_context.gaze_target
+		local_pose.set_gaze_attention("target", Vector2(target[0], target[1]).limit_length())
+	elif attention == "center":
 		local_pose.set_gaze_attention("target", Vector2.ZERO)
 	else:
 		local_pose.set_gaze_attention(attention, _preview_target)
@@ -245,11 +287,14 @@ func preview_reset() -> void:
 func motion_snapshot() -> Dictionary:
 	var info: Dictionary = motion.snapshot()
 	info["action"] = motion.action
-	info["activity"] = behavior.activity
-	info["emotion"] = behavior.emotion
-	info["intensity"] = behavior.intensity
+	info["activity"] = behavior.activity if _voice_context.is_empty() else "conversation"
+	info["emotion"] = _voice_context.get("emotion", behavior.emotion)
+	info["intensity"] = _voice_context.get("intensity", behavior.intensity)
 	info["attention"] = behavior.attention if _preview_attention.is_empty() else _preview_attention
+	if _preview_attention.is_empty() and _voice_context.has("gaze_target"):
+		info["attention"] = "target"
 	var procedural: Dictionary = local_pose.debug_state() if local_pose else {}
 	procedural.merge(face.debug_state())
 	info["procedural"] = procedural
+	info["speech_cue"] = speech_performance.last
 	return info

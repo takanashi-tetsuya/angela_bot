@@ -1,0 +1,23 @@
+{
+  "idle": {"contacts": ["leftFoot", "rightFoot"], "loop_seam": 0.20},
+  "formal_walk": {"loop_seam": 0.16},
+  "attentive": {"contacts": ["leftFoot", "rightFoot"]},
+  "rest": {"contacts": ["leftFoot", "rightFoot"]},
+  "think": {"contacts": ["leftFoot", "rightFoot"]},
+  "speak": {"contacts": ["leftFoot", "rightFoot"]},
+  "work": {"contacts": ["leftFoot", "rightFoot"]},
+  "remind": {"contacts": ["leftFoot", "rightFoot"]},
+  "confused": {"contacts": ["leftFoot", "rightFoot"]},
+  "point": {"semantics": ["point", "emphasis"], "emotions": ["curious", "angry"]},
+  "wave": {"semantics": ["greet"], "emotions": ["happy"], "phases": [0.18, 0.35, 0.76]},
+  "fold_arms": {"semantics": ["negation", "close"], "emotions": ["angry", "confused"]},
+  "hand_on_hip": {"semantics": ["negation"], "emotions": ["angry", "curious"]},
+  "palm_up": {"semantics": ["explanation", "question", "beat"], "emotions": ["curious", "relaxed"]},
+  "shrug": {"semantics": ["surprise", "question"], "emotions": ["surprised", "confused"]},
+  "gather_hands": {"semantics": ["beat", "close"], "emotions": ["sad", "relaxed"]},
+  "explain": {"semantics": ["explanation", "emphasis"], "emotions": ["happy", "neutral"], "phases": [0.13, 0.34, 0.70]},
+  "reach_forward": {"semantics": ["reach"], "phases": [0.15, 0.38, 0.68]},
+  "nod": {"semantics": ["beat", "emphasis"], "emotions": ["happy", "neutral"]},
+  "tilt": {"semantics": ["question"], "emotions": ["curious", "confused"]},
+  "look_down": {"semantics": ["close"], "emotions": ["sad"]}
+}

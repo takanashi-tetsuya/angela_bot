@@ -3,6 +3,7 @@ extends Node
 
 signal drained
 signal invalid_audio
+const SpeechPerformance = preload("res://scripts/motion/SpeechPerformance.gd")
 var _player := AudioStreamPlayer.new()
 var _avatar
 var _queue: Array[Dictionary] = []
@@ -35,7 +36,12 @@ func begin(data: Dictionary) -> void:
 			or rate < 8000 or rate > 48000 or not data.get("mouth") is Array or data.mouth.size() > 3002):
 		invalid_audio.emit()
 		return
-	_incoming = {"pcm": PackedByteArray(), "length": length, "rate": rate, "mouth": data.mouth}
+	var performance: Variant = data.get("performance", {})
+	if not performance is Dictionary or not SpeechPerformance.valid(performance, float(length) / (2 * rate)):
+		invalid_audio.emit()
+		return
+	_incoming = {"pcm": PackedByteArray(), "length": length, "rate": rate, "mouth": data.mouth,
+			"performance":performance}
 	_buffered += length
 	_complete = false
 
@@ -94,6 +100,8 @@ func _next() -> void:
 	_player.stream = stream
 	_latency = AudioServer.get_output_latency()
 	_previous_position = 0.0
+	if _avatar:
+		_avatar.begin_voice_performance(_current.performance, _current.mouth, stream.get_length())
 	_player.play()
 	set_process(true)
 
@@ -107,6 +115,8 @@ func _process(_delta: float) -> void:
 	var index := mini(int(_previous_position / 0.04), frames.size() - 1)
 	if index >= 0:
 		_avatar.set_voice_mouth(clampf(float(frames[index]), 0, 1))
+	if audible >= 0.0:
+		_avatar.advance_voice_performance(_previous_position)
 
 
 func stop() -> void:
@@ -119,4 +129,4 @@ func stop() -> void:
 	_complete = false
 	set_process(false)
 	if _avatar:
-		_avatar.clear_voice_mouth()
+		_avatar.clear_voice_mouth(true)

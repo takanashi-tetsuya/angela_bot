@@ -26,7 +26,7 @@ func _run() -> void:
 	assert(studio.find_child("EventClient", true, false) == null)
 	assert(studio.find_child("DesktopMotion", true, false) == null)
 	var tabs: TabContainer = studio.get_node("%Inspector")
-	assert(tabs.get_tab_count() == 2 and root.size.x >= 760 and not root.borderless)
+	assert(tabs.get_tab_count() == 3 and root.size.x >= 760 and not root.borderless)
 	assert(studio.get_node("%Rig").size.x > 120)
 	var controls = tabs.find_child("MotionPanel", true, false)
 	var base: OptionButton = controls.find_child("BaseMotion", true, false)
@@ -75,5 +75,28 @@ func _run() -> void:
 	var original: float = view.camera.size
 	view._gui_input(wheel)
 	assert(view.camera.size < original and not studio.get_node("%Grid").disabled)
+	tabs.current_tab = 2
+	var quality = tabs.get_tab_control(2)
+	quality._features.ik.button_pressed = false
+	assert(not avatar.local_pose.debug_state().features.ik)
+	quality._inertial.button_pressed = false
+	assert(not avatar.motion.snapshot().transition.enabled)
+	quality._inertial.button_pressed = true
+	quality._record.button_pressed = true
+	quality._show_bones.button_pressed = true
+	quality._request("C")
+	for i in 50:
+		await process_frame
+	quality.interrupt_now()
+	assert(avatar.motion.snapshot().gestures.upper == "fold_arms")
+	assert(quality.observer.samples > 0 and not quality._frames.is_empty())
+	assert(quality.overlay.visible and not quality.observer.positions.is_empty())
+	assert(quality.save_report("user://quality-test.json"))
+	var exported: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("user://quality-test.json"))
+	assert(exported.sequence == "C" and exported.features.ik == false)
+	assert(exported.samples_t_deg_deg_per_s.size() > 0)
+	quality.stop()
+	tabs.current_tab = 0
+	assert(not quality.overlay.visible)
 	print("Offline Playground controls passed")
 	quit()

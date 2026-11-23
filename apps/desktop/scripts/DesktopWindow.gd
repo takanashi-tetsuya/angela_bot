@@ -151,6 +151,7 @@ func _on_event(kind: String, data: Dictionary) -> void:
 		"chat.reply":
 			if data.get("text") is String:
 				_add_reply(data.text)
+				$Avatar.handle_event(kind, data)
 		"avatar.action":
 			var action: String = data.get("action", "")
 			if action == "walk" and $DesktopMotion.is_enabled():

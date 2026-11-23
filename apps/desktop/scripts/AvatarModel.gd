@@ -1,7 +1,7 @@
 extends RefCounted
 ## Bind runtime glTF nodes and VRM 1.0 semantic names to their Godot resources.
 
-const HUMANOID := ["hips", "spine", "chest", "neck", "head", "leftEye", "rightEye",
+const HUMANOID := ["hips", "spine", "chest", "upperChest", "neck", "head", "leftEye", "rightEye",
 		"leftShoulder", "rightShoulder", "leftHand", "rightHand",
 		"leftUpperArm", "rightUpperArm", "leftLowerArm", "rightLowerArm",
 		"leftUpperLeg", "rightUpperLeg", "leftLowerLeg", "rightLowerLeg", "leftFoot", "rightFoot"]
@@ -11,6 +11,8 @@ const MAX_BYTES := 128 * 1024 * 1024
 var scene: Node3D
 var skeleton: Skeleton3D
 var bones := {}
+## Finger roles are optional and are not automatically added to every base clip.
+var finger_bones := {}
 var hair: Array[int] = []
 var spring_chains: Array[Array] = []
 var spring_bones := {}
@@ -64,6 +66,13 @@ func _bind_scene(meta: Dictionary, state: GLTFState) -> bool:
 	var extensions: Dictionary = meta.get("extensions", {})
 	var vrm: Dictionary = extensions.get("VRMC_vrm", {})
 	var human: Dictionary = vrm.get("humanoid", {}).get("humanBones", {})
+	var finger_names := {}
+	for side in ["left", "right"]:
+		for digit in ["Thumb", "Index", "Middle", "Ring", "Little"]:
+			var joints := ["Metacarpal", "Proximal", "Distal"] if digit == "Thumb" else ["Proximal", "Intermediate", "Distal"]
+			for joint in joints:
+				var role: String = side + digit + joint
+				finger_names[role.to_lower()] = role
 	skeleton = rigs[0]
 	if human.has("hips"):
 		var hips: GLTFNode = state.get_nodes()[int(human.hips.node)]
@@ -82,9 +91,13 @@ func _bind_scene(meta: Dictionary, state: GLTFState) -> bool:
 				return false
 			if role in HUMANOID:
 				bones[role] = index
+			elif finger_names.has(String(role).to_lower()):
+				finger_bones[role] = index
 	# Plain GLB rigs can use the same humanoid role names (case-insensitive).
 	for index in skeleton.get_bone_count():
 		var name := String(skeleton.get_bone_name(index)).to_lower().replace("_", "").replace(" ", "")
+		if finger_names.has(name) and not finger_bones.has(finger_names[name]):
+			finger_bones[finger_names[name]] = index
 		for role in HUMANOID:
 			if not bones.has(role) and role.to_lower() == name:
 				bones[role] = index
@@ -106,6 +119,8 @@ func _bind_scene(meta: Dictionary, state: GLTFState) -> bool:
 	for bone in human.values():
 		reserved[_bone_for_node(state, int(bone.node))] = true
 	for index in bones.values():
+		reserved[index] = true
+	for index in finger_bones.values():
 		reserved[index] = true
 	# Humanoid semantics take precedence over accessory name heuristics.
 	hair.assign(hair.filter(func(i): return not reserved.has(i)))

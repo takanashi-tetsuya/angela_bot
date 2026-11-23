@@ -30,7 +30,7 @@ Console 可以用 `/identity` 確認身分，用 `/memory_status` 查看可用�
 
 在桌寵視窗按 **F3** 可預覽分層動作，觀察說話、點頭與步態如何同時混合。附檔的 CC0 動作也可在這裡比較。[角色動作、外部剪輯與分階段驗收](docs/character-motion.md)
 
-開發動畫時可執行 `.venv/bin/angela-desktop --playground`。獨立視窗能同時預覽步態、手勢和面部形變，使用正式桌寵的動畫控制器，無須啟動 AI Core。[Animation Playground 操作與驗收](docs/animation-playground.md)
+開發動畫時可執行 `.venv/bin/angela-desktop --playground`。在「品質」頁可直接中斷兩個手勢、比較慣性轉場與交叉淡化、檢查骨架和足部接觸。離線預覽與桌寵使用相同的角色控制器。[Animation Playground 操作與驗收](docs/animation-playground.md) · [自然動作架構與研究](docs/natural-motion.md)
 
 ## 自主任務
 

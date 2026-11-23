@@ -41,7 +41,24 @@
       "properties": {
         "epoch": {"$ref": "#/$defs/sequence"}, "rate": {"type": "integer", "minimum": 8000, "maximum": 48000},
         "length": {"$ref": "#/$defs/offset", "minimum": 2},
-        "mouth": {"type": "array", "minItems": 1, "maxItems": 3002, "items": {"type": "number", "minimum": 0, "maximum": 1}}
+        "mouth": {"type": "array", "minItems": 1, "maxItems": 3002, "items": {"type": "number", "minimum": 0, "maximum": 1}},
+        "performance": {"$ref": "#/$defs/performance"}
+      }
+    },
+    "intent": {"enum": ["beat", "emphasis", "question", "negation", "explanation", "surprise", "point"]},
+    "performance": {
+      "type": "object", "additionalProperties": false, "required": ["text", "emotion", "intensity"],
+      "properties": {
+        "text": {"type": "string", "maxLength": 120},
+        "emotion": {"$ref": "urn:angela:avatar#/$defs/behavior/properties/emotion"},
+        "intensity": {"type": "number", "minimum": 0, "maximum": 1},
+        "intent": {"$ref": "#/$defs/intent"},
+        "gesture": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,47}$"},
+        "gaze_target": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "minimum": -1, "maximum": 1}},
+        "marks": {"type": "array", "maxItems": 64, "items": {
+          "type": "object", "additionalProperties": false, "required": ["time", "intent"],
+          "properties": {"time": {"type": "number", "minimum": 0, "maximum": 120}, "intent": {"$ref": "#/$defs/intent"}}
+        }}
       }
     },
     "done": {

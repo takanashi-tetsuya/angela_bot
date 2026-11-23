@@ -131,5 +131,9 @@ func _refresh() -> void:
 		lines.append("水平／俯仰　頭 %.1f°／%.1f°　眼 %.1f°／%.1f°" % [head.x, head.y, eyes.x, eyes.y])
 	if pose.has_all(["breath", "balance", "blink"]):
 		lines.append("呼吸 %.2f　重心 %.2f　眨眼 %.0f%%" % [pose.breath, pose.balance, pose.blink * 100.0])
-	lines.append("候選評分　M3 接入後提供")
+	var selection: Dictionary = state.get("selection", {})
+	var scores := PackedStringArray()
+	for id: String in selection.get("candidates", {}):
+		scores.append("%s %.2f" % [id, selection.candidates[id].score])
+	lines.append("候選評分　%s" % ("等待語意提示" if scores.is_empty() else "、".join(scores)))
 	_readout.text = "\n".join(lines)

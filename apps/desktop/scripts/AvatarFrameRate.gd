@@ -8,7 +8,6 @@ const HIDDEN_FPS := 10
 
 @onready var avatar = get_parent()
 @onready var world: SubViewport = avatar.get_node("World")
-@onready var tree: AnimationTree = avatar.get_node("World/Stage/Tree")
 
 var _interactive_until := 0
 var _sleeping := false
@@ -30,9 +29,8 @@ func _process(_delta: float) -> void:
 	if hidden != _sleeping:
 		_sleeping = hidden
 		world.render_target_update_mode = SubViewport.UPDATE_DISABLED if hidden else SubViewport.UPDATE_WHEN_VISIBLE
-		tree.active = not hidden
-		if not hidden:
-			avatar.motion.playback.start(avatar.motion.action)
+		# AnimationController owns the manual mixer clock. Pausing it keeps the
+		# exact pose and phase across window visibility changes.
 		avatar.face.set_process(not hidden)
 		avatar.local_pose.set_motion_active(not hidden)
 		avatar.motion.set_process(not hidden)

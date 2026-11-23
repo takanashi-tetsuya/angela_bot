@@ -71,7 +71,7 @@ func _exercise() -> void:
 	assert(snapshot.base == "walk" and snapshot.gestures.upper == "palm_up" and snapshot.gestures.head == "tilt")
 	assert(snapshot.weights.upper > 0.0 and snapshot.weights.head > 0.0)
 	assert("palm_up" in readout.text and "tilt" in readout.text and snapshot.cooldowns.has("palm_up"))
-	assert("冷卻" in readout.text and "%" in readout.text and "M3" in readout.text)
+	assert("冷卻" in readout.text and "%" in readout.text and "候選評分" in readout.text)
 	_click(panel.get_node("Layout/Preview/Reset"))
 	assert(avatar.motion_snapshot().base == "idle")
 	await create_timer(0.35).timeout
