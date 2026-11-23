@@ -1,4 +1,4 @@
-[gd_scene load_steps=12 format=3]
+[gd_scene load_steps=15 format=3]
 
 [ext_resource type="Script" path="res://scripts/DesktopWindow.gd" id="1"]
 [ext_resource type="PackedScene" path="res://scenes/Avatar.tscn" id="2"]
@@ -11,6 +11,26 @@
 
 [ext_resource type="Script" path="res://scripts/ToolArguments.gd" id="ToolArgs"]
 [ext_resource type="Script" path="res://scripts/WaylandInputRegion.gd" id="InputRegion"]
+
+[ext_resource type="Script" path="res://scripts/MicrophoneButton.gd" id="Mic"]
+
+[sub_resource type="StyleBoxFlat" id="MicIdle"]
+bg_color = Color(0.09, 0.13, 0.17, 0.95)
+content_margin_left = 30
+content_margin_right = 8
+corner_radius_top_left = 15
+corner_radius_top_right = 15
+corner_radius_bottom_left = 15
+corner_radius_bottom_right = 15
+
+[sub_resource type="StyleBoxFlat" id="MicActive"]
+bg_color = Color(0.09, 0.28, 0.28, 0.98)
+content_margin_left = 30
+content_margin_right = 8
+corner_radius_top_left = 15
+corner_radius_top_right = 15
+corner_radius_bottom_left = 15
+corner_radius_bottom_right = 15
 
 [sub_resource type="SystemFont" id="DesktopFont"]
 font_names = PackedStringArray("Noto Sans CJK TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans TC")
@@ -47,6 +67,41 @@ offset_left = 8.0
 offset_top = -210.0
 offset_right = -8.0
 offset_bottom = -8.0
+
+[node name="MicrophoneDock" type="VBoxContainer" parent="."]
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 8.0
+offset_top = -212.0
+offset_right = -8.0
+offset_bottom = -140.0
+mouse_filter = 2
+
+[node name="MicrophoneSlot" type="CenterContainer" parent="MicrophoneDock"]
+mouse_filter = 2
+
+[node name="Microphone" type="Button" parent="MicrophoneDock/MicrophoneSlot"]
+custom_minimum_size = Vector2(36, 30)
+toggle_mode = true
+disabled = true
+mouse_default_cursor_shape = 2
+theme_override_styles/normal = SubResource("MicIdle")
+theme_override_styles/disabled = SubResource("MicIdle")
+theme_override_styles/hover = SubResource("MicActive")
+theme_override_styles/pressed = SubResource("MicActive")
+theme_override_styles/hover_pressed = SubResource("MicActive")
+theme_override_font_sizes/font_size = 13
+script = ExtResource("Mic")
+
+[node name="VoiceNotice" type="Label" parent="MicrophoneDock"]
+visible = false
+mouse_filter = 2
+horizontal_alignment = 1
+autowrap_mode = 3
+theme_override_font_sizes/font_size = 13
+theme_override_constants/outline_size = 4
+theme_override_colors/font_outline_color = Color(0.05, 0.08, 0.12, 0.95)
 
 [node name="ApprovalDialog" parent="." instance=ExtResource("4")]
 

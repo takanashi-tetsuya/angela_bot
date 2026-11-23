@@ -95,3 +95,25 @@ def test_step_method_checks_unique_dbus_sender():
                   serial=1, signature="s", body=["{}"])
     result = bridge._message(msg)
     assert result.message_type == MessageType.ERROR and result.error_name == "org.angela.Denied"
+
+
+def test_readonly_gaze_accepts_only_bound_relative_samples(tmp_path):
+    from dbus_next import Message, MessageType
+    from services.desktop_bridge import GazeBridge
+
+    gaze = GazeBridge()
+    gaze.directory, gaze._kwin, gaze._pid = tmp_path, ":1.42", 321
+    def send(sender, pid, x, y):
+        return gaze._message(Message(path="/Gaze", interface="org.angela.DesktopGaze", member="Observe",
+            signature="iii", sender=sender, serial=1, body=[pid, x, y]))
+    assert send(":1.43", 321, 0, 0).message_type == MessageType.ERROR
+    assert send(":1.42", 322, 0, 0).message_type == MessageType.ERROR
+    assert send(":1.42", 321, -32768, 0).message_type == MessageType.ERROR
+    assert not (tmp_path/"sample").exists()
+    assert send(":1.42", 321, 2000, -300).message_type == MessageType.METHOD_RETURN
+    assert (tmp_path/"sample").read_text() == "1 2000 -300"
+    assert send(":1.42", 321, 1, 2).message_type == MessageType.METHOD_RETURN
+    assert (tmp_path/"sample").read_text() == "1 2000 -300"
+    motion = Message(path="/Motion", interface="org.angela.DesktopMotion", member="Step", sender=":1.42",
+                     serial=1, signature="s", body=["{}"])
+    assert gaze._message(motion) is None

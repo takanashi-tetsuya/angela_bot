@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -12,6 +13,36 @@ from services.core.event_bus import EventBus
 from services.voice import desktop_audio as audio
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.mark.parametrize(("capture", "language", "japanese"), [({"language": "zh"}, "zh", False), ({}, "ja", True)])
+def test_capture_language_reaches_recognizer_and_spoken_reply(monkeypatch, capture, language, japanese):
+    from services.core.event_bus import encode_message
+
+    async def exercise():
+        bus = EventBus()
+        recognize = AsyncMock(return_value="回答")
+        speak = AsyncMock()
+        submit = AsyncMock()
+        monkeypatch.setattr(audio, "recognize", recognize)
+        voice = DesktopVoice(bus, submit, AsyncMock())
+        monkeypatch.setattr(voice, "_speak", speak)
+        begin = {"epoch": 1, **capture}
+        encode_message({"type": "voice.capture.begin", "payload": begin})
+        await voice.handle("voice.capture.begin", begin)
+        await voice.handle("voice.capture.chunk", {"epoch": 1, "offset": 0, "data": "AQA="})
+        await voice.handle("voice.capture.end", {"epoch": 1})
+        await voice._job
+        recognize.assert_awaited_once_with(b"\x01\x00", language=language)
+        submit.assert_awaited_once_with("回答")
+        await bus.publish("avatar.state", state="thinking")
+        await bus.publish("chat.reply", text="回答")
+        await bus.publish("speech.end")
+        await voice._job
+        speak.assert_awaited_once_with("回答", False, japanese)
+        await voice.close()
+
+    asyncio.run(exercise())
 
 
 def test_audio_bounds_interrupt_and_disconnect(monkeypatch):
@@ -33,7 +64,7 @@ def test_audio_bounds_interrupt_and_disconnect(monkeypatch):
         await voice.handle("voice.capture.chunk", {"epoch": 1, "offset": 0, "data": "AAAA"})
         assert voice._recording == b""
         entered, stopped = asyncio.Event(), asyncio.Event()
-        async def recognize(_pcm):
+        async def recognize(_pcm, *, language):
             entered.set()
             try:
                 await asyncio.Future()

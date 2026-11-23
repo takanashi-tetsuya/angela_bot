@@ -1,4 +1,4 @@
-"""A single authenticated desktop's Japanese voice turn, independent of other clients."""
+"""One authenticated desktop session's microphone, recognition and spoken reply."""
 
 import asyncio
 import base64
@@ -14,6 +14,7 @@ class DesktopVoice:
         self.enabled = False
         self.epoch = 0
         self._recording = None
+        self._capture_language = "ja"
         self._job = None
         self._reply = ""
         self._awaiting_text = False
@@ -58,6 +59,7 @@ class DesktopVoice:
             await self.cancel_turn()
             self.enabled = True
             if kind == "voice.capture.begin":
+                self._capture_language = payload.get("language", "ja")
                 self._recording = bytearray()
             return
         if not self.enabled or epoch != self.epoch:
@@ -80,20 +82,20 @@ class DesktopVoice:
             self._recording.extend(chunk)
         elif kind == "voice.capture.end" and self._recording is not None:
             pcm, self._recording = bytes(self._recording), None
-            self._job = asyncio.create_task(self._transcribe(pcm, epoch))
+            self._job = asyncio.create_task(self._transcribe(pcm, epoch, self._capture_language))
 
-    async def _transcribe(self, pcm, epoch):
+    async def _transcribe(self, pcm, epoch, language):
         try:
-            text = await audio.recognize(pcm)
+            text = await audio.recognize(pcm, language=language)
         except (OSError, ValueError, TimeoutError):
-            await self._error("日語辨識失敗，請確認本機 whisper-cli 與多語模型。")
+            await self._error("語音辨識失敗，請確認本機 whisper-cli 與多語模型。")
             return
         if self.epoch != epoch:
             return
         if not text:
             await self._error("未辨識到語音，請再說一次。")
             return
-        self._japanese = True
+        self._japanese = language == "ja"
         await self.bus.publish("voice.transcript", epoch=epoch, text=text)
         await self.submit_text(text)
 

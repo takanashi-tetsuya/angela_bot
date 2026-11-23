@@ -3,6 +3,7 @@ extends SceneTree
 
 var main
 var controls
+var mic: Button
 var transcripts := 0
 var seen_mouth := false
 var saw_interruption := false
@@ -18,7 +19,10 @@ func _initialize() -> void:
 
 
 func _wire() -> void:
+	mic = main.find_child("Microphone", true, false)
+	assert(mic.is_visible_in_tree() and not main.get_node("ChatBubble").visible)
 	main.get_node("DragHandle").clicked.emit()
+	assert(mic.get_parent() == main.get_node("ChatBubble/Layout/Header"))
 	controls = main.find_child("VoiceControls", true, false)
 	controls.transcribed.connect(func(text): transcripts += 1; print("VOICE TRANSCRIPT ", text))
 	controls.feedback.connect(func(message): print("VOICE FEEDBACK ", message))
@@ -63,6 +67,16 @@ func _process(_delta: float) -> bool:
 				phase = 4
 		4:
 			if not playback.busy() and not controls._awaiting:
+				main.get_node("ChatBubble/Layout/Header/Close").pressed.emit()
+				assert(mic.is_visible_in_tree() and not main.get_node("ChatBubble").visible)
+				assert(mic.get_parent() == main.get_node("MicrophoneDock/MicrophoneSlot"))
+				# The Dummy driver has no microphone. Opening it must fail visibly
+				# without capturing, hiding the avatar or opening the chat panel.
+				mic.button_pressed = true
+				var notice: Label = main.get_node("MicrophoneDock/VoiceNotice")
+				assert(not mic.button_pressed and not capture.active)
+				assert(notice.is_visible_in_tree() and "麥克風" in notice.text)
+				assert(main.get_node("Avatar").is_visible_in_tree() and not main.get_node("ChatBubble").visible)
 				print("VOICE PASSED ", seen_mouth, " ", saw_interruption)
 				quit(0)
 	return false

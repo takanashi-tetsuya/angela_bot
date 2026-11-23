@@ -1,4 +1,4 @@
-"""Local, cancellable Japanese speech synthesis and recognition for desktop sessions."""
+"""Local, cancellable speech recognition and synthesis for desktop sessions."""
 
 import asyncio
 import base64
@@ -42,11 +42,20 @@ async def _run(command, *, input_data=None, env=None, timeout=45):
             await child.wait()
 
 
-async def recognize(pcm: bytes) -> str:
+async def recognize(pcm: bytes, *, language: str = "auto") -> str:
     """Accept only raw mono 16 kHz signed little-endian PCM from the desktop."""
     if not 0 < len(pcm) <= MAX_RECORDING or len(pcm) % 2:
         raise ValueError("Invalid microphone audio")
-    model = Path(os.getenv("ANGELA_WHISPER_MODEL") or application_home() / "data/models/whisper/ggml-tiny-q5_1.bin")
+    if language not in {"auto", "zh", "ja"}:
+        raise ValueError("Unsupported recognition language")
+    if not any(pcm):
+        return ""
+    models_dir = application_home() / "data/models/whisper"
+    model = models_dir / "ggml-small-q5_1.bin"
+    if override := os.getenv("ANGELA_WHISPER_MODEL"):
+        model = Path(override)
+    elif not model.is_file():
+        model = models_dir / "ggml-tiny-q5_1.bin"
     if not model.is_file():
         raise FileNotFoundError("Install a multilingual whisper.cpp model")
     with TemporaryDirectory(prefix="angela-listen-") as folder:
@@ -54,7 +63,7 @@ async def recognize(pcm: bytes) -> str:
         with wave.open(str(wav), "wb") as stream:
             stream.setparams((1, 2, RATE, 0, "NONE", ""))
             stream.writeframes(pcm)
-        await _run([find_executable("whisper-cli"), "-m", model, "-f", wav, "-l", "ja",
+        await _run([find_executable("whisper-cli"), "-m", model, "-f", wav, "-l", language,
                     "-ng", "-t", "4", "-nt", "-otxt", "-of", output], timeout=60)
         return output.with_suffix(".txt").read_text(encoding="utf-8").strip()[:4096]
 
@@ -79,14 +88,14 @@ def _japanese_engine():
 async def synthesize_segment(text: str, *, japanese: bool) -> bytes:
     with TemporaryDirectory(prefix="angela-speak-") as folder:
         wav = Path(folder, "voice.wav")
-        # Kana or a Japanese recording selects Open JTalk. Typed Chinese retains its own pronunciation.
+        # Kana or an explicit Japanese recording selects Open JTalk.
         use_japanese = _JA.search(text) or japanese
         if use_japanese:
             exe, dictionary, voice, env = _japanese_engine()
             argv = [exe, "-x", dictionary, "-m", voice, "-ow", wav]
         else:
-            language = "cmn" if _CJK.search(text) else "en"
-            argv, env = [find_executable("espeak-ng"), "-b", "1", "-v", language, "-w", wav, "--stdin"], None
+            voice_args = ["-v", "cmn+f2", "-s", "145"] if _CJK.search(text) else ["-v", "en"]
+            argv, env = [find_executable("espeak-ng"), "-b", "1", *voice_args, "-w", wav, "--stdin"], None
         await _run(argv, input_data=(text + "\n").encode("utf-8"), env=env)
         return wav.read_bytes()
 

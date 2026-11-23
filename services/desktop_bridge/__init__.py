@@ -1,4 +1,6 @@
-"""A private, per-launch KWin bridge for Angela's own Wayland surface."""
-from .bridge import BridgeUnavailable, KWinBridge
+"""Private, per-launch KWin integration for Angela's own Wayland surface."""
+from .bridge import KWinBridge
+from .gaze import GazeBridge
+from .kwin_script import BridgeUnavailable
 
-__all__ = ["BridgeUnavailable", "KWinBridge"]
+__all__ = ["BridgeUnavailable", "GazeBridge", "KWinBridge"]

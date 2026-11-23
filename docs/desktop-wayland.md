@@ -18,6 +18,10 @@
 
 Godot 會先提交空白的 Wayland surface，再發佈 app_id。啟動器在私人暫存目錄為引擎建立固定名稱 `org.angela.Desktop`，讓 KWin 首次設定視窗時便能辨識它。規則比對完整的程式名稱與 app_id 組合，並限定普通視窗。直接以系統的 `godot` 執行專案時，仍可預覽角色，完整的視窗規則需透過 `angela-desktop` 啟動。[KWin 的初始規則處理](https://github.com/KDE/kwin/blob/v6.7.5/src/xdgshellwindow.cpp#L1335) · [Godot 的原生 app_id](https://github.com/godotengine/godot/blob/4.7.2-stable/platform/linuxbsd/wayland/display_server_wayland.cpp#L83)
 
+## 跨螢幕視線
+
+在 KDE Wayland 上啟動桌寵後，Angela 的頭部與眼睛會跟隨整個桌面上的滑鼠，包括相鄰螢幕。啟動器為這個 Godot 程序載入唯讀的 KWin 腳本，依它自己的視窗位置與尺寸換算滑鼠的相對位置。每個程序的私人暫存通道只保留最新一筆量化結果，結束時會卸載腳本、刪除通道。視線在本機計算，由 Godot 依角色頭部骨骼的位置平滑轉動。使用 `--no-screen-gaze` 可切回視窗內追蹤。在其他桌面環境也會沿用視窗內追蹤。[KWin 視線腳本](../services/desktop_bridge/kwin/gaze.js) · [雙螢幕實測](../tests/integration/test_kwin_gaze.py)
+
 ## 角色與測試指令
 
 `--avatar /path/to/character.vrm` 可載入 VRM 1.0，或改選內嵌資源的人形 GLB。啟動器先找本機 `local_assets/Angela-Balzac.vrm`，缺少模型時載入公開的 `assets/characters/placeholder/observatory.glb`。GLB 可用 VRM 人形角色名稱對應骨骼，例如 `hips`、`head` 和 `leftUpperArm`。表情可透過 VRM preset 的 morphTargetBinds 或 GLB 同名 Blend Shape 對應。模型只交給本機 Godot。
@@ -28,7 +32,7 @@ Godot 會先提交空白的 Wayland surface，再發佈 app_id。啟動器在私
 
 獨立模式可搭配 `--action`、`--emotion` 預覽。Mock 模式在對話框輸入 `/action walk` 或 `/emotion confused` 可測試整條 WebSocket 路徑。一般文字會觸發思考、顯示回覆，以及說話與表情動畫。真實模式沿用既有模型與心理插件，並保留原有的記憶和送達流程。
 
-勾選「朗讀」會播放合成語音並依音訊時間控制嘴型。「日語錄音」和「連續」可直接與角色交談。語音辨識的結果進入普通聊天；開發工具由鍵盤輸入 `/dev` 或工具選單啟動。[語音操作與測試](voice.md)
+點一下角色下方的麥克風即可用中文連續交談，再點一下結束。打開聊天框後，同一個按鈕會移到標題列。聊天框內的「日語錄音」和「連續」使用日語，勾選「朗讀」可播放文字回覆並同步嘴型。開發工具由鍵盤輸入 `/dev` 或工具選單啟動。[語音操作與測試](voice.md)
 
 ## 自主移動
 
@@ -50,7 +54,7 @@ Wayland 的輸入區採整數邏輯像素。分數縮放時，只有覆蓋範圍
 
 ```bash
 GODOT_BIN="$PWD/.venv/bin/godot" .venv/bin/python -m pytest tests/integration/test_godot_desktop.py tests/integration/test_desktop_websocket.py
-ANGELA_TEST_KWIN=1 GODOT_BIN="$PWD/.venv/bin/godot" .venv/bin/python -m pytest tests/integration/test_wayland_desktop.py tests/integration/test_wayland_input_region.py tests/integration/test_kwin_motion.py
+ANGELA_TEST_KWIN=1 GODOT_BIN="$PWD/.venv/bin/godot" .venv/bin/python -m pytest tests/integration/test_wayland_desktop.py tests/integration/test_wayland_input_region.py tests/integration/test_kwin_motion.py tests/integration/test_kwin_gaze.py
 ```
 
 穿透驗收在桌寵後方開啟另一個 Wayland 客戶程式，讓它記錄實際收到的點擊。測試於 100%、125% 與 200% 縮放點擊角色、輪廓內洞、聊天輸入欄，以及收起對話後原本的面板位置。125% 的合成截圖另逐邊檢查透明度。[點擊投遞測試](../tests/integration/test_wayland_input_region.py) · [合成截圖測試](../tests/integration/test_wayland_desktop.py)

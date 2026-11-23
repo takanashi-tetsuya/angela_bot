@@ -71,7 +71,7 @@ async def launch(executable: str, options: argparse.Namespace) -> int:
     env = os.environ.copy()
     # Standalone and mock sessions must not attach to another core or movement bridge.
     for key in tuple(env):
-        if key.startswith("ANGELA_DESKTOP_") or key == "ANGELA_MOTION_DIR":
+        if key.startswith("ANGELA_DESKTOP_") or key in {"ANGELA_MOTION_DIR", "ANGELA_GAZE_DIR"}:
             del env[key]
     if avatar := avatar_path(options.avatar):
         env["ANGELA_AVATAR_PATH"] = str(avatar)
@@ -115,22 +115,30 @@ async def launch(executable: str, options: argparse.Namespace) -> int:
                 port = await agent.start(options.port)
                 env.update(ANGELA_DESKTOP_TOKEN=token, ANGELA_DESKTOP_PORT=str(port))
 
-            bind_window = None
+            from services.desktop_bridge import BridgeUnavailable, GazeBridge, KWinBridge
+
+            integrations = []
+            if sys.platform.startswith("linux") and not options.headless and options.screen_gaze:
+                integrations.append(GazeBridge())
             if options.kwin_movement:
-                from services.desktop_bridge import BridgeUnavailable, KWinBridge
-
+                integrations.append(KWinBridge())
+            bridges = []
+            for integration in integrations:
                 try:
-                    bridge = await stack.enter_async_context(KWinBridge())
+                    await stack.enter_async_context(integration)
                 except BridgeUnavailable as error:
-                    print(f"Angela movement unavailable: {error}", file=sys.stderr)
+                    print(f"Angela {integration.script_name} unavailable: {error}", file=sys.stderr)
                 else:
-                    env.update(bridge.environment)
+                    bridges.append(integration)
+                    env.update(integration.environment)
 
-                    async def bind_window(pid):
-                        try:
-                            await bridge.bind_process(pid)
-                        except BridgeUnavailable as error:
-                            print(f"Angela movement unavailable: {error}", file=sys.stderr)
+            async def bind_window(pid):
+                for bridge in bridges:
+                    try:
+                        await bridge.bind_process(pid)
+                    except BridgeUnavailable as error:
+                        print(f"Angela {bridge.script_name} unavailable: {error}", file=sys.stderr)
+
             return await _run_godot(executable, args, env, bind_window)
 
 
@@ -144,6 +152,8 @@ def main(argv=None) -> int:
                         help="initial standalone character action")
     parser.add_argument("--emotion", choices=("neutral", "happy", "sad", "angry", "surprised", "confused"),
                         help="initial standalone character expression")
+    parser.add_argument("--no-screen-gaze", dest="screen_gaze", action="store_false",
+                        help="track the pointer only while it is in the pet window")
     parser.add_argument("--kwin-movement", action="store_true", help="enable Angela-only movement on KDE Wayland")
     parser.add_argument("--godot", default=os.environ.get("GODOT_BIN"), help="path to the Godot 4.7.2 editor")
     parser.add_argument("--port", type=int, default=os.environ.get("ANGELA_DESKTOP_PORT", 0),

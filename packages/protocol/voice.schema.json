@@ -9,6 +9,10 @@
       "type": "object", "additionalProperties": false, "required": ["epoch"],
       "properties": {"epoch": {"$ref": "#/$defs/sequence"}}
     },
+    "capture_begin": {
+      "type": "object", "additionalProperties": false, "required": ["epoch"],
+      "properties": {"epoch": {"$ref": "#/$defs/sequence"}, "language": {"enum": ["auto", "zh", "ja"]}}
+    },
     "configure": {
       "type": "object", "additionalProperties": false, "required": ["epoch", "enabled"],
       "properties": {"epoch": {"$ref": "#/$defs/sequence"}, "enabled": {"type": "boolean"}}

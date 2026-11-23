@@ -25,6 +25,7 @@ func _ready() -> void:
 	$DragHandle.clicked.connect(func(): $ChatBubble.visible = not $ChatBubble.visible)
 	var voice = $ChatBubble/Layout/VoiceControls
 	voice.setup(_client, $Avatar)
+	$MicrophoneDock/MicrophoneSlot/Microphone.attach(voice, $ChatBubble, $MicrophoneDock/VoiceNotice)
 	voice.transcribed.connect(func(text: String):
 		_add_message("你　" + text)
 		_append_to_reply = false)

@@ -12,7 +12,7 @@ Angela 可透過 Godot 桌寵、本機 console 或聊天平台交談。三種入
 .venv/bin/angela-bot
 ```
 
-在 KDE Wayland 桌面，Angela 預設只顯示角色。單擊角色即可打開下方對話框，再點一下角色、按聊天框的 × 或按 Esc 都會收起對話框，角色會留在桌面。按住角色並移動滑鼠可拖曳桌寵。角色輪廓外及聊天收起後空出的區域會把點擊交給下方視窗。工具選單可讀取授權檔案、執行沙盒測試及預覽寫檔操作，也可輸入 `/dev 執行測試 test_math.py`。工作副本預設載入 `local_assets/Angela-Balzac.vrm`，其他安裝使用內建的 3D 佔位角色。可用 `--avatar /path/to/model.vrm` 指定自帶資源的人形 VRM 1.0 或 GLB。私人模型只在本機載入。
+在 KDE Wayland 桌面，Angela 會跟著整個桌面的滑鼠轉動眼睛和頭部。聊天框預設收起，角色下方有一個麥克風按鈕。單擊角色即可打開下方對話框，再點一下角色、按聊天框的 × 或按 Esc 都會收起對話框，角色會留在桌面。按住角色並移動滑鼠可拖曳桌寵。畫面上透明的區域會把點擊交給下方視窗。工具選單可讀取授權檔案、執行沙盒測試及預覽寫檔操作，也可輸入 `/dev 執行測試 test_math.py`。工作副本預設載入 `local_assets/Angela-Balzac.vrm`，其他安裝使用內建的 3D 佔位角色。可用 `--avatar /path/to/model.vrm` 指定自帶資源的人形 VRM 1.0 或 GLB。私人模型只在本機載入。
 
 ```bash
 .venv/bin/angela-desktop --standalone --action walk --emotion happy
@@ -24,7 +24,7 @@ Angela 可透過 Godot 桌寵、本機 console 或聊天平台交談。三種入
 
 Console 可以用 `/identity` 確認身分，用 `/memory_status` 查看可用知識庫。平台啟動器依 `ENABLE_TELEGRAM`、`ENABLE_QQ` 等設定啟用適配器。聊天模型預設使用 `services/core/chatbot/config/openai_tiered.toml`，也可用 `MODEL_CONFIG_PATH` 指定設定檔。
 
-開啟「連續」可用日語對話，說話時可打斷朗讀。使用「日語錄音」可逐次送出語音。桌面聊天會沿用同一使用者的文字和語音記憶。[語音與授權](docs/voice.md) · [開發工具與人工批准](docs/tool-gateway.md) · [效能與測試](docs/desktop-performance.md)
+點一下角色下方的麥克風即可連續用中文交談。說完稍停，Angela 會用聲音回答並同步嘴型。再點一次就會停止收音與朗讀。聊天框內另有「日語錄音」和日語「連續」模式。桌面聊天會沿用同一使用者的文字和語音記憶。[語音與授權](docs/voice.md) · [開發工具與人工批准](docs/tool-gateway.md) · [效能與測試](docs/desktop-performance.md)
 
 ## 自主任務
 
@@ -38,7 +38,7 @@ Console 可以用 `/identity` 確認身分，用 `/memory_status` 查看可用�
 | `services/workers/`、`services/proactive/` | 分工研究、程式與監測，保存研究證據、變更和工作偏好。 |
 | `apps/desktop/` | Godot 場景、角色控制、聊天氣泡與工具核准介面。 |
 | `services/core/` | `agent.py` 服務桌面連線，`adapters/` 連接各平台，`chatbot/` 處理對話、回覆與送達。 |
-| `services/desktop_bridge/`、`infra/kwin/` | KDE Wayland 自主移動、KWin 腳本及可匯入的視窗規則。 |
+| `services/desktop_bridge/`、`infra/kwin/` | KDE Wayland 跨螢幕視線追蹤、自主移動與視窗規則。 |
 | `packages/plugins/` | `memory/` 負責雙層記憶，`psychology/` 負責角色反應與心理狀態。兩者由核心的 `plugin_manager.py` 載入。 |
 | `services/tool_gateway/` | 具名工具、四級權限、Rootless Podman、Codex 沙盒及審查、人工批准與審計。 |
 | `services/voice/` | 本機 WAV 語音辨識、合成與嘴型時間序列。 |

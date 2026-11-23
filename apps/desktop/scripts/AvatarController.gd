@@ -3,6 +3,7 @@ extends TextureRect
 signal speaking_changed
 
 const Model = preload("res://scripts/AvatarModel.gd")
+const ScreenGaze = preload("res://scripts/ScreenGaze.gd")
 const LocalPose = preload("res://scripts/LocalPose.gd")
 const SuitLights = preload("res://scripts/SuitLights.gd")
 const PLACEHOLDER := "res://assets/characters/placeholder/observatory.glb"
@@ -12,6 +13,8 @@ const STATE_ACTION := {"idle": "idle", "thinking": "think", "working": "work", "
 @onready var motion = $World/Stage/Motion
 @onready var face = $Expression
 var local_pose
+var _screen_gaze := ScreenGaze.new()
+var _eye_in_avatar := Vector2(0.5, 0.22)
 var model
 var model_path := ""
 var state := "idle"
@@ -46,6 +49,9 @@ func _ready() -> void:
 	var camera: Camera3D = $World/Camera
 	camera.size = maxf(box.size.y, box.size.x / maxf(size.aspect(), 0.1)) * 1.12
 	camera.position = box.get_center() + Vector3(0, 0, maxf(box.size.length() * 1.2, 1.0))
+	if model.bones.has("head"):
+		var head: Vector3 = model.skeleton.get_bone_global_pose(model.bones["head"]).origin
+		_eye_in_avatar = camera.unproject_position(model.skeleton.to_global(head)) / Vector2($World.size)
 	motion.setup(model, $World/Stage/Tree)
 	face.model = model
 	local_pose = LocalPose.new()
@@ -69,8 +75,15 @@ func _resize_render_target() -> void:
 
 func _process(_delta: float) -> void:
 	if local_pose and local_pose.active:
-		var direction := 2.0 * get_local_mouse_position() / size.max(Vector2.ONE) - Vector2.ONE
-		local_pose.target_gaze = direction.clamp(-Vector2.ONE, Vector2.ONE)
+		var pointer := get_local_mouse_position()
+		var relative := _screen_gaze.position_in_window()
+		if relative.is_finite():
+			var in_viewport := relative * get_viewport_rect().size
+			pointer = get_global_transform_with_canvas().affine_inverse() * in_viewport
+		var offset := pointer - _eye_in_avatar * size
+		# A bounded 3D sight-line preserves the angle even at distant screen corners.
+		var gaze := Vector3(offset.x, offset.y, maxf(size.x * 0.4, 1.0)).normalized()
+		local_pose.target_gaze = Vector2(gaze.x, gaze.y)
 	if _pending_end and Time.get_ticks_msec() >= _speech_until:
 		_pending_end = false
 		_speech_active = false
