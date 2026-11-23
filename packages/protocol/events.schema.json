@@ -21,6 +21,14 @@
     }
   },
   "oneOf": [
+    {"properties": {"type": {"const": "voice.playback.ack"}, "payload": {"$ref": "urn:angela:voice#/$defs/ack"}}},
+    {"properties": {"type": {"enum": ["voice.configure"]}, "payload": {"$ref": "urn:angela:voice#/$defs/configure"}}},
+    {"properties": {"type": {"enum": ["voice.capture.begin", "voice.capture.end", "voice.interrupt", "voice.playback.reset", "voice.playback.end"]}, "payload": {"$ref": "urn:angela:voice#/$defs/epoch"}}},
+    {"properties": {"type": {"enum": ["voice.capture.chunk", "voice.playback.chunk"]}, "payload": {"$ref": "urn:angela:voice#/$defs/chunk"}}},
+    {"properties": {"type": {"enum": ["voice.transcript"]}, "payload": {"$ref": "urn:angela:voice#/$defs/transcript"}}},
+    {"properties": {"type": {"enum": ["voice.error"]}, "payload": {"$ref": "urn:angela:voice#/$defs/error"}}},
+    {"properties": {"type": {"enum": ["voice.playback.begin"]}, "payload": {"$ref": "urn:angela:voice#/$defs/begin"}}},
+    {"properties": {"type": {"enum": ["voice.playback.done"]}, "payload": {"$ref": "urn:angela:voice#/$defs/done"}}},
     {"properties": {"type": {"const": "session.hello"}, "payload": {"$ref": "#/$defs/hello"}}},
     {"properties": {"type": {"const": "session.ready"}, "payload": {"maxProperties": 0}}},
     {"properties": {"type": {"const": "chat.send"}, "payload": {"$ref": "#/$defs/chat"}}},

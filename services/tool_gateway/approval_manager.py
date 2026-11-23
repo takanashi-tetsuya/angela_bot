@@ -22,7 +22,7 @@ class ApprovalManager:
         self._closed = False
         self._pending: dict[str, ApprovalRequest] = {}
 
-    def issue(self, command: Command, ttl: int) -> ApprovalRequest:
+    def issue(self, command: Command, ttl: int, *, request_id: str | None = None) -> ApprovalRequest:
         with self._lock:
             if self._closed:
                 raise ValueError("Tool session is closed")
@@ -30,7 +30,7 @@ class ApprovalManager:
             self._pending = {key: req for key, req in self._pending.items() if req.expires_at > now}
             if len(self._pending) >= 32:
                 raise ValueError("Too many pending approvals")
-            request = ApprovalRequest(uuid4().hex, command, now + ttl)
+            request = ApprovalRequest(request_id or uuid4().hex, command, now + ttl)
             self._pending[request.request_id] = request
             return request
 

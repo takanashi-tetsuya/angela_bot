@@ -2,22 +2,32 @@
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 from pathlib import Path
 
 from packages.protocol.contracts.identity import PlatformIdentity
 from services.core.chatbot.call_options import accepts_keyword
 from services.core.event_bus import EventBus
 from services.core.state_manager import StateManager
+from services.core.chatbot.persona import use_persona
+from services.core.chatbot.settings import resource_path
+
+
+def desktop_profile() -> Path:
+    return resource_path("prompts/angela_2014.toml")
 
 
 async def create_desktop_runtime():
+    from services.core.plugin_manager import load_memory
     from services.core.chatbot.settings import configure_local_storage, load_environment
 
     load_environment()
     configure_local_storage(Path("data/desktop"))
     from services.core.chatbot.runtime import AdapterRuntime
 
-    return await AdapterRuntime.create()
+    profile = desktop_profile()
+    with use_persona(profile):
+        return await AdapterRuntime.create(memory_factory=partial(load_memory, character_profile=profile))
 
 
 class DesktopChat:
@@ -47,10 +57,11 @@ class DesktopChat:
             options = {}
             if accepts_keyword(self._runtime.process_message, "on_presentation"):
                 options["on_presentation"] = state.reaction
-            delivered = await self._runtime.process_message(
-                identity=self._identity, text=text, conversation_key=self._identity.key + ":session:default",
-                send_text=send, **options,
-            )
+            with use_persona(desktop_profile()):
+                delivered = await self._runtime.process_message(
+                    identity=self._identity, text=text, conversation_key=self._identity.key + ":session:default",
+                    send_text=send, **options,
+                )
             if not delivered:
                 await bus.publish("error", message="無法完成這次對話。")
         finally:

@@ -35,7 +35,10 @@ async def connect(port, token="test-token"):
         await writer.wait_closed()
 
 
-def test_chat_and_tools_share_transport_and_have_separate_authority(tmp_path):
+def test_chat_and_tools_share_transport_and_have_separate_authority(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANGELA_HOME", str(tmp_path))
+    monkeypatch.delenv("ANGELA_GUARDIAN_PORT", raising=False)
+
     async def exercise():
         proceed = asyncio.Event()
         turns = []
@@ -65,7 +68,7 @@ def test_chat_and_tools_share_transport_and_have_separate_authority(tmp_path):
                     await first.receive("session.ready")
                     await second.receive("session.ready")
                     assert len(runtimes) == run
-                    await first.send("tool.request", name="utc_time")
+                    await first.send("tool.request", name="write_file", arguments={"path": "note.txt", "content": "preview"})
                     preview = await first.receive("tool.approval_requested")
                     request_id = preview["request_id"]
                     await second.send("tool.approval", request_id=request_id, approved=False)

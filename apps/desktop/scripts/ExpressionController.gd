@@ -3,6 +3,7 @@ extends Node
 
 var emotion := "neutral"
 var speaking := false
+var voice_mouth := -1.0
 var model
 var _weights := {}
 var _clock := 0.0
@@ -37,9 +38,14 @@ func _process(delta: float) -> void:
 			target = blink
 			if chosen == "happy" and model.block_blink.has(chosen):
 				target *= 1.0 - float(_weights.get(chosen, 0))
-		elif key == "aa" and speaking:
-			target = 0.18 + 0.59 * absf(sin(_clock * 11.0))
+		elif key == "aa":
+			if voice_mouth >= 0.0:
+				target = voice_mouth
+			elif speaking:
+				target = 0.18 + 0.59 * absf(sin(_clock * 11.0))
 		var value := lerpf(float(_weights.get(key, 0)), target, blend) if key != "blink" else target
+		if key == "aa" and voice_mouth >= 0.0:
+			value = target
 		_weights[key] = value
 		for binding in model.expressions[key]:
 			var mesh: MeshInstance3D = binding[0]

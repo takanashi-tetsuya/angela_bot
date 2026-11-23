@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import os
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import lru_cache
 from pathlib import Path
 from services.core.chatbot.settings import resource_path
 import tomllib
@@ -21,15 +24,22 @@ from services.core.chatbot.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 
-_persona_cache: dict[str, Any] = {
-    "path": "",
-    "mtime_ns": 0,
-    "persona": {},
-    "rules": {},
-}
+_session_profile: ContextVar[Path | None] = ContextVar("session_persona", default=None)
+
+
+@contextmanager
+def use_persona(path: Path):
+    """Scope a platform's profile to this turn and its async child tasks."""
+    token = _session_profile.set(path)
+    try:
+        yield
+    finally:
+        _session_profile.reset(token)
 
 
 def _persona_path() -> Path:
+    if override := _session_profile.get():
+        return override
     configured = os.getenv("PERSONA_CONFIG_PATH", "prompts/persona.toml")
     return resource_path(configured)
 
@@ -41,16 +51,14 @@ def load_persona() -> dict[str, Any]:
 
 def _configured_persona() -> tuple[dict[str, Any], dict[str, Any]]:
     path = _persona_path()
-    current_mtime_ns = path.stat().st_mtime_ns
-    if str(path) != _persona_cache["path"] or current_mtime_ns != _persona_cache["mtime_ns"]:
-        persona_data = load_persona()
-        _persona_cache["persona"] = persona_data.get("persona", {})
-        # Keep only legacy voice/style compatibility; evidence rules are fixed
-        # in the system catalog, never loaded from this file.
-        _persona_cache["rules"] = persona_data.get("rules", {})
-        _persona_cache["path"] = str(path)
-        _persona_cache["mtime_ns"] = current_mtime_ns
-    return _persona_cache["persona"], _persona_cache["rules"]
+    return _read_profile(path, path.stat().st_mtime_ns)
+
+
+@lru_cache(maxsize=16)
+def _read_profile(path: Path, mtime_ns: int) -> tuple[dict[str, Any], dict[str, Any]]:
+    with path.open("rb") as handle:
+        data = tomllib.load(handle)
+    return data.get("persona", {}), data.get("rules", {})
 
 
 def _persona_fields() -> dict[str, Any]:

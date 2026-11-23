@@ -18,34 +18,19 @@ Godot 使用原生 WebSocket。每個文字訊息是一個 UTF-8 JSON 物件，�
 | --- | --- | --- |
 | 登入 | `session.hello` | `session.ready` |
 | 對話 | `chat.send` | `avatar.state`、`avatar.action`、`avatar.emotion`。`speech.start` 和 `speech.end` 標示 `chat.reply` 文字開始送達與結束。 |
-| 工具 | `tool.request` | 通知 `tool.request`，再傳送 `tool.approval_requested`，附請求 ID 與固定參數 |
+| 工具 | `tool.request` | L0/L1 回傳 `tool.result`，L2 傳送 `tool.approval_requested`，附請求 ID 與固定參數 |
 | 決定 | `tool.approval` | `tool.result` |
+| 語音 | `voice.configure`、`voice.capture.*`、`voice.interrupt`、`voice.playback.ack` | `voice.transcript`、`voice.playback.*`、`voice.error` |
 | 錯誤 | | `error` |
 
-事件結構見 [events.schema.json](../packages/protocol/events.schema.json)、[avatar.schema.json](../packages/protocol/avatar.schema.json) 和 [tools.schema.json](../packages/protocol/tools.schema.json)。
+事件結構見 [events.schema.json](../packages/protocol/events.schema.json)、[avatar.schema.json](../packages/protocol/avatar.schema.json)、[tools.schema.json](../packages/protocol/tools.schema.json) 和 [voice.schema.json](../packages/protocol/voice.schema.json)。
 
-桌面適配器從既有聊天執行器訂閱回覆與心理插件產生的角色提示。`StateManager` 將生命週期轉為事件。Godot 在本機選擇骨架動作、混合表情並控制嘴型。桌面目前以文字呈現回覆，這組說話事件標示文字呈現週期。KWin Bridge 由桌面啟動器按需建立，只有它和 KWin 腳本負責自主移動。[角色與 Wayland 平台實作](desktop-wayland.md)
+桌面適配器從既有聊天執行器訂閱回覆與心理插件產生的角色提示。`StateManager` 將生命週期轉為事件。Godot 在本機選擇骨架動作、混合表情並控制嘴型。這組說話事件標示文字呈現週期；啟用朗讀時，實際嘴型由播放時鐘驅動。KWin Bridge 由桌面啟動器按需建立，只有它和 KWin 腳本負責自主移動。[角色與 Wayland 平台實作](desktop-wayland.md)
 
 ## 工具執行
 
-預設政策只列出 `system_name` 與 `utc_time`。桌寵收集當次操作者的決定，閘道重新檢查政策後，直接以固定參數執行程式。核准綁定發出請求的連線，預設 60 秒到期，只能消耗一次。審計檔在應用目錄的 `logs/tool_gateway.jsonl`，只記錄時間、動作、請求 ID、工具名稱與執行模式。[預設政策](../services/tool_gateway/policies/default.yaml)
-
-Linux 預設模式 `local` 在主機執行這兩個唯讀工具。要使用容器，請依 Containerfile 裡的離線指令以靜態 BusyBox 建立本機映像，再將政策的 `sandbox` 設為 `container`。此模式透過 rootless Podman，以唯讀檔案系統、停用網路和非 root 身分執行。[Containerfile](../infra/sandbox/Containerfile)
+Gateway 在已驗證桌面連線的子程序中執行，詳見[開發工作區、L0–L3 權限、Codex 與 Rootless Podman](tool-gateway.md)。
 
 ## 語音
 
-語音以可獨立呼叫的 Python 介面提供。桌面聊天預設使用文字。辨識使用 whisper.cpp 及本機模型，輸入為 16 kHz、單聲道、16-bit PCM WAV。合成預設使用 eSpeak NG 的中文普通話聲音 `cmn`，回傳 WAV 位元組。嘴型介面把 WAV 的音量轉成有時間戳的 `mouth_open`，範圍為 0 至 1，結尾會閉嘴。
-
-```python
-from pathlib import Path
-
-from services.voice.asr import transcribe
-from services.voice.lipsync import mouth_frames
-from services.voice.tts import synthesize
-
-text = transcribe(Path("recording.wav"), Path("data/models/whisper/ggml-tiny-q5_1.bin"), language="zh")
-audio = synthesize(text, voice="cmn")
-frames = list(mouth_frames(audio))
-```
-
-本工作副本已具備執行檔與辨識權重。新環境需安裝 `whisper-cli` 和 `espeak-ng`，並提供多語模型。[whisper.cpp](https://github.com/ggml-org/whisper.cpp) · [多語模型](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-tiny-q5_1.bin) · [eSpeak NG](https://github.com/espeak-ng/espeak-ng)
+桌寵支援文字、按鍵錄音與連續日語語音。麥克風資料經本機 WebSocket 傳至 whisper.cpp，辨識結果與鍵盤輸入共用 Chatbot、人格及私人記憶。Open JTalk 合成日語 PCM，Godot 按實際播放位置更新嘴型並接受插話。啟動、授權與驗收方式見[語音說明](voice.md)。

@@ -71,8 +71,9 @@ _FRAME = re.compile(
     r"最近|今天|昨天|剛才|刚才|剛|刚|喜歡|喜欢|重看|在看|看過|看过|看了|在玩|玩了|在用|用過|用过|去了|"
     r"聊聊|你知道|是什麼|是什么|好看|很好玩|覺得|觉得|怎麼樣|怎么样|私は|最近|見た|見てる|を見た|"
     r"[我也又很想和跟與与或嗎吗呢了啊呀的はをと]", re.I)
+_JAPANESE_ADDRESS_REQUEST = r"(?:これからは?)?(?:私|僕)(?:を|のこと[はを])「?[\w・ー-]{1,32}?」?と(?:呼んで|呼ばないで)(?:ください|下さい|ね)?"
 _REDACT = re.compile(
-    r"https?://[^\s，。！？]+|[A-Za-z0-9_.+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}|"
+    _JAPANESE_ADDRESS_REQUEST + r"|https?://[^\s，。！？]+|[A-Za-z0-9_.+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}|"
     r"(?<![A-Za-z0-9_])@[A-Za-z0-9_.-]+|"
     r"(?<!\d)\+?\d(?:[\d -]{5,}\d)(?!\d)|"
     r"(?<![\w-])(?:sk-|gh[pousr]_|ghs_|AKIA)[A-Za-z0-9_-]{8,}|"
@@ -188,7 +189,7 @@ social_plan (boolean)."""
 _PRIVATE_CUE = re.compile(
     r"(?:(?:上次|上回|以前|之前)我|我(?:上次|上回|以前|之前|平常|平時|平时|通常|最喜歡|最喜欢)|"
     r"(?:你|妳)?(?:還|还)?[記记]得(?:我|上次)|(?:我(?:們|们)?|跟你|和你)(?:上次|之前)(?:說|说|提|聊)|"
-    r"\b(?:my (?:usual|preferences?|habits?)|i (?:told|asked) you|our last conversation)\b)", re.I)
+    r"(?:私|僕)の(?:呼び名|ニックネーム)|\b(?:my (?:usual|preferences?|habits?)|i (?:told|asked) you|our last conversation)\b)", re.I)
 _DOCUMENT_CUE = re.compile(
     r"原文|劇情|剧情|故事(?:裡|里|中)|知識庫|知识库|(?:來源|原始|来源)文件|"
     r"\b(?:TEI|source (?:text|document)|in the story)\b", re.I)
@@ -203,6 +204,7 @@ _PRIVATE_ONLY = re.compile(
     r"(?:(?:怎麼|怎么|應該|应該|应该)?(?:稱呼|称呼)我|(?:怎麼|怎么)叫我|"
     r"(?:最|平常|通常)?(?:喜歡|喜欢|愛|爱)(?:喝|吃|用)?(?:什麼|什么))"
     r"(?:嗎|吗|呢|來著|来着)?|"
+    r"(?:私|僕)の(?:呼び名|名前|ニックネーム)は(?:何|なん)(?:ですか|だっけ|でしたか)?|"
     r"(?:do you remember )?what (?:did i (?:ask|tell) you to call me|is my (?:favorite|usual) drink)", re.I)
 _DOCUMENT_ONLY = re.compile(
     r"(?:根據|根据|按照|依照)?(?:這份|这份|該|该)?(?:原文|(?:tei|來源文件|来源文件)(?:原文)?)"
@@ -239,6 +241,8 @@ async def _classify(text, engine, persona_names, *, route_turn):
         return TurnNeeds()
     aliases = tuple(dict.fromkeys((*_PERSONA, *(name for name in persona_names if name))))
     excluded = _IGNORED | ({alias.casefold() for alias in aliases} - _PUBLIC_CHARACTER)
+    if re.fullmatch(_JAPANESE_ADDRESS_REQUEST, _trim_address(text, aliases)):
+        return TurnNeeds(memory_scope="private")
     safe_text = _REDACT.sub(" … ", text)
     core = _trim_address(safe_text, aliases)
     if not any(c.isalpha() for c in core) or _CHAT_ONLY.fullmatch(core):

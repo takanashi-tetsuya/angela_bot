@@ -12,7 +12,7 @@ Angela 可透過 Godot 桌寵、本機 console 或聊天平台交談。三種入
 .venv/bin/angela-bot
 ```
 
-在 KDE Wayland 桌面，按住角色以滑鼠拖曳，在下方對話框輸入訊息。工具選單提供系統名稱和 UTC 時間，核准對話框會列出執行參數。工作副本預設載入 `local_assets/Angela-Balzac.vrm`，其他安裝使用內建的 3D 佔位角色。可用 `--avatar /path/to/model.vrm` 指定自帶資源的人形 VRM 1.0 或 GLB。私人模型只在本機載入。
+在 KDE Wayland 桌面，按住角色以滑鼠拖曳，在下方對話框輸入訊息。工具選單可讀取授權檔案、執行沙盒測試及預覽寫檔操作，也可輸入 `/dev 執行測試 test_math.py`。工作副本預設載入 `local_assets/Angela-Balzac.vrm`，其他安裝使用內建的 3D 佔位角色。可用 `--avatar /path/to/model.vrm` 指定自帶資源的人形 VRM 1.0 或 GLB。私人模型只在本機載入。
 
 ```bash
 .venv/bin/angela-desktop --standalone --action walk --emotion happy
@@ -24,6 +24,8 @@ Angela 可透過 Godot 桌寵、本機 console 或聊天平台交談。三種入
 
 Console 可以用 `/identity` 確認身分，用 `/memory_status` 查看可用知識庫。平台啟動器依 `ENABLE_TELEGRAM`、`ENABLE_QQ` 等設定啟用適配器。聊天模型預設使用 `services/core/chatbot/config/openai_tiered.toml`，也可用 `MODEL_CONFIG_PATH` 指定設定檔。
 
+開啟「連續」可用日語對話，說話時可打斷朗讀。使用「日語錄音」可逐次送出語音。桌面聊天會沿用同一使用者的文字和語音記憶。[語音與授權](docs/voice.md) · [開發工具與人工批准](docs/tool-gateway.md) · [效能與測試](docs/desktop-performance.md)
+
 ## 專案結構
 
 | 位置 | 職責 |
@@ -32,7 +34,7 @@ Console 可以用 `/identity` 確認身分，用 `/memory_status` 查看可用�
 | `services/core/` | `agent.py` 服務桌面連線，`adapters/` 連接各平台，`chatbot/` 處理對話、回覆與送達。 |
 | `services/desktop_bridge/`、`infra/kwin/` | KDE Wayland 自主移動、KWin 腳本及可匯入的視窗規則。 |
 | `packages/plugins/` | `memory/` 負責雙層記憶，`psychology/` 負責角色反應與心理狀態。兩者由核心的 `plugin_manager.py` 載入。 |
-| `services/tool_gateway/` | 白名單、逐次核准、執行與審計。可依本機政策選用 Podman 容器。 |
+| `services/tool_gateway/` | 具名工具、四級權限、Rootless Podman、Codex 沙盒及審查、人工批准與審計。 |
 | `services/voice/` | 本機 WAV 語音辨識、合成與嘴型時間序列。 |
 | `packages/protocol/` | 桌面事件、工具與角色狀態的 JSON Schema，以及核心與插件共用的 Python 契約。 |
 | `assets/`、`local_assets/` | 公開美術與動畫、僅供本機使用的私人素材。 |
@@ -41,6 +43,8 @@ Console 可以用 `/identity` 確認身分，用 `/memory_status` 查看可用�
 桌面連線、語音介面及資料邊界見[架構說明](docs/architecture.md)。劇情語料與圖查詢見[記憶插件說明](packages/plugins/memory/README.md)。模型與第三方程式的來源見 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)。
 
 ## 使用記憶庫
+
+桌面端的安潔拉使用《樂園追放》電影人格與獨立劇情庫。可在聊天框輸入 `/tei ディンゴ` 查詢劇情，或告訴她希望使用的稱呼。桌面重新啟動後，同一身分可繼續沿用已保存的個人記憶。[角色資料、來源與個人記憶](docs/desktop-character.md)
 
 此工作副本的 `data/sennmem/release/` 保留原有的雙層劇情庫，內含 52,013 個 L1 節點與 52,013 條硬連接。發布清單標記為部分語料，共有 11,018 個 L2 Episode。私人對話從 `data/sennmem-dialog/dialog.sqlite` 中該身分和受眾可讀的事件建立查詢視圖。私人視圖僅在記憶體內量化。
 

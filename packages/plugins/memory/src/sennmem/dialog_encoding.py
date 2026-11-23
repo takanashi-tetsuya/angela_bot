@@ -16,15 +16,17 @@ from .dialog_recall import resolve_event_day
 # Work on original spans, so every claim can refer to verbatim evidence.
 _SENTENCES = re.compile(r"[^。！？!?；;\n.]+[。！？!?；;.]*")
 _QUOTED = re.compile(r"""「[^」]*」|『[^』]*』|“[^”]*”|"[^"]*"|‘[^’]*’|(?<!\w)'[^'\n]+'(?!\w)""")
-_INDIRECT = re.compile(r"如果|假如|倘若|要是|假設|假设|台詞|台词|轉述|转述|[她他][說说]|[朋友家人同事][說说]|\b(?:if|unless|hypothetically|said|suppose)\b", re.I)
+_INDIRECT = re.compile(r"如果|假如|倘若|要是|假設|假设|台詞|台词|轉述|转述|[她他][說说]|[朋友家人同事][說说]|もし|仮に|たとえば|例えば|\b(?:if|unless|hypothetically|said|suppose)\b", re.I)
 _QUESTION = re.compile(r"[?？]|[嗎吗][。.!！\s]*$")
 _INTENDED = re.compile(r"打算|計[劃画划]|計畫|计划|希望|預計|预计|也許|也许|可能|"
                        r"\b(?:will|might|hope to|plan to|planning to|intend to)\b", re.I)
-_TEMPORARY = re.compile(r"今天|今晚|這次|这次|暫時|暂时|今天想|today|tonight|for now|this time", re.I)
+_TEMPORARY = re.compile(r"今天|今晚|這次|这次|暫時|暂时|今天想|今日だけ|今夜だけ|今回だけ|一時的に|today|tonight|for now|this time", re.I)
 _CONJUNCTION = re.compile(r"(?:但|不過|不过|除非|而不是|\bbut\b|\bexcept\b|\bunless\b)", re.I)
 _SUBJECT_PREFIX = r"(?:(?:以[後后]|往[後后]|今[後后]|[從从]現在起|[從从]现在起|[請请]|麻[煩烦]|你|妳|您|先)\s*)*"
 _ADDRESS = re.compile(_SUBJECT_PREFIX + r"(?P<neg>不要|[別别]|不用)?(?:再|改|直接)?(?:叫|喊|[稱称]呼)我\s*(?P<name>[\w·・ -]{1,32}?)(?:就好|即可)?$", re.I)
 _EN_ADDRESS = re.compile(r"(?:(?:from now on|please)\s+)*(?P<neg>don't |do not |never )?call me\s+(?P<name>[\w·・ -]{1,32}?)(?: instead| anymore)?$", re.I)
+_JA_ADDRESS = re.compile(r"(?:これからは?)?(?:私|僕)(?:を|のこと[はを])(?P<bracket>「)?(?P<name>[\w・ー-]{1,32}?)(?(bracket)」)"
+                         r"と(?:呼んで|(?P<neg>呼ばないで))(?:ください|下さい|ね)?$")
 _CONTACT = re.compile(_SUBJECT_PREFIX + r"(?P<act>不要|[別别]|不用|不必|可以|[歡欢]迎)(?:再)?(?:主[動动])?(?:[詢询]問|[詢询]问|追[問问]|[問问]|提醒|[聯联][絡络繫系])(?:我)?(?P<topic>.*)$")
 _EN_CONTACT = re.compile(r"(?:(?:from now on|please)\s+)*(?P<act>don't|do not|never|you can|feel free to)\s+(?:ask|remind|contact|check in with) me(?: about)?\s*(?P<topic>.*)$", re.I)
 _INTEREST = re.compile(r"(?:我(?:一直|平時|平常|最|很|特別)?(?:喜[歡欢]|熱愛|热爱)|我(?:的)?(?:興趣|兴趣|愛好|爱好)是|I (?:really |especially )?(?:like|love) |my hobby is )(?P<topic>.+)$", re.I)
@@ -97,7 +99,7 @@ def _claim(clause, timestamp, temporary):
         return Claim("hypothesis", "interest:" + topic, topic, clause) if topic else None
     if temporary:
         return None
-    if match := (_ADDRESS.fullmatch(clause) or _EN_ADDRESS.fullmatch(clause)):
+    if match := (_ADDRESS.fullmatch(clause) or _EN_ADDRESS.fullmatch(clause) or _JA_ADDRESS.fullmatch(clause)):
         return Claim("retract" if match["neg"] else "preference", "address", match["name"].strip(), clause)
     if match := (_CONTACT.fullmatch(clause) or _EN_CONTACT.fullmatch(clause)):
         topic = _topic(match["topic"])
@@ -129,11 +131,12 @@ def encode_turn(*, source_id, role, speaker, recorded_at, text, subject="", topi
     if role == "user":
         for sentence in _SENTENCES.finditer(masked):
             original = text[sentence.start():sentence.end()]
-            if (_QUESTION.search(original) or _INDIRECT.search(original) or _QUOTED.search(original)
-                    or any(char in original for char in '「」『』“”"') or _CONJUNCTION.search(original)):
+            statement = original.strip().rstrip("。.!！；;").strip()
+            has_quotes = _QUOTED.search(original) or any(char in original for char in '「」『』“”"')
+            if (_QUESTION.search(original) or _INDIRECT.search(original) or _CONJUNCTION.search(original)
+                    or (has_quotes and not _JA_ADDRESS.fullmatch(statement))):
                 continue
             temporary = bool(_TEMPORARY.search(original))
-            statement = original.strip().rstrip("。.!！；;").strip()
             if match := _LONG_INTEREST.fullmatch(statement):
                 label = match["topic"]
                 claim = Claim("preference", "interest:" + label, label, statement)

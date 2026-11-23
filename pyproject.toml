@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "angela-chatbot"
 version = "0.0.1"
 readme = "README.md"
-license-files = ["THIRD_PARTY_NOTICES", "licenses/*.txt"]
+license-files = ["THIRD_PARTY_NOTICES", "licenses/*.txt", "third_party/codex/LICENSE", "third_party/codex/NOTICE"]
 description = "Angela chatbot with a Godot desktop client and memory and psychology plugins"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -32,6 +32,7 @@ adapters = [
 [project.scripts]
 angela-bot = "services.core.chatbot.__main__:main"
 angela-console = "services.core.chatbot.console:main"
+angela-tool-gateway = "services.tool_gateway.server:serve_stdio"
 angela-core = "services.core.agent:main"
 angela-desktop = "apps.desktop.launcher:main"
 sennmem = "packages.plugins.memory.__main__:main"
@@ -40,6 +41,7 @@ sennmem = "packages.plugins.memory.__main__:main"
 include-package-data = false
 
 [tool.setuptools.data-files]
+"share/angela/sandbox" = ["infra/sandbox/Containerfile", "infra/sandbox/run_tests.py"]
 "share/angela/kwin" = ["infra/kwin/angela.kwinrule"]
 
 [tool.setuptools.packages.find]

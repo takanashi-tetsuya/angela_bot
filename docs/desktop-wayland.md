@@ -24,6 +24,8 @@ Godot 會先提交空白的 Wayland surface，再發佈 app_id。啟動器在私
 
 獨立模式可搭配 `--action`、`--emotion` 預覽。Mock 模式在對話框輸入 `/action walk` 或 `/emotion confused` 可測試整條 WebSocket 路徑。一般文字會觸發思考、顯示回覆，以及說話與表情動畫。真實模式沿用既有模型與心理插件，並保留原有的記憶和送達流程。
 
+勾選「朗讀」會播放合成語音並依音訊時間控制嘴型。「日語錄音」和「連續」可直接與角色交談。語音辨識的結果進入普通聊天；開發工具由鍵盤輸入 `/dev` 或工具選單啟動。[語音操作與測試](voice.md)
+
 ## 自主移動
 
 `--kwin-movement` 啟用獨立的本機 Desktop Bridge。它用工作階段 D-Bus 載入隨安裝提供的固定 KWin 腳本，只綁定啟動器剛產生的 Godot PID、精確 app_id `org.angela.Desktop` 和該原生主視窗的內部 ID。比對不唯一時略過。Godot 經每次啟動專屬的私人目錄提出 walk 或 cancel。Bridge 只接受該次 KWin D-Bus 擁有者提供的視窗和工作區尺寸。

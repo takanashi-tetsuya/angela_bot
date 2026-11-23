@@ -1,5 +1,5 @@
-allowed_commands:
-  - system_name
-  - utc_time
+# The gateway enforces the levels in code. This list can only narrow those grants.
+allowed_commands: [system_name, utc_time, read_file, run_tests, write_file, fetch_url]
 approval_ttl_seconds: 60
+# Fixed L0 diagnostics only. All L1 development programs require rootless Podman.
 sandbox: local

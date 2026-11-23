@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 data/
+/tool_workspace/
 logs/
 /cache/
 /.cache/
@@ -30,3 +31,4 @@ dist/
 .godot/
 /local_assets/*
 !/local_assets/.gitkeep
+/infra/codex_guardian/target/

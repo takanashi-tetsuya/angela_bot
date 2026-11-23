@@ -4,6 +4,7 @@ signal speaking_changed
 
 const Model = preload("res://scripts/AvatarModel.gd")
 const LocalPose = preload("res://scripts/LocalPose.gd")
+const SuitLights = preload("res://scripts/SuitLights.gd")
 const PLACEHOLDER := "res://assets/characters/placeholder/observatory.glb"
 const STATE_ACTION := {"idle": "idle", "thinking": "think", "working": "work", "speaking": "speak"}
 
@@ -16,6 +17,7 @@ var state := "idle"
 var _speech_until := 0
 var _pending_end := false
 var _speech_active := false
+var _voice_playing := false
 var _target_action := "idle"
 var _window_walking := false
 
@@ -44,6 +46,7 @@ func _ready() -> void:
 	local_pose = LocalPose.new()
 	local_pose.model = model
 	model.skeleton.add_child(local_pose)
+	local_pose.suit_lights = SuitLights.new(model.meshes)
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--action="):
 			set_action(argument.trim_prefix("--action="))
@@ -52,7 +55,7 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	if local_pose:
+	if local_pose and local_pose.active:
 		var direction := 2.0 * get_local_mouse_position() / size.max(Vector2.ONE) - Vector2.ONE
 		local_pose.target_gaze = direction.clamp(-Vector2.ONE, Vector2.ONE)
 	if _pending_end and Time.get_ticks_msec() >= _speech_until:
@@ -73,19 +76,42 @@ func set_window_walking(active: bool) -> void:
 
 
 func _apply_motion() -> void:
-	var speaking := _speech_active or _target_action == "speak"
+	var speaking := _speech_active or _voice_playing or _target_action == "speak"
 	if face.speaking != speaking:
 		face.speaking = speaking
 		speaking_changed.emit()
 	if _window_walking:
 		motion.set_action("walk")
-	elif _speech_active and _target_action in ["idle", "think", "speak"]:
+	elif (_speech_active or _voice_playing) and _target_action in ["idle", "think", "speak"]:
 		motion.set_action("speak")
 	else:
 		motion.set_action(_target_action)
+	if local_pose:
+		local_pose.action = motion.action
+
+
+func set_voice_mouth(weight: float) -> void:
+	face.voice_mouth = clampf(weight, 0.0, 1.0)
+	if not _voice_playing:
+		_voice_playing = true
+		_apply_motion()
+
+
+func set_voice_pending() -> void:
+	face.voice_mouth = 0.0
+	_voice_playing = false
+	_apply_motion()
+
+
+func clear_voice_mouth() -> void:
+	face.voice_mouth = -1.0
+	if _voice_playing:
+		_voice_playing = false
+		_apply_motion()
 
 
 func reset_activity() -> void:
+	clear_voice_mouth()
 	_speech_active = false
 	_pending_end = false
 	state = "idle"

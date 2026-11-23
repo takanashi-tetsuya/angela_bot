@@ -8,7 +8,11 @@ from services.core.chatbot.llm.progress_stream import streaming_route
 from services.core.chatbot.reply_notices import is_known_failure_notice
 
 
-def load_memory(project_root: Path) -> MemoryPlugin:
+def load_memory(project_root: Path, *, character_profile: Path | None = None) -> MemoryPlugin:
+    if character_profile is not None:
+        from packages.plugins.memory.character_library import character_memory
+
+        return character_memory(project_root, character_profile)
     from packages.plugins.memory import create_memory_backend
 
     return create_memory_backend(project_root)

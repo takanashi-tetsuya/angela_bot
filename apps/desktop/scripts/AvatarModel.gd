@@ -1,7 +1,8 @@
 extends RefCounted
 ## Bind runtime glTF nodes and VRM 1.0 semantic names to their Godot resources.
 
-const HUMANOID := ["hips", "spine", "chest", "head", "leftEye", "rightEye",
+const HUMANOID := ["hips", "spine", "chest", "neck", "head", "leftEye", "rightEye",
+		"leftShoulder", "rightShoulder", "leftHand", "rightHand",
 		"leftUpperArm", "rightUpperArm", "leftLowerArm", "rightLowerArm",
 		"leftUpperLeg", "rightUpperLeg", "leftLowerLeg", "rightLowerLeg"]
 const Manifest = preload("res://scripts/AvatarManifest.gd")
@@ -11,6 +12,8 @@ var scene: Node3D
 var skeleton: Skeleton3D
 var bones := {}
 var hair: Array[int] = []
+var garment_bones: Array[int] = []
+var equipment_hinges: Array[int] = []
 var expressions := {}
 var block_blink := {}
 var meshes: Array[MeshInstance3D] = []
@@ -85,6 +88,10 @@ func _bind_scene(meta: Dictionary, state: GLTFState) -> bool:
 				bones[role] = index
 		if name == "hair":
 			hair.append(index)
+		if name in ["skirt", "coathem", "scarfroot"]:
+			garment_bones.append(index)
+		if name in ["visorhinge", "sensorhinge", "equipmenthinge"]:
+			equipment_hinges.append(index)
 	if not bones.has_all(["hips", "head"]):
 		return false
 	var ancestor := skeleton.get_bone_parent(bones.head)

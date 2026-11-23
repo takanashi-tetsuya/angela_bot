@@ -28,5 +28,27 @@ https://github.com/ggml-org/whisper.cpp
 https://huggingface.co/ggerganov/whisper.cpp
 https://github.com/espeak-ng/espeak-ng
 
-The optional tool sandbox uses a host-supplied static BusyBox (GPL-2.0).
-https://busybox.net/license.html
+The development-test sandbox runs a separately installed rootless Podman
+and uses the official Python 3.12 slim Debian container image. The image
+retains the notices and licenses of its constituent packages.
+https://podman.io/
+https://github.com/docker-library/python
+
+Japanese desktop speech uses a separately installed Open JTalk and HTS engine
+(BSD-3-Clause), the NAIST Japanese dictionary (BSD-3-Clause), and the NIT
+ATR503 M001 voice released by the HTS Working Group under CC BY 3.0.
+Voice copyright 2003–2012 Nagoya Institute of Technology, Department of
+Computer Science, and 2003–2008 Tokyo Institute of Technology,
+Interdisciplinary Graduate School of Science and Engineering. The voice is
+used for generic Japanese synthesis and is not a recording of the character
+or its actors. Engine, dictionary and voice packages retain their licenses.
+https://open-jtalk.sourceforge.net/
+https://hts-engine.sourceforge.net/
+https://creativecommons.org/licenses/by/3.0/
+
+The Linux sandbox and Guardian reviewer sources in third_party/codex are from
+openai/codex, rust-v0.166.0 (6ff1e1ca3b30fc8b914720681fcf5fe62e95f856).
+Their Apache-2.0 license and upstream NOTICE are retained in that directory.
+The Guardian adapter includes the upstream assessment parser and uses bindings
+for three enum definitions from codex-protocol. The Codex executable is
+installed separately. https://github.com/openai/codex

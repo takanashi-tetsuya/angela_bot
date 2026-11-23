@@ -1,4 +1,4 @@
-"""Validate desktop messages against the three bundled JSON Schema documents."""
+"""Validate desktop messages against the bundled JSON Schema documents."""
 
 import json
 from functools import cache
@@ -11,7 +11,7 @@ from referencing import Registry, Resource
 @cache
 def _validator() -> Draft202012Validator:
     resources = {}
-    for name in ("avatar", "tools", "events"):
+    for name in ("avatar", "tools", "voice", "events"):
         path = files(__package__).joinpath(f"{name}.schema.json")
         schema = json.loads(path.read_text(encoding="utf-8"))
         resources[schema["$id"]] = Resource.from_contents(schema)

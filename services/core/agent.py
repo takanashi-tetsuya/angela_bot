@@ -12,6 +12,7 @@ import signal
 from .adapters.desktop import DesktopChat, create_desktop_runtime
 from websockets.exceptions import ConnectionClosed
 
+from .desktop_voice import DesktopVoice
 from .desktop_transport import DEFAULT_PORT, HOST, DesktopListener, Receive, Send, Transport
 from .event_bus import EventBus
 from .state_manager import StateManager
@@ -20,48 +21,90 @@ logger = logging.getLogger(__name__)
 
 
 def create_gateway():
-    from services.tool_gateway.server import GatewaySession
+    from services.tool_gateway.client import GatewayClient
 
-    return GatewaySession()
+    return GatewayClient()
 
 
 class DesktopSession:
     """Keep one client's tool grants, chat task and outgoing avatar events together."""
 
-    def __init__(self, chat: DesktopChat, gateway, bus: EventBus) -> None:
+    def __init__(self, chat: DesktopChat, gateway, bus: EventBus, *, mock=False) -> None:
         self.chat = chat
         self.gateway = gateway
         self.bus = bus
         self.state = StateManager(bus)
+        self._mock = mock
         self.turn: asyncio.Task | None = None
+        self.voice = DesktopVoice(bus, self._submit, self._cancel_turn)
+        self._tools = asyncio.Queue(maxsize=8)
+        self._tool_worker: asyncio.Task | None = None
+
+    async def _submit(self, text: str, *, allow_tools: bool = False) -> None:
+        if self.turn is not None and not self.turn.done():
+            await self.bus.publish("error", message="請等候當前回覆完成。")
+        elif not text.strip():
+            await self.bus.publish("error", message="請輸入訊息。")
+        elif allow_tools and text.strip().split(maxsplit=1)[0] == "/dev":
+            self.turn = asyncio.create_task(self._development(text))
+        else:
+            self.turn = asyncio.create_task(self._chat(text))
+
+    async def _development(self, text: str) -> None:
+        from .desktop_development import plan_development
+
+        await self.state.thinking()
+        try:
+            proposal = await plan_development(text, mock=self._mock)
+        except ValueError:
+            await self.bus.publish("error", message="無法將此需求對應到一項授權工具。請說明操作與工作區中的檔名。")
+            return
+        finally:
+            await self.state.finish_turn()
+        await self.handle({"type": "tool.request", "payload": proposal})
+
+    async def _cancel_turn(self) -> None:
+        if self.turn and self.turn is not asyncio.current_task():
+            self.turn.cancel()
+            await asyncio.gather(self.turn, return_exceptions=True)
 
     async def handle(self, event: dict) -> None:
         kind, payload = event["type"], event["payload"]
-        if kind == "chat.send":
-            if self.turn is not None and not self.turn.done():
-                await self.bus.publish("error", message="請等候當前回覆完成。")
-            elif not payload["text"].strip():
-                await self.bus.publish("error", message="請輸入訊息。")
-            else:
-                self.turn = asyncio.create_task(self._chat(payload["text"]))
-            return
-        try:
-            if kind == "tool.request":
-                response = self.gateway.request(payload["name"])
-                await self.bus.publish("tool.request", name=payload["name"])
-            elif kind == "tool.approval":
-                async with self.state.running_tool(payload["approved"]):
-                    response = await asyncio.to_thread(self.gateway.decide, payload["request_id"], payload["approved"])
-            else:
-                await self.bus.publish("error", message="此事件無法由客戶端發送。")
+        if kind in {"voice.configure", "voice.capture.begin", "voice.capture.chunk", "voice.capture.end",
+                    "voice.interrupt", "voice.playback.ack"}:
+            await self.voice.handle(kind, payload)
+        elif kind == "chat.send":
+            await self._submit(payload["text"], allow_tools=True)
+        elif kind in {"tool.request", "tool.approval"}:
+            try:
+                self._tools.put_nowait(event)
+            except asyncio.QueueFull:
+                await self.bus.publish("error", message="工具佇列已滿，請稍後重試。")
                 return
-        except ValueError:
-            await self.bus.publish("error", message="工具請求無效或已過期。")
-            return
-        except OSError:
-            await self.bus.publish("error", message="工具服務暫時無法使用。")
-            return
-        await self.bus.publish(response["type"], **response["payload"])
+            if self._tool_worker is None or self._tool_worker.done():
+                self._tool_worker = asyncio.create_task(self._drain_tools())
+        else:
+            await self.bus.publish("error", message="此事件無法由客戶端發送。")
+
+    async def _drain_tools(self) -> None:
+        # Serialize gateway requests without delaying microphone input and playback acknowledgements.
+        while not self._tools.empty():
+            event = self._tools.get_nowait()
+            kind, payload = event["type"], event["payload"]
+            try:
+                if kind == "tool.request":
+                    await self.bus.publish("tool.request", name=payload["name"])
+                    args = (payload["arguments"],) if "arguments" in payload else ()
+                    async with self.state.running_tool(payload["name"] == "run_tests"):
+                        response = await asyncio.to_thread(self.gateway.request, payload["name"], *args)
+                else:
+                    async with self.state.running_tool(payload["approved"]):
+                        response = await asyncio.to_thread(self.gateway.decide, payload["request_id"], payload["approved"])
+                await self.bus.publish(response["type"], **response["payload"])
+            except ValueError:
+                await self.bus.publish("error", message="工具請求不在授權範圍、參數有誤或核准已過期。")
+            except OSError:
+                await self.bus.publish("error", message="工具服務暫時無法使用。")
 
     async def _chat(self, text: str) -> None:
         try:
@@ -72,12 +115,12 @@ class DesktopSession:
                 await self.bus.publish("error", message="對話服務暫時無法回應，請檢查模型設定。")
 
     async def close(self) -> None:
-        try:
-            self.gateway.close()
-        finally:
-            if self.turn is not None:
-                self.turn.cancel()
-                await asyncio.gather(self.turn, return_exceptions=True)
+        await self.voice.close()
+        await self._cancel_turn()
+        if self._tool_worker:
+            self._tool_worker.cancel()
+            await asyncio.gather(self._tool_worker, return_exceptions=True)
+        await asyncio.to_thread(self.gateway.close)
 
 
 class DesktopAgent:
@@ -88,6 +131,7 @@ class DesktopAgent:
         if mock:
             from .adapters.desktop_mock import create_mock_runtime
             runtime_factory = create_mock_runtime
+        self._mock = mock
         self._token = token.encode("utf-8")
         self._chat = DesktopChat(runtime_factory)
         self._gateway_factory = gateway_factory
@@ -111,7 +155,7 @@ class DesktopAgent:
             ):
                 await bus.publish("error", message="桌面驗證失敗。")
                 return
-            session = DesktopSession(self._chat, self._gateway_factory(), bus)
+            session = DesktopSession(self._chat, self._gateway_factory(), bus, mock=self._mock)
             await bus.publish("session.ready")
             while True:
                 event = await receive()

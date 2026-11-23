@@ -65,19 +65,22 @@ def test_godot_desktop_event_flow(desktop_project):
             emit("speech.start")
             emit("chat.reply", text="你好")
             emit("chat.reply", text="，我們去散步。")
-            emit("speech.end")
-            emit("avatar.state", state="idle")
-            expect("tool.request", name="system_name")
-            expect("tool.request", name="utc_time")
-            first = dict(request_id="first", name="system_name", argv=["uname"])
+            expect("tool.request", name="write_file", arguments={"path": "notes.md", "content": "line one\nline two"})
+            docs = "https://docs.godotengine.org/en/stable/classes/class_skeleton3d.html"
+            expect("tool.request", name="fetch_url", arguments={"url": docs})
+            first = dict(request_id="first", name="write_file", level="L2",
+                         argv=["write_file", "notes.md", "line one\nline two", "create"])
             emit("tool.approval_requested", **first)
             emit("tool.approval_requested", **first)
-            emit("tool.approval_requested", request_id="second", name="utc_time", argv=["date", "-u"])
+            network = dict(name="fetch_url", level="L2", argv=["GET", docs])
+            emit("tool.approval_requested", request_id="second", **network)
             expect("tool.approval", request_id="first", approved=True)
             expect("tool.approval", request_id="second", approved=False)
-            emit("tool.result", request_id="second", name="utc_time", status="denied", output="declined")
-            expect("tool.request", name="system_name")
-            emit("tool.approval_requested", request_id="third", name="system_name", argv=["uname"])
+            emit("speech.end")
+            emit("avatar.state", state="idle")
+            emit("tool.result", request_id="second", name="fetch_url", level="L2", status="denied", output="declined", exit_code=None)
+            expect("tool.request", name="fetch_url", arguments={"url": "https://docs.python.org/3/library/unittest.html"})
+            emit("tool.approval_requested", request_id="third", **network)
             expect("chat.send", text="disconnect")
         except Exception as error:
             finished.set_exception(error)
@@ -94,6 +97,8 @@ def test_godot_desktop_event_flow(desktop_project):
                      "ANGELA_DESKTOP_PORT": str(server.socket.getsockname()[1])},
                 capture_output=True, text=True, timeout=25,
             )
+            if finished.done():
+                finished.result()
             assert result.returncode == 0 and "Desktop probe passed" in result.stdout, result.stderr
             finished.result(timeout=1)
             assert "ERROR:" not in result.stderr, result.stderr

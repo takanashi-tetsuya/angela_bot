@@ -1,4 +1,4 @@
-[gd_scene load_steps=10 format=3]
+[gd_scene load_steps=11 format=3]
 
 [ext_resource type="Script" path="res://scripts/DesktopWindow.gd" id="1"]
 [ext_resource type="PackedScene" path="res://scenes/Avatar.tscn" id="2"]
@@ -8,6 +8,8 @@
 [ext_resource type="Script" path="res://scripts/InteractionController.gd" id="6"]
 
 [ext_resource type="Script" path="res://scripts/DesktopMotion.gd" id="7"]
+
+[ext_resource type="Script" path="res://scripts/ToolArguments.gd" id="ToolArgs"]
 
 [sub_resource type="SystemFont" id="DesktopFont"]
 font_names = PackedStringArray("Noto Sans CJK TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans TC")
@@ -53,3 +55,6 @@ script = ExtResource("5")
 
 [node name="DesktopMotion" type="Node" parent="."]
 script = ExtResource("7")
+
+[node name="ToolArguments" type="ConfirmationDialog" parent="."]
+script = ExtResource("ToolArgs")

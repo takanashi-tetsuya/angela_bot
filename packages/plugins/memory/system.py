@@ -213,11 +213,11 @@ def _contract_identifier(value):
 
 
 class MemorySystem:
-    def __init__(self, config, *, application_cache_size=8):
+    def __init__(self, config, *, application_cache_size=8, domains=None):
         if type(application_cache_size) is not int or not 1 <= application_cache_size <= 8:
             raise ValueError('application_cache_size must be an integer in 1..8')
         self.config = config
-        self.domains = config.domain_registry()
+        self.domains = config.domain_registry() if domains is None else domains
         # A resolved immutable release may only belong to one logical library.
         # The operator registry, never model/user text, assigns that identity.
         self._source_bindings = {}

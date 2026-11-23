@@ -67,14 +67,25 @@ def test_real_runtime_identity_and_approved_command_in_isolated_home(tmp_path):
                 assert "平台：desktop" in text and "ID：local" in text
                 await send("tool.request", name="system_name")
                 assert (await receive("tool.request"))["name"] == "system_name"
+                info = await receive("tool.result")
+                assert info["level"] == "L0" and info["exit_code"] == 0
+                assert info["output"].strip() == platform.system()
+                await send("tool.request", name="write_file", arguments={"path": "note.txt", "content": "hello"})
+                assert (await receive("tool.request"))["name"] == "write_file"
                 preview = await receive("tool.approval_requested")
+                assert preview["level"] == "L2" and "hello" in preview["argv"]
+                assert not (tmp_path / "tool_workspace/note.txt").exists()
                 await send("tool.approval", request_id=preview["request_id"], approved=True)
                 assert (await receive("avatar.state"))["state"] == "working"
                 assert (await receive("avatar.action"))["action"] == "work"
                 assert (await receive("avatar.state"))["state"] == "idle"
                 assert (await receive("avatar.action"))["action"] == "idle"
                 result = await receive("tool.result")
-                assert result["status"] == "ok" and result["output"].strip() == platform.system()
+                assert result["status"] == "ok" and result["exit_code"] == 0
+                assert (tmp_path / "tool_workspace/note.txt").read_text() == "hello"
+                await send("tool.request", name="sudo")
+                await receive("tool.request")
+                assert (await receive("tool.result"))["level"] == "L3"
             finally:
                 await peer.close()
         finally:

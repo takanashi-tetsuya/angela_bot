@@ -49,19 +49,31 @@ func _process(_delta: float) -> bool:
 					quit(1)
 					return false
 				assert(main.get_node("DesktopMotion").requests == 0)
-				layout.get_node("Header/Tools").get_popup().id_pressed.emit(0)
-				layout.get_node("Header/Tools").get_popup().id_pressed.emit(1)
+				layout.get_node("Header/Tools").get_popup().id_pressed.emit(4)
+				var editor = main.get_node("ToolArguments")
+				assert(editor.visible)
+				editor._path.text = "notes.md"
+				editor._content.text = "line one\nline two"
+				editor.get_ok_button().pressed.emit()
+				phase = 7
+		7:
+			var editor = main.get_node("ToolArguments")
+			if not editor.visible:
+				layout.get_node("Header/Tools").get_popup().id_pressed.emit(5)
+				editor._path.text = "https://docs.godotengine.org/en/stable/classes/class_skeleton3d.html"
+				editor.get_ok_button().pressed.emit()
 				phase = 2
 		2:
-			if dialog.visible and '"uname"' in dialog.dialog_text:
+			if dialog.visible and '"notes.md"' in dialog.get_node("Details").text:
+				assert("line two" in dialog.get_node("Details").text)
 				dialog.get_ok_button().pressed.emit()
 				phase = 3
 		3:
-			if dialog.visible and '"date"' in dialog.dialog_text:
+			if dialog.visible and '"GET"' in dialog.get_node("Details").text:
 				dialog.get_cancel_button().pressed.emit()
 				phase = 4
 		4:
-			if layout.get_node("Feedback").text == "已拒絕　declined" and not avatar.face.speaking:
+			if "已拒絕" in layout.get_node("Feedback").text and "declined" in layout.get_node("Feedback").text and not avatar.face.speaking:
 				var motion = main.get_node("DesktopMotion")
 				assert(motion.requests == 1 and avatar.motion.action == "idle")
 				motion.walking_changed.emit(true)
@@ -74,7 +86,8 @@ func _process(_delta: float) -> bool:
 					push_error("The tool result displaced chat history.")
 					quit(1)
 					return false
-				layout.get_node("Header/Tools").get_popup().id_pressed.emit(0)
+				layout.get_node("Header/Tools").get_popup().id_pressed.emit(5)
+				main.get_node("ToolArguments").get_ok_button().pressed.emit()
 				phase = 5
 		5:
 			if dialog.visible:

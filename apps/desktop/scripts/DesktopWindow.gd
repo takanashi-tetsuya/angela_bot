@@ -1,7 +1,7 @@
 extends Control
 
-const TOOLS := ["system_name", "utc_time"]
-const TOOL_LABELS := ["系統名稱", "UTC 時間"]
+const TOOLS := ["system_name", "utc_time", "read_file", "run_tests", "write_file", "fetch_url"]
+const TOOL_LABELS := ["系統名稱", "UTC 時間", "讀取工作檔案", "執行開發測試", "寫入工作檔案…", "讀取開發文件…"]
 const RESULT_LABELS := {"ok": "已完成", "denied": "已拒絕", "error": "操作失敗"}
 const MAX_HISTORY_ENTRIES := 32
 
@@ -20,6 +20,15 @@ var _walk_requested := false
 
 
 func _ready() -> void:
+	var voice = $ChatBubble/Layout/VoiceControls
+	voice.setup(_client, $Avatar)
+	voice.transcribed.connect(func(text: String):
+		_add_message("你　" + text)
+		_append_to_reply = false)
+	voice.feedback.connect(_show_feedback)
+	$ToolArguments.submitted.connect(func(name: String, arguments: Dictionary):
+		_client.send_event("tool.request", {"name": name, "arguments": arguments}))
+	$ToolArguments.visibility_changed.connect(_refresh_motion)
 	get_window().title = "Angela"
 	get_viewport().transparent_bg = true
 	$DesktopMotion.walking_changed.connect($Avatar.set_window_walking)
@@ -71,8 +80,12 @@ func _show_feedback(text: String) -> void:
 
 
 func _request_tool(index: int) -> void:
-	if index >= 0 and index < TOOLS.size():
+	if index < 0 or index >= TOOLS.size():
+		return
+	if index < 2:
 		_client.send_event("tool.request", {"name": TOOLS[index]})
+	else:
+		$ToolArguments.edit(TOOLS[index])
 
 
 func _on_availability(available: bool) -> void:
@@ -81,6 +94,7 @@ func _on_availability(available: bool) -> void:
 	_send.disabled = not available
 	_tools.disabled = not available
 	if not available:
+		$ToolArguments.hide()
 		_approvals.clear()
 		_approval.hide()
 		_append_to_reply = false
@@ -108,7 +122,8 @@ func _on_event(kind: String, data: Dictionary) -> void:
 			_queue_approval(data)
 		"tool.result":
 			if data.get("status") is String and data.get("output") is String:
-				_show_feedback("%s　%s" % [RESULT_LABELS.get(data.status, data.status), data.output])
+				var code: String = " · 退出碼 %d" % data.exit_code if data.get("exit_code") is int or data.get("exit_code") is float else ""
+				_show_feedback("%s %s%s\n%s" % [data.get("level", ""), RESULT_LABELS.get(data.status, data.status), code, data.output])
 		"error":
 			if data.get("message") is String:
 				_show_feedback(data.message)
@@ -135,7 +150,10 @@ func _show_approval() -> void:
 	if _approvals.is_empty():
 		return
 	var request := _approvals[0]
-	_approval.dialog_text = "%s\n%s" % [request.name, JSON.stringify(request.argv)]
+	_approval.dialog_text = ""
+	var details: TextEdit = _approval.get_node("Details")
+	details.text = "%s　%s\n%s" % [request.get("level", "L2"), request.name, JSON.stringify(request.argv, "  ")]
+	details.scroll_vertical = 0
 	_approval.popup_centered()
 
 
@@ -150,7 +168,7 @@ func _resolve_approval(approved: bool) -> void:
 
 func _refresh_motion() -> void:
 	var editing := _input.has_focus() and not _input.text.is_empty()
-	var available := _approvals.is_empty() and not editing
+	var available: bool = _approvals.is_empty() and not editing and not $ToolArguments.visible
 	var idle: bool = $Avatar.state == "idle" and not $Avatar.face.speaking
 	$DesktopMotion.autonomous_enabled = idle
 	$DesktopMotion.set_available(available)

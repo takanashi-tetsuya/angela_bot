@@ -17,8 +17,9 @@ class AssociativeMemory(DialogBackend):
         self.graph = graph
 
     @classmethod
-    def from_env(cls, root):
-        graph = MemorySystem(MemorySystemConfig.from_env(root))
+    def from_env(cls, root, *, graph=None):
+        if graph is None:
+            graph = MemorySystem(MemorySystemConfig.from_env(root))
         return super().from_env(root, graph=graph)
 
     async def initialize(self):

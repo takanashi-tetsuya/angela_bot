@@ -7,6 +7,9 @@ config/features=PackedStringArray("4.7", "GL Compatibility")
 run/max_fps=30
 config/icon="res://assets/characters/placeholder/icon.png"
 
+[audio]
+driver/enable_input=true
+
 [display]
 display_server/driver.linuxbsd="wayland"
 window/size/viewport_width=350

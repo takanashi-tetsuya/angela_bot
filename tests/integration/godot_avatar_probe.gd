@@ -36,8 +36,70 @@ func _exercise() -> void:
 		await create_timer(0.23).timeout
 		assert(String(avatar.motion.playback.get_current_node()) == mode)
 		assert(avatar.face.speaking == (mode == "speak"))
+	await _exercise_equipment(avatar)
+	await _exercise_frame_rate_and_voice(avatar)
 	assert(not model.Manifest._embedded_data_only({"buffers": [{"uri": "../outside.bin"}]}))
 	assert(not model.Manifest._embedded_data_only({"nodes": [{"extensions": {"UnknownExtension": {}}}]}))
 	assert(model.Manifest._embedded_data_only({"images": [{"uri":"data:image/png;base64,AAAA"}]}))
 	print("Avatar probe passed")
 	quit()
+
+
+func _exercise_equipment(avatar) -> void:
+	assert(not avatar.model.garment_bones.is_empty())
+	assert(not avatar.local_pose.suit_lights.lights.is_empty())
+	var cloth := []
+	var hinge := []
+	var lamp_levels := []
+	var rig: Skeleton3D = avatar.model.skeleton
+	var has_hinge: bool = not avatar.model.equipment_hinges.is_empty()
+	assert(has_hinge or avatar.model_path != avatar.PLACEHOLDER)
+	var sample := func():
+		cloth.append(rig.get_bone_pose_rotation(avatar.model.garment_bones[0]))
+		lamp_levels.append(avatar.local_pose.suit_lights._last_level)
+		if has_hinge:
+			hinge.append(rig.get_bone_pose_rotation(avatar.model.equipment_hinges[0]))
+	avatar.local_pose.modification_processed.connect(sample)
+	avatar.set_action("idle")
+	await create_timer(0.2).timeout
+	avatar.set_action("walk")
+	await create_timer(0.8).timeout
+	avatar.set_action("work")
+	await create_timer(0.8).timeout
+	assert(cloth.any(func(rotation): return cloth.front().angle_to(rotation) > 0.025))
+	if has_hinge:
+		assert(hinge.front().angle_to(hinge.back()) > 0.15)
+	assert(lamp_levels.max() > 0.1)
+	avatar.local_pose.modification_processed.disconnect(sample)
+
+
+func _exercise_frame_rate_and_voice(avatar) -> void:
+	var budget = avatar.get_node("FrameRate")
+	avatar.set_action("think")
+	await process_frame
+	await process_frame
+	assert(Engine.max_fps == budget.THINK_FPS)
+	avatar.set_action("idle")
+	avatar.set_voice_pending()
+	await process_frame
+	await process_frame
+	assert(Engine.max_fps == budget.IDLE_FPS and not avatar.face.speaking)
+	avatar.set_voice_mouth(0.72)
+	await create_timer(0.2).timeout
+	assert(Engine.max_fps == budget.INTERACTION_FPS and avatar.motion.action == "speak")
+	var binding: Array = avatar.model.expressions.aa[0]
+	assert(is_equal_approx(binding[0].get_blend_shape_value(binding[1]), 0.72 * binding[2]))
+	avatar.set_voice_mouth(0.0)
+	await process_frame
+	await process_frame
+	assert(is_zero_approx(binding[0].get_blend_shape_value(binding[1])))
+	avatar.clear_voice_mouth()
+	assert(not avatar.face.speaking)
+	avatar.set_action("work")
+	avatar.hide()
+	await create_timer(0.2).timeout
+	assert(Engine.max_fps == budget.HIDDEN_FPS and not avatar.local_pose.active)
+	assert(avatar.get_node("World").render_target_update_mode == SubViewport.UPDATE_DISABLED)
+	avatar.show()
+	await create_timer(0.3).timeout
+	assert(avatar.local_pose.active and avatar.motion.playback.get_current_node() == &"work")

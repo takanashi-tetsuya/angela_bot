@@ -17,12 +17,13 @@ from packages.protocol.contracts.identity import PlatformIdentity
 from .dialog_continuity import previous_exchange
 
 
-_ADDRESS_QUERY = re.compile(r"稱呼|称呼|怎[麼么](?:叫|喊)|叫我|喊我|名字|\b(?:address|name|nickname|call(?:ed)? me)\b", re.I)
+_JA_PERSONAL_ADDRESS = r"(?:私|僕)(?:の(?:呼び名|名前|ニックネーム)|(?:を|のこと[はを])何と呼)"
+_ADDRESS_QUERY = re.compile(r"稱呼|称呼|怎[麼么](?:叫|喊)|叫我|喊我|名字|\b(?:address|name|nickname|call(?:ed)? me)\b|" + _JA_PERSONAL_ADDRESS, re.I)
 _HISTORICAL = re.compile(r"之[前後后]|以前|過去|过去|當初|当初|原本|最早|最初|當時|当时|曾經|曾经|\b(?:before|previous(?:ly)?|used to|then|original(?:ly)?|at the time)\b", re.I)
 _INTEREST_QUERY = re.compile(r"(?:我的?|我有什[麼么])(?:[興兴]趣|[愛爱]好)|我(?:平[時时])?喜[歡欢](?:什[麼么]|哪些)"
                              r"|\bmy (?:hobbies|interests)\b|\bwhat (?:do|did) I (?:like|love)\b", re.I)
 _STATE_QUERY = re.compile(r"截至|截止到|怎[麼么](?:[稱称]呼|叫|喊)我|我的(?:[稱称]呼|名字)"
-                          r"|\bas of\b|\bmy (?:name|nickname)\b|\bcall(?:ed)? me\b", re.I)
+                          r"|\bas of\b|\bmy (?:name|nickname)\b|\bcall(?:ed)? me\b|" + _JA_PERSONAL_ADDRESS, re.I)
 
 
 class DialogBackend:
@@ -291,6 +292,10 @@ class DialogBackend:
                 raw["history_as_of"] = cutoff.isoformat() if cutoff else "current"
         if not any(raw.get(key) for key in ("events", "claims", "history", "current_address")):
             return RetrievedMemory("", raw)
+        caller_name = ""
+        if re.search(_JA_PERSONAL_ADDRESS, question) and raw.get("current_address", {}).get("status") == "active":
+            label = raw["current_address"]["value"]
+            caller_name = f"ユーザー本人が指定した現在の呼び名は「{label}」。会話の相手をこの名前で呼ぶ。\n"
         context = ("【本對話受眾的記憶】events 是使用者原話，可能含引述、假設、更正或問題。說話日期與事件日期分列。"
                    "claims 列出有原文依據的設定；指定日期時取 history_as_of 當時有效的版本。hypothesis 是待確認的推測。"
                    "使用者的喜好依他最新的自述，角色可以有自己的口味和判斷。"
@@ -300,7 +305,7 @@ class DialogBackend:
                    "clarifications 表示使用者在同場開放式追問後的親自補述；按 anchor_id 對照原話。\n"
                    + ("calendar_evidence 中 event_date 表示原句支持事件日期；report_window 只表示發言日期落在期間內。\n"
                       if "calendar_window" in raw else "")
-                   + json.dumps({key: raw[key] for key in ("events", "clarifications", "claims", "current_address", "history", "history_as_of", "calendar_window")
+                   + caller_name + json.dumps({key: raw[key] for key in ("events", "clarifications", "claims", "current_address", "history", "history_as_of", "calendar_window")
                                  if key in raw}, ensure_ascii=False))
         return RetrievedMemory(context, raw, domains=("private",))
 

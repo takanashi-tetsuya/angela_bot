@@ -19,7 +19,10 @@ class MockRuntime:
             await send_text(f"已示範 {value}。")
         else:
             await on_presentation(emotion="happy")
-            await send_text("收到你的訊息了。這是本機桌寵的示範回覆。")
+            if any("ぁ" <= character <= "ヿ" for character in text):
+                await send_text("こんにちは。こちらはアンジェラ。よく聞こえています。")
+            else:
+                await send_text("收到你的訊息了。這是本機桌寵的示範回覆。")
         await asyncio.sleep(0.6)
         return True
 
