@@ -171,6 +171,9 @@ func _on_event(kind: String, data: Dictionary) -> void:
 	if kind == "speech.start":
 		_avatar.set_voice_pending()
 		return
+	if kind == "speech.end" and _awaiting:
+		_set_status("合成", "產生語音中 · 打斷")
+		return
 	if kind == "error" and _awaiting:
 		_fail(data.get("message", "語音回覆未完成。"))
 		return

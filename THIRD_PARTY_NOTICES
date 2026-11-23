@@ -60,3 +60,14 @@ provided under CC0 1.0 Universal. Source: Unreal-Godot/UAL1_Standard.glb
 tracks and selecting upper-body masks. Character meshes are separate assets.
 https://quaternius.com/packs/universalanimationlibrary.html
 https://creativecommons.org/publicdomain/zero/1.0/
+
+The optional emotional voice backend invokes gabriele-mastrapasqua/qwen3-tts
+(MIT) and the separately downloaded Qwen3-TTS-12Hz-0.6B-CustomVoice
+(Apache-2.0). The optional timbre conversion backend uses the RVC Project's
+Retrieval-based-Voice-Conversion-WebUI (MIT). Model downloads and inference
+assets retain their respective terms. The privately supplied LunaJP checkpoint
+and retrieval index have no license file in the supplied archive and are
+excluded from the distribution.
+https://github.com/gabriele-mastrapasqua/qwen3-tts
+https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice
+https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI

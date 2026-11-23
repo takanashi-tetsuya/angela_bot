@@ -26,6 +26,8 @@ Console 可以用 `/identity` 確認身分，用 `/memory_status` 查看可用�
 
 點一下角色下方的麥克風即可連續用中文交談。說完稍停，Angela 會用聲音回答並同步嘴型。再點一次就會停止收音與朗讀。聊天框內另有「日語錄音」和日語「連續」模式。桌面聊天會沿用同一使用者的文字和語音記憶。[語音與授權](docs/voice.md) · [開發工具與人工批准](docs/tool-gateway.md) · [效能與測試](docs/desktop-performance.md)
 
+桌寵可使用 Qwen 的女性情緒聲線，再以私人 LunaJP 模型轉換音色。可單獨輸出同一句話的 Qwen 原聲與 Luna 試聽檔。[聲線設定與對照試聽](docs/voice.md#女性情緒聲線與-luna-基底)
+
 在桌寵視窗按 **F3** 可預覽分層動作，觀察說話、點頭與步態如何同時混合。附檔的 CC0 動作也可在這裡比較。[角色動作、外部剪輯與分階段驗收](docs/character-motion.md)
 
 開發動畫時可執行 `.venv/bin/angela-desktop --playground`。獨立視窗能同時預覽步態、手勢和面部形變，使用正式桌寵的動畫控制器，無須啟動 AI Core。[Animation Playground 操作與驗收](docs/animation-playground.md)

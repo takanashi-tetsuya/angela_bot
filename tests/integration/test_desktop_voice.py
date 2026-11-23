@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from services.core.desktop_voice import DesktopVoice
+from services.core.desktop_voice import DesktopVoice, SpokenPassage
 from services.core.event_bus import EventBus
 from services.voice import desktop_audio as audio
 
@@ -39,7 +39,7 @@ def test_capture_language_reaches_recognizer_and_spoken_reply(monkeypatch, captu
         await bus.publish("chat.reply", text="回答")
         await bus.publish("speech.end")
         await voice._job
-        speak.assert_awaited_once_with("回答", False, japanese)
+        speak.assert_awaited_once_with([SpokenPassage("回答", "neutral", 0.0)], False, japanese)
         await voice.close()
 
     asyncio.run(exercise())
@@ -101,6 +101,7 @@ def test_native_voice_turns_and_interruption(tmp_path, monkeypatch):
     if not engine or not model.is_file():
         pytest.skip("Install Godot and a multilingual whisper.cpp model")
     monkeypatch.setenv("ANGELA_WHISPER_MODEL", str(model.resolve()))
+    monkeypatch.setenv("ANGELA_TTS_BACKEND", "system")  # This Japanese ASR fixture uses Open JTalk.
     work = tmp_path / "project"
     shutil.copytree(ROOT / "apps/desktop", work, ignore=shutil.ignore_patterns(".godot", "__pycache__"))
     env = dict(os.environ, ANGELA_DESKTOP_TOKEN="voice-fixture", ANGELA_AVATAR_PATH="", ANGELA_MOTION_DIR="",

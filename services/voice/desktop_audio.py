@@ -1,8 +1,6 @@
 """Local, cancellable speech recognition and synthesis for desktop sessions."""
 
-import asyncio
 import base64
-from contextlib import suppress
 from io import BytesIO
 import os
 from pathlib import Path
@@ -13,8 +11,9 @@ from tempfile import TemporaryDirectory
 import wave
 
 from packages.protocol.contracts.paths import application_home
-from . import find_executable
+from . import find_executable, run_local
 from .lipsync import mouth_frames
+from .settings import option
 
 RATE = 16000
 MAX_RECORDING = RATE * 2 * 30
@@ -25,21 +24,19 @@ _JA = re.compile(r"[\u3040-\u30ff]")
 _CJK = re.compile(r"[\u3400-\u9fff]")
 
 
-async def _run(command, *, input_data=None, env=None, timeout=45):
-    child = await asyncio.create_subprocess_exec(
-        *command, stdin=asyncio.subprocess.PIPE if input_data is not None else asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, env=env,
-    )
-    try:
-        async with asyncio.timeout(timeout):
-            await child.communicate(input_data)
-        if child.returncode:
-            raise OSError("Local speech engine failed")
-    finally:
-        if child.returncode is None:
-            with suppress(ProcessLookupError):
-                child.kill()
-            await child.wait()
+class SynthesisError(Exception):
+    """A stage-specific message suitable for publication on the desktop event bus."""
+
+
+def synthesis_backend(backend: str | None = None) -> str:
+    if backend is None:
+        try:
+            backend = option("backend", "ANGELA_TTS_BACKEND", "system")
+        except (OSError, ValueError) as exc:
+            raise SynthesisError("無法讀取 local_assets/voice/profile.toml 的語音引擎設定。") from exc
+    if backend not in {"system", "qwen", "qwen-luna"}:
+        raise SynthesisError("未知的語音引擎。可選 system、qwen 或 qwen-luna。")
+    return backend
 
 
 async def recognize(pcm: bytes, *, language: str = "auto") -> str:
@@ -63,8 +60,8 @@ async def recognize(pcm: bytes, *, language: str = "auto") -> str:
         with wave.open(str(wav), "wb") as stream:
             stream.setparams((1, 2, RATE, 0, "NONE", ""))
             stream.writeframes(pcm)
-        await _run([find_executable("whisper-cli"), "-m", model, "-f", wav, "-l", language,
-                    "-ng", "-t", "4", "-nt", "-otxt", "-of", output], timeout=60)
+        await run_local([find_executable("whisper-cli"), "-m", model, "-f", wav, "-l", language,
+                         "-ng", "-t", "4", "-nt", "-otxt", "-of", output], timeout=60)
         return output.with_suffix(".txt").read_text(encoding="utf-8").strip()[:4096]
 
 
@@ -85,28 +82,69 @@ def _japanese_engine():
     return executable, dictionary, voice, env
 
 
-async def synthesize_segment(text: str, *, japanese: bool) -> bytes:
+def _language(text: str, japanese: bool) -> str:
+    if japanese or _JA.search(text):
+        return "ja"
+    return "zh" if _CJK.search(text) else "en"
+
+
+async def synthesize_segment(text: str, *, japanese: bool, emotion: str = "neutral",
+                             intensity: float = 0.0, backend: str | None = None) -> bytes:
+    """Return the final mono PCM16 WAV whose bytes drive both playback and the mouth."""
+    backend = synthesis_backend(backend)
+    language = _language(text, japanese)
+    if backend in {"qwen", "qwen-luna"}:
+        from . import qwen
+
+        try:
+            wav = await qwen.synthesize(text, language=language, emotion=emotion, intensity=intensity)
+        except TimeoutError as exc:
+            raise SynthesisError("Qwen3-TTS 女性語音合成逾時。") from exc
+        except (OSError, RuntimeError, ValueError, wave.Error, EOFError) as exc:
+            raise SynthesisError("Qwen3-TTS 女性語音合成失敗，請檢查本機模型與推理程式。") from exc
+        if backend == "qwen-luna":
+            from . import rvc
+
+            try:
+                wav = await rvc.convert(wav)
+            except TimeoutError as exc:
+                raise SynthesisError("Luna 音色轉換逾時。") from exc
+            except (OSError, RuntimeError, ValueError, wave.Error, EOFError) as exc:
+                raise SynthesisError("Luna 音色轉換失敗，請檢查本機 RVC 模型與推理程式。") from exc
+        return wav
     with TemporaryDirectory(prefix="angela-speak-") as folder:
         wav = Path(folder, "voice.wav")
-        # Kana or an explicit Japanese recording selects Open JTalk.
-        use_japanese = _JA.search(text) or japanese
-        if use_japanese:
+        if language == "ja":
             exe, dictionary, voice, env = _japanese_engine()
             argv = [exe, "-x", dictionary, "-m", voice, "-ow", wav]
         else:
-            voice_args = ["-v", "cmn+f2", "-s", "145"] if _CJK.search(text) else ["-v", "en"]
+            voice_args = ["-v", "cmn+f2", "-s", "145"] if language == "zh" else ["-v", "en"]
             argv, env = [find_executable("espeak-ng"), "-b", "1", *voice_args, "-w", wav, "--stdin"], None
-        await _run(argv, input_data=(text + "\n").encode("utf-8"), env=env)
+        await run_local(argv, input_data=(text + "\n").encode("utf-8"), env=env)
         return wav.read_bytes()
 
 
-def segments(text):
-    """Preserve punctuation and keep startup latency and per-segment storage bounded."""
+def segments(text, *, group_sentences=False, japanese=False):
+    """Keep native inference bounded and avoid reloading models for adjacent short sentences."""
+    pending = ""
     for clause in re.findall(r"[^。！？.!?\n]+[。！？.!?]*|[。！？.!?]+", text):
         for offset in range(0, len(clause), 120):
             segment = clause[offset:offset + 120].strip()
-            if segment:
+            if not segment:
+                continue
+            if not group_sentences:
                 yield segment
+                continue
+            if pending:
+                separator = " " if pending[-1].isascii() and segment[0].isascii() else ""
+                if (len(pending) + len(separator) + len(segment) <= 120
+                        and _language(pending, japanese) == _language(segment, japanese)):
+                    pending += separator + segment
+                    continue
+                yield pending
+            pending = segment
+    if pending:
+        yield pending
 
 
 def playback_data(wav):
@@ -114,9 +152,11 @@ def playback_data(wav):
         if stream.getnchannels() != 1 or stream.getsampwidth() != 2 or not 8000 <= stream.getframerate() <= 48000:
             raise ValueError("Unsupported local speech output")
         rate = stream.getframerate()
-        if stream.getnframes() > rate * MAX_PLAYBACK_SECONDS:
-            raise ValueError("Local speech segment is too long")
+        if not 0 < stream.getnframes() <= rate * MAX_PLAYBACK_SECONDS:
+            raise ValueError("Invalid local speech duration")
         pcm = stream.readframes(stream.getnframes())
+        if len(pcm) != stream.getnframes() * 2:
+            raise ValueError("Truncated local speech")
     envelope = [round(frame.mouth_open, 3) for frame in mouth_frames(wav)]
     return rate, pcm, envelope
 
