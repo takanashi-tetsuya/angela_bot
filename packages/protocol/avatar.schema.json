@@ -11,6 +11,17 @@
       "type": "object", "additionalProperties": false, "required": ["state"],
       "properties": {"state": {"enum": ["idle", "thinking", "speaking", "working"]}}
     },
+    "behavior": {
+      "type": "object", "additionalProperties": false,
+      "required": ["activity", "emotion", "intensity", "attention", "gesture_intensity"],
+      "properties": {
+        "activity": {"enum": ["idle", "conversation", "thinking", "working", "resting"]},
+        "emotion": {"enum": ["neutral", "happy", "sad", "angry", "surprised", "confused", "curious", "relaxed"]},
+        "intensity": {"type": "number", "minimum": 0, "maximum": 1},
+        "attention": {"enum": ["user", "center", "away"]},
+        "gesture_intensity": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
     "emotion": {
       "type": "object", "additionalProperties": false, "required": ["emotion"],
       "properties": {"emotion": {"enum": ["neutral", "happy", "sad", "angry", "surprised", "confused"]}}

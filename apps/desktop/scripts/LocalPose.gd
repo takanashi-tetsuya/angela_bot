@@ -1,20 +1,65 @@
 extends SkeletonModifier3D
-## Add secondary movement to the current AnimationTree pose, in anatomical axes.
+## Apply procedural offsets to this frame's composed pose before hair simulation.
+
+const ProceduralMotion = preload("res://scripts/ProceduralMotion.gd")
+const SecondaryMotion = preload("res://scripts/SecondaryMotion.gd")
 
 var model
-var gaze := Vector2.ZERO
+var dynamics := ProceduralMotion.new()
+var gaze: Vector2:
+	get: return dynamics.gaze
 var clock := 0.0
 var target_gaze := Vector2.ZERO
+var head_layer_weight := 0.0
 var action := "idle"
 var suit_lights
 var _stride := 0.0
 var _panel := 0.0
 var _rest_axes := {}
+var _springs: SpringBoneSimulator3D
+var _fallback_hair: Array[int] = []
+
+
+func _ready() -> void:
+	# Skeleton modifiers execute in sibling order. Add the simulator after this modifier.
+	call_deferred("_install_springs")
+
+
+func _install_springs() -> void:
+	if model == null or not is_inside_tree():
+		return
+	_springs = SecondaryMotion.install(model)
+	_fallback_hair.assign(model.hair.filter(func(i): return not model.spring_bones.has(i)))
+	if _springs:
+		_springs.active = active
+
+
+func set_motion_active(enabled: bool) -> void:
+	active = enabled
+	set_process(enabled)
+	if _springs:
+		_springs.active = enabled
+		if enabled:
+			_springs.reset()
+
+
+func set_context(activity: String, emotion: String, intensity: float) -> void:
+	dynamics.set_context(activity, emotion, intensity)
+
+
+func set_gaze_attention(mode: String, target := Vector2.ZERO) -> void:
+	dynamics.set_attention(mode, target)
+
+
+func debug_state() -> Dictionary:
+	return {"attention": dynamics.attention, "head_deg": dynamics.head_degrees,
+			"eyes_deg": dynamics.eye_degrees, "breath": dynamics.breath, "balance": dynamics.balance,
+			"spring_chains": _springs.setting_count if _springs else 0}
 
 
 func _process(delta: float) -> void:
 	clock += delta
-	gaze = gaze.lerp(target_gaze, 1.0 - exp(-delta * 6.0))
+	dynamics.advance(delta, target_gaze, action, head_layer_weight)
 	var blend := 1.0 - exp(-delta * 4.0)
 	_stride = lerpf(_stride, 1.0 if action == "walk" else 0.0, blend)
 	_panel = lerpf(_panel, 1.0 if action in ["work", "remind"] else 0.0, blend)
@@ -25,22 +70,22 @@ func _process(delta: float) -> void:
 func _process_modification() -> void:
 	if model == null:
 		return
-	var breath := sin(clock * 1.75)
-	var balance := sin(clock * 0.41)
-	_tilt("chest", Vector3(breath * 1.4, 0, 0))
-	_tilt("hips", Vector3(0, balance * 1.3, balance * 1.6))
-	_tilt("spine", Vector3(0, -balance * 0.8, sin(clock * 0.9) * 0.8 - balance))
-	_tilt("leftShoulder", Vector3(breath * 0.7, 0, -balance))
-	_tilt("rightShoulder", Vector3(breath * 0.7, 0, balance))
-	_tilt("rightHand", Vector3(-5 * _panel, 11 * _panel, 0))
-	_tilt("head", Vector3(gaze.y * 6, gaze.x * 10 + sin(clock * 0.7) * 2, 0))
+	var breath := dynamics.breath
+	var balance := dynamics.balance
+	_tilt("chest", Vector3(breath * 1.15, 0, 0))
+	_tilt("hips", Vector3(0, balance * 1.1, balance * 1.6))
+	_tilt("spine", Vector3(0, -balance * 0.7, -balance))
+	_tilt("leftShoulder", Vector3(breath * 0.45, 0, -balance * 0.5))
+	_tilt("rightShoulder", Vector3(breath * 0.45, 0, balance * 0.5))
+	_tilt("head", Vector3(dynamics.head_degrees.y, dynamics.head_degrees.x, 0))
 	for eye in ["leftEye", "rightEye"]:
-		_tilt(eye, Vector3(gaze.y * 9, gaze.x * 13, 0))
-	for i in model.hair.size():
-		var index: int = model.hair[i]
-		_rotate(index, Vector3(0, 0, sin(clock * 1.9 + i * 0.32) * 1.7 + gaze.x * 1.8))
+		_tilt(eye, Vector3(dynamics.eye_degrees.y, dynamics.eye_degrees.x, 0))
+	# Single accessory bones without authored spring chains retain a bounded sway.
+	for i in _fallback_hair.size():
+		_rotate(_fallback_hair[i], Vector3(0, 0, sin(clock * 1.9 + i * 0.32) * 1.2 + gaze.x * 1.4))
 	for index: int in model.garment_bones:
-		_rotate(index, Vector3(2 * breath + 5 * _stride, 0, 2 * balance + 4 * _stride * sin(clock * TAU / 0.95)))
+		if not model.spring_bones.has(index):
+			_rotate(index, Vector3(1.6 * breath + 5 * _stride, 0, 2 * balance + 4 * _stride * sin(clock * TAU / 0.95)))
 	for index: int in model.equipment_hinges:
 		_rotate(index, Vector3(0, -22.0 * _panel, 4.0 * _panel))
 

@@ -148,8 +148,7 @@ def main(argv=None) -> int:
     mode.add_argument("--mock", action="store_true", help="use the local deterministic WebSocket mock")
     mode.add_argument("--standalone", action="store_true", help="run without a chat server")
     parser.add_argument("--avatar", default=os.environ.get("ANGELA_AVATAR_PATH"), help="private VRM 1.0 or GLB file")
-    parser.add_argument("--action", choices=("idle", "walk", "think", "speak", "work", "remind", "confused"),
-                        help="initial standalone character action")
+    parser.add_argument("--action", metavar="BASE_ID", help="initial standalone base pose from the motion library")
     parser.add_argument("--emotion", choices=("neutral", "happy", "sad", "angry", "surprised", "confused"),
                         help="initial standalone character expression")
     parser.add_argument("--no-screen-gaze", dest="screen_gaze", action="store_false",

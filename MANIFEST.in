@@ -3,7 +3,8 @@ recursive-include third_party/codex/codex-rs *
 recursive-include infra/codex_guardian *.toml *.lock *.rs
 include infra/sandbox/Containerfile infra/sandbox/run_tests.py
 recursive-include docs *.md
-include scripts/profile_desktop.py scripts/desktop_profile.gd
+include scripts/profile_desktop.py scripts/desktop_profile.gd scripts/convert_quaternius.py
+recursive-include assets/animations *.gd *.uid *.motion.json
 include assets/characters/placeholder/observatory.glb
 recursive-include tests/security *.py
 recursive-include tests/integration *.py *.gd *.c

@@ -19,6 +19,7 @@ class StateManager:
         if self.activity != value:
             await self.bus.publish("avatar.state", state=value)
             self.activity = value
+            await self._behavior()
 
     async def _action(self, value: str) -> None:
         if self.action != value:
@@ -29,6 +30,18 @@ class StateManager:
         if self.emotion != value:
             await self.bus.publish("avatar.emotion", emotion=value)
             self.emotion = value
+            await self._behavior()
+
+    async def _behavior(self) -> None:
+        """Publish presentation cues. The client chooses bones, facial targets and clips."""
+        activity = "conversation" if self.activity == "speaking" else self.activity
+        emotion = self.emotion or "neutral"
+        await self.bus.publish(
+            "avatar.behavior", activity=activity, emotion=emotion,
+            intensity=0.0 if emotion == "neutral" else 0.75,
+            attention="center" if activity in ("thinking", "working") else "user",
+            gesture_intensity=0.5 if activity == "conversation" else 0.0,
+        )
 
     async def thinking(self) -> None:
         async with self._transition:

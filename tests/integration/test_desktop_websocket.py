@@ -119,3 +119,31 @@ def test_approved_chatbot_reaction_reaches_desktop_without_private_planner_text(
             assert "For this desktop turn" in engine.calls[0]["system_prompt"]
 
     asyncio.run(exercise())
+
+
+def test_behavior_context_is_opt_in_and_contains_only_presentation_data():
+    from packages.protocol.events import validate_event
+
+    async def exercise():
+        headers = {"X-Angela-Features": "avatar.behavior"}
+        async with running(mock=True) as url:
+            for features in (None, headers):
+                async with connect(url, proxy=None, additional_headers=features) as peer:
+                    assert await hello(peer) == "session.ready"
+                    received = await turn(peer, "/emotion happy")
+                    contexts = [e["payload"] for e in received if e["type"] == "avatar.behavior"]
+                    if features is None:
+                        assert not contexts
+                        continue
+                    assert {"activity": "conversation", "emotion": "happy", "intensity": 0.75,
+                            "attention": "user", "gesture_intensity": 0.5} in contexts
+                    assert contexts[-1]["activity"] == "idle"
+                    snapshot = {"type": "avatar.behavior", "payload": contexts[-1]}
+                    for invalid in ({"intensity": -1}, {"gesture_intensity": 1.1}, {"attention": [1, 2]},
+                                    {"activity": "shell"}, {"joints": [1, 2, 3]}, {"emotion": 2}):
+                        with pytest.raises(ValueError):
+                            validate_event({**snapshot, "payload": {**contexts[-1], **invalid}})
+                    await peer.send(encode_message(snapshot))
+                    assert (await receive(peer))["type"] == "error"
+
+    asyncio.run(exercise())

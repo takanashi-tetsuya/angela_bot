@@ -34,11 +34,11 @@ func _process(_delta: float) -> void:
 		if not hidden:
 			avatar.motion.playback.start(avatar.motion.action)
 		avatar.face.set_process(not hidden)
-		avatar.local_pose.active = not hidden
-		avatar.local_pose.set_process(not hidden)
+		avatar.local_pose.set_motion_active(not hidden)
+		avatar.motion.set_process(not hidden)
 	if hidden:
 		Engine.max_fps = HIDDEN_FPS
-	elif avatar.face.speaking or Time.get_ticks_msec() < _interactive_until:
+	elif avatar.face.speaking or avatar.motion.has_gesture() or Time.get_ticks_msec() < _interactive_until:
 		Engine.max_fps = INTERACTION_FPS
 	elif avatar.motion.action == "think":
 		Engine.max_fps = THINK_FPS

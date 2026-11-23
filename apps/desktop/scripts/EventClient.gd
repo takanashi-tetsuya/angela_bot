@@ -33,6 +33,7 @@ func _process(_delta: float) -> void:
 		if now < _retry_at:
 			return
 		_peer = WebSocketPeer.new()
+		_peer.handshake_headers = PackedStringArray(["X-Angela-Features: avatar.behavior"])
 		_peer.inbound_buffer_size = 2 * MAX_MESSAGE_BYTES
 		_peer.outbound_buffer_size = 2 * MAX_MESSAGE_BYTES
 		_deadline = now + HANDSHAKE_TIMEOUT_MSEC

@@ -1,0 +1,68 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/MotionDebugPanel.gd" id="Debug"]
+
+[sub_resource type="StyleBoxFlat" id="Panel"]
+bg_color = Color(0.075, 0.10, 0.14, 0.98)
+corner_radius_top_left = 9
+corner_radius_top_right = 9
+corner_radius_bottom_right = 9
+corner_radius_bottom_left = 9
+content_margin_left = 10.0
+content_margin_top = 5.0
+content_margin_right = 10.0
+content_margin_bottom = 6.0
+
+[node name="MotionDebugPanel" type="PanelContainer"]
+theme_override_styles/panel = SubResource("Panel")
+script = ExtResource("Debug")
+
+[node name="Layout" type="VBoxContainer" parent="."]
+theme_override_constants/separation = 2
+
+[node name="Header" type="HBoxContainer" parent="Layout"]
+
+[node name="Title" type="Label" parent="Layout/Header"]
+size_flags_horizontal = 3
+text = "動作檢視"
+theme_override_font_sizes/font_size = 15
+
+[node name="Gaze" type="MenuButton" parent="Layout/Header"]
+text = "視線 ▾"
+accessibility_name = "預覽視線目標"
+theme_override_font_sizes/font_size = 13
+
+[node name="Close" type="Button" parent="Layout/Header"]
+flat = true
+text = "×"
+tooltip_text = "關閉動作檢視（F3）"
+accessibility_name = "關閉動作檢視"
+
+[node name="Preview" type="HBoxContainer" parent="Layout"]
+
+[node name="Motion" type="OptionButton" parent="Layout/Preview"]
+size_flags_horizontal = 3
+fit_to_longest_item = false
+clip_text = true
+accessibility_name = "預覽動作"
+theme_override_font_sizes/font_size = 14
+
+[node name="Play" type="Button" parent="Layout/Preview"]
+text = "試播"
+theme_override_font_sizes/font_size = 14
+
+[node name="Reset" type="Button" parent="Layout/Preview"]
+text = "復位"
+tooltip_text = "結束動作預覽"
+theme_override_font_sizes/font_size = 14
+
+[node name="Scroll" type="ScrollContainer" parent="Layout"]
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="Readout" type="Label" parent="Layout/Scroll"]
+size_flags_horizontal = 3
+autowrap_mode = 3
+vertical_alignment = 0
+theme_override_font_sizes/font_size = 13
+theme_override_constants/line_spacing = 2

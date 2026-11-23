@@ -28,7 +28,8 @@ Godot 會先提交空白的 Wayland surface，再發佈 app_id。啟動器在私
 
 角色依所在螢幕的實體像素尺寸，每軸以 1.5 倍解析度繪製 3D 畫面，套用 2× MSAA，再縮回原來的角色區。以 125% 縮放為例，350 × 288 的角色區約佔 438 × 360 個實體像素，內部渲染為 657 × 540。聊天文字沿用主視窗的螢幕密度，點擊輪廓取自最終合成畫面。[角色渲染](../apps/desktop/scripts/AvatarController.gd)
 
-`AnimationPlayer` 和 `AnimationTree` 混合 idle、walk、think、speak、work、remind 和 confused。眨眼、呼吸、視線、頭部轉動、自然姿勢與髮束擺動在本機更新。頭髮使用程序化骨骼擺動，材質由 Godot 匯入。表情接受 neutral、happy、sad、angry、surprised 和 confused；可用的變形依模型而異。場景和嘴型測試直接讀取實際骨骼及 Blend Shape 權重。
+AnimationTree 混合基礎動作、上身與頭部手勢。眨眼、呼吸、視線和重心微調在本機更新，再由可用的 VRM 骨鏈驅動頭髮。按 **F3** 可試播各層、切換視線目標並查看當前狀態。[角色動作與驗收](character-motion.md)
+
 
 獨立模式可搭配 `--action`、`--emotion` 預覽。Mock 模式在對話框輸入 `/action walk` 或 `/emotion confused` 可測試整條 WebSocket 路徑。一般文字會觸發思考、顯示回覆，以及說話與表情動畫。真實模式沿用既有模型與心理插件，並保留原有的記憶和送達流程。
 

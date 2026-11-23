@@ -52,3 +52,11 @@ Their Apache-2.0 license and upstream NOTICE are retained in that directory.
 The Guardian adapter includes the upstream assessment parser and uses bindings
 for three enum definitions from codex-protocol. The Codex executable is
 installed separately. https://github.com/openai/codex
+
+The desktop motion pack assets/animations/quaternius.motion.json contains
+six retargeted clips from Quaternius' Universal Animation Library [Standard],
+provided under CC0 1.0 Universal. Source: Unreal-Godot/UAL1_Standard.glb
+(in-place edition). Modified by resampling humanoid rotation and hip height
+tracks and selecting upper-body masks. Character meshes are separate assets.
+https://quaternius.com/packs/universalanimationlibrary.html
+https://creativecommons.org/publicdomain/zero/1.0/

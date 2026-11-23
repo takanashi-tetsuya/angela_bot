@@ -38,6 +38,7 @@
     {"properties": {"type": {"const": "session.ready"}, "payload": {"maxProperties": 0}}},
     {"properties": {"type": {"const": "chat.send"}, "payload": {"$ref": "#/$defs/chat"}}},
     {"properties": {"type": {"const": "chat.reply"}, "payload": {"$ref": "#/$defs/chat"}}},
+    {"properties": {"type": {"const": "avatar.behavior"}, "payload": {"$ref": "urn:angela:avatar#/$defs/behavior"}}},
     {"properties": {"type": {"const": "avatar.emotion"}, "payload": {"$ref": "urn:angela:avatar#/$defs/emotion"}}},
     {"properties": {"type": {"const": "avatar.action"}, "payload": {"$ref": "urn:angela:avatar#/$defs/action"}}},
     {"properties": {"type": {"enum": ["speech.start", "speech.end"]}, "payload": {"maxProperties": 0}}},

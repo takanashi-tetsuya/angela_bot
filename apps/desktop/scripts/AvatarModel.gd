@@ -4,7 +4,7 @@ extends RefCounted
 const HUMANOID := ["hips", "spine", "chest", "neck", "head", "leftEye", "rightEye",
 		"leftShoulder", "rightShoulder", "leftHand", "rightHand",
 		"leftUpperArm", "rightUpperArm", "leftLowerArm", "rightLowerArm",
-		"leftUpperLeg", "rightUpperLeg", "leftLowerLeg", "rightLowerLeg"]
+		"leftUpperLeg", "rightUpperLeg", "leftLowerLeg", "rightLowerLeg", "leftFoot", "rightFoot"]
 const Manifest = preload("res://scripts/AvatarManifest.gd")
 const MAX_BYTES := 128 * 1024 * 1024
 
@@ -12,6 +12,8 @@ var scene: Node3D
 var skeleton: Skeleton3D
 var bones := {}
 var hair: Array[int] = []
+var spring_chains: Array[Array] = []
+var spring_bones := {}
 var garment_bones: Array[int] = []
 var equipment_hinges: Array[int] = []
 var expressions := {}
@@ -99,12 +101,63 @@ func _bind_scene(meta: Dictionary, state: GLTFState) -> bool:
 		ancestor = skeleton.get_bone_parent(ancestor)
 	if ancestor < 0:
 		return false
+	# Reserve every declared humanoid joint, including finger bones outside our role set.
+	var reserved := {}
+	for bone in human.values():
+		reserved[_bone_for_node(state, int(bone.node))] = true
+	for index in bones.values():
+		reserved[index] = true
+	# Humanoid semantics take precedence over accessory name heuristics.
+	hair.assign(hair.filter(func(i): return not reserved.has(i)))
+	garment_bones.assign(garment_bones.filter(func(i): return not reserved.has(i)))
+	equipment_hinges.assign(equipment_hinges.filter(func(i): return not reserved.has(i)))
+	for index in equipment_hinges:
+		reserved[index] = true
 	for spring in extensions.get("VRMC_springBone", {}).get("springs", []):
-		for joint in spring.get("joints", []).slice(0, 2):
+		var joints: Array = spring.joints
+		# Preserve a small fallback for accessory bones without a simulatable chain.
+		for joint in joints.slice(0, 2):
 			var index := _bone_for_node(state, int(joint.node))
-			if index >= 0 and not hair.has(index):
+			if index >= 0 and not reserved.has(index) and not garment_bones.has(index) and not hair.has(index):
 				hair.append(index)
+		_bind_spring(spring, state, reserved)
 	return _bind_expressions(vrm.get("expressions", {}).get("preset", {}), state)
+
+
+func _bind_spring(spring: Dictionary, state: GLTFState, reserved: Dictionary) -> void:
+	# A linear, collision-free chain can be mapped to Godot without losing constraints.
+	if spring.joints.size() < 2 or spring.has("center") or not spring.get("colliderGroups", []).is_empty():
+		return
+	var chain: Array = []
+	var parent := -1
+	for source in spring.joints:
+		var index := _bone_for_node(state, int(source.node))
+		if index < 0 or reserved.has(index) or spring_bones.has(index):
+			return
+		if parent >= 0 and skeleton.get_bone_parent(index) != parent:
+			return
+		if not skeleton.get_bone_global_rest(index).basis.get_scale().is_equal_approx(Vector3.ONE):
+			return
+		for field in ["dragForce", "stiffness", "gravityPower", "hitRadius"]:
+			var number: Variant = source.get(field, 0.0)
+			if not (number is int or number is float) or not is_finite(number) or number < 0:
+				return
+		var g: Variant = source.get("gravityDir", [0.0, -1.0, 0.0])
+		if not g is Array or g.size() != 3 or not g.all(func(v): return (v is float or v is int) and is_finite(v)):
+			return
+		# VRM JSON numbers are doubles; Godot physics uses single-precision vectors.
+		var forces := Vector2(source.get("stiffness", 1.0), source.get("gravityPower", 0.0))
+		var direction := Vector3(g[0], g[1], g[2])
+		if not is_finite(forces.length_squared()) or not is_finite(direction.length_squared()):
+			return
+		if forces.y > 0.0 and direction.is_zero_approx():
+			return
+		chain.append({"bone": index, "drag": clampf(source.get("dragForce", 0.5), 0.0, 1.0),
+				"stiffness": forces.x, "gravity": forces.y, "direction": direction.normalized()})
+		parent = index
+	for joint in chain:
+		spring_bones[joint.bone] = true
+	spring_chains.append(chain)
 
 
 func _bone_for_node(state: GLTFState, index: int) -> int:
@@ -133,13 +186,13 @@ func _bind_expressions(presets: Dictionary, state: GLTFState) -> bool:
 						return false
 					bindings.append([mesh, index, float(bind.weight)])
 		expressions[key] = bindings
-	for key in ["blink", "aa", "happy", "sad", "angry", "surprised", "confused"]:
+	for key in ["blink", "blinkLeft", "blinkRight", "aa", "happy", "sad", "angry", "surprised", "confused"]:
 		if expressions.has(key):
 			continue
 		var bindings := []
 		for mesh in meshes:
 			for index in mesh.get_blend_shape_count():
-				if mesh.mesh.get_blend_shape_name(index).to_lower() == key:
+				if mesh.mesh.get_blend_shape_name(index).to_lower() == key.to_lower():
 					bindings.append([mesh, index, 1.0])
 		if not bindings.is_empty():
 			expressions[key] = bindings

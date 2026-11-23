@@ -52,11 +52,14 @@ class DesktopListener:
             self._clients.discard(task)
 
     async def _websocket(self, peer: ServerConnection) -> None:
+        features = {part.strip() for header in peer.request.headers.get_all("X-Angela-Features")
+                    for part in header.split(",")}
         async def receive() -> Event:
             return decode_message(await peer.recv())
 
         async def send(event: Event) -> None:
-            await peer.send(encode_message(event))
+            if event["type"] != "avatar.behavior" or "avatar.behavior" in features:
+                await peer.send(encode_message(event))
 
         await self._session(receive, send)
 
@@ -80,7 +83,7 @@ class DesktopListener:
                 face, clip = {"thinking": ("thinking", "idle"), "speaking": ("happy", "talk"),
                               "idle": ("neutral", "idle")}[phase]
                 event = {"type": kind, "payload": {"expression": face, "animation": clip, "mouth_open": 0.0}}
-            elif kind in {"avatar.action", "avatar.emotion", "speech.start", "speech.end", "tool.request"}:
+            elif kind in {"avatar.behavior", "avatar.action", "avatar.emotion", "speech.start", "speech.end", "tool.request"}:
                 return
             writer.write(encode_event(event))
             await writer.drain()

@@ -1,0 +1,177 @@
+{
+  "version": 1,
+  "motions": [
+    {
+      "id": "rest",
+      "layer": "base",
+      "duration": 4,
+      "fade": 0.18,
+      "priority": 20,
+      "cooldown": 3,
+      "states": [],
+      "tracks": {
+        "spine": [[0, 3, 0, -2], [2.0, 2, 0, -1], [4, 3, 0, -2]],
+        "leftLowerArm": [[0, -9, 0, -4], [2.0, -11, 0, -4], [4, -9, 0, -4]],
+        "rightLowerArm": [[0, -7, 0, 3], [2.0, -9, 0, 3], [4, -7, 0, 3]]
+      }
+    },
+    {
+      "id": "attentive",
+      "layer": "base",
+      "duration": 3.4,
+      "fade": 0.18,
+      "priority": 20,
+      "cooldown": 3,
+      "states": [],
+      "tracks": {
+        "spine": [[0.0, -3, 0, 1], [1.7, -2, 0, 0], [3.4, -3, 0, 1]],
+        "leftLowerArm": [[0.0, -14, 0, 0], [1.7, -16, 0, 0], [3.4, -14, 0, 0]],
+        "rightLowerArm": [[0.0, -11, 0, 0], [1.7, -13, 0, 0], [3.4, -11, 0, 0]]
+      }
+    },
+    {
+      "id": "palm_up",
+      "layer": "upper",
+      "duration": 1.65,
+      "fade": 0.18,
+      "priority": 25,
+      "cooldown": 4,
+      "states": [],
+      "mask": ["rightUpperArm", "rightLowerArm", "rightHand"],
+      "tracks": {
+        "rightUpperArm": [[0.0, -8, 0, 0], [0.5775, -29, 0, 12], [1.0725, -29, 0, 12], [1.65, 0, 0, 0]],
+        "rightLowerArm": [[0.0, -12, 0, 0], [0.5775, -56, 28, 0], [1.0725, -56, 28, 0], [1.65, 0, 0, 0]],
+        "rightHand": [[0.0, 0, 0, 0], [0.5775, 10, 14, 6], [1.0725, 10, 14, 6], [1.65, 0, 0, 0]]
+      }
+    },
+    {
+      "id": "fold_arms",
+      "layer": "upper",
+      "duration": 2.8,
+      "fade": 0.18,
+      "priority": 35,
+      "cooldown": 9,
+      "states": [],
+      "mask": ["leftUpperArm", "rightUpperArm", "leftLowerArm", "rightLowerArm"],
+      "tracks": {
+        "leftUpperArm": [[0.0, 0, 0, 0], [0.98, -30, 10, 8], [1.82, -30, 10, 8], [2.8, 0, 0, 0]],
+        "rightUpperArm": [[0.0, 0, 0, 0], [0.98, -32, -10, -8], [1.82, -32, -10, -8], [2.8, 0, 0, 0]],
+        "leftLowerArm": [[0.0, -12, 0, 0], [0.98, -83, -34, 17], [1.82, -83, -34, 17], [2.8, 0, 0, 0]],
+        "rightLowerArm": [[0.0, -14, 0, 0], [0.98, -77, 34, -17], [1.82, -77, 34, -17], [2.8, 0, 0, 0]]
+      }
+    },
+    {
+      "id": "hand_on_hip",
+      "layer": "upper",
+      "duration": 2.4,
+      "fade": 0.18,
+      "priority": 20,
+      "cooldown": 7,
+      "states": [],
+      "mask": ["leftUpperArm", "leftLowerArm"],
+      "tracks": {
+        "leftUpperArm": [[0.0, 0, 0, 0], [0.84, 2, 0, 19], [1.56, 2, 0, 19], [2.4, 0, 0, 0]],
+        "leftLowerArm": [[0.0, -8, 0, 0], [0.84, -42, -35, -28], [1.56, -42, -35, -28], [2.4, 0, 0, 0]]
+      }
+    },
+    {
+      "id": "point",
+      "layer": "upper",
+      "duration": 1.4,
+      "fade": 0.18,
+      "priority": 60,
+      "cooldown": 4,
+      "states": [],
+      "mask": ["rightUpperArm", "rightLowerArm"],
+      "tracks": {
+        "rightUpperArm": [[0.0, -10, 0, 0], [0.49, -63, -14, 16], [0.91, -63, -14, 16], [1.4, 0, 0, 0]],
+        "rightLowerArm": [[0.0, -12, 0, 0], [0.49, -19, 2, 3], [0.91, -19, 2, 3], [1.4, 0, 0, 0]]
+      }
+    },
+    {
+      "id": "shrug",
+      "layer": "upper",
+      "duration": 1.25,
+      "fade": 0.18,
+      "priority": 30,
+      "cooldown": 7,
+      "states": [],
+      "mask": ["leftUpperArm", "rightUpperArm", "leftLowerArm", "rightLowerArm"],
+      "tracks": {
+        "leftUpperArm": [[0.0, 0, 0, 0], [0.4375, -8, 0, 13], [0.8125, -8, 0, 13], [1.25, 0, 0, 0]],
+        "rightUpperArm": [[0.0, 0, 0, 0], [0.4375, -8, 0, -13], [0.8125, -8, 0, -13], [1.25, 0, 0, 0]],
+        "leftLowerArm": [[0.0, -10, 0, 0], [0.4375, -44, -23, -9], [0.8125, -44, -23, -9], [1.25, 0, 0, 0]],
+        "rightLowerArm": [[0.0, -10, 0, 0], [0.4375, -44, 23, 9], [0.8125, -44, 23, 9], [1.25, 0, 0, 0]]
+      }
+    },
+    {
+      "id": "wave",
+      "layer": "upper",
+      "duration": 1.6,
+      "fade": 0.18,
+      "priority": 45,
+      "cooldown": 8,
+      "states": [],
+      "mask": ["rightUpperArm", "rightLowerArm"],
+      "tracks": {
+        "rightUpperArm": [[0.0, 0, 0, 0], [0.56, -17, 0, -95], [1.04, -17, 0, -95], [1.6, 0, 0, 0]],
+        "rightLowerArm": [[0.0, -10, 0, 0], [0.4, -18, 0, -57], [0.688, -18, 0, -28], [0.992, -18, 0, -50], [1.28, -18, 0, -30], [1.6, -7, 0, -3]]
+      }
+    },
+    {
+      "id": "gather_hands",
+      "layer": "upper",
+      "duration": 2.1,
+      "fade": 0.18,
+      "priority": 15,
+      "cooldown": 7,
+      "states": [],
+      "mask": ["leftUpperArm", "rightUpperArm", "leftLowerArm", "rightLowerArm"],
+      "tracks": {
+        "leftUpperArm": [[0.0, 0, 0, 0], [0.735, -20, 4, -2], [1.365, -20, 4, -2], [2.1, 0, 0, 0]],
+        "rightUpperArm": [[0.0, 0, 0, 0], [0.735, -20, -4, 2], [1.365, -20, -4, 2], [2.1, 0, 0, 0]],
+        "leftLowerArm": [[0.0, 0, 0, 0], [0.735, -37, -18, -10], [1.365, -37, -18, -10], [2.1, 0, 0, 0]],
+        "rightLowerArm": [[0.0, 0, 0, 0], [0.735, -37, 18, 10], [1.365, -37, 18, 10], [2.1, 0, 0, 0]]
+      }
+    },
+    {
+      "id": "nod",
+      "layer": "head",
+      "duration": 0.82,
+      "fade": 0.18,
+      "priority": 40,
+      "cooldown": 3,
+      "states": [],
+      "mask": ["head"],
+      "tracks": {
+        "head": [[0.0, 0, 0, 0], [0.287, 10, 0, 0], [0.5576, -2, 0, 0], [0.82, 0, 0, 0]]
+      }
+    },
+    {
+      "id": "tilt",
+      "layer": "head",
+      "duration": 1.55,
+      "fade": 0.18,
+      "priority": 20,
+      "cooldown": 5,
+      "states": [],
+      "mask": ["head"],
+      "tracks": {
+        "head": [[0.0, 0, 0, 0], [0.5425, 0, 4, -9], [1.0075, 0, 4, -9], [1.55, 0, 0, 0]]
+      }
+    },
+    {
+      "id": "look_down",
+      "layer": "head",
+      "duration": 1.8,
+      "fade": 0.18,
+      "priority": 25,
+      "cooldown": 4,
+      "states": ["idle", "rest", "think", "work"],
+      "mask": ["head"],
+      "tracks": {
+        "head": [[0.0, 0, 0, 0], [0.63, 13, 0, 0], [1.17, 13, 0, 0], [1.8, 0, 0, 0]]
+      }
+    }
+  ]
+}

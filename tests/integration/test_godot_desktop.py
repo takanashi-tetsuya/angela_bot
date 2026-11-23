@@ -123,6 +123,14 @@ def test_standalone_avatar(desktop_project, private_model):
     assert "ERROR:" not in result.stderr, result.stderr
 
 
+def test_local_motion_debug_panel(desktop_project):
+    command, env = desktop_project
+    run = subprocess.run([*command, "--script", str(HERE / "godot_motion_debug_probe.gd")],
+                         env=env, capture_output=True, text=True, timeout=20)
+    assert run.returncode == 0 and "Motion debug controls passed" in run.stdout, run.stderr
+    assert "ERROR:" not in run.stderr, run.stderr
+
+
 def test_invalid_avatar_attachments_fall_back(desktop_project, tmp_path):
     command, env = desktop_project
     glb = (ROOT / "assets/characters/placeholder/observatory.glb").read_bytes()
@@ -259,3 +267,45 @@ def test_autonomous_task_approval_via_live_godot(desktop_project, tmp_path, monk
                 service.terminate()
             await asyncio.wait_for(service.wait(), 10)
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("private_model", [False, True], ids=["public-glb", "local-vrm"])
+def test_procedural_layers(desktop_project, private_model):
+    command, env = desktop_project
+    model = (Path(os.environ.get("ANGELA_TEST_VRM", ROOT / "local_assets/Angela-Balzac.vrm"))
+             if private_model else ROOT / "assets/characters/placeholder/observatory.glb")
+    if not model.exists():
+        pytest.skip("The requested integration model is not installed")
+    result = subprocess.run(
+        [*command, "--script", str(HERE / "godot_procedural_probe.gd")],
+        env={**env, "ANGELA_PROBE_RIG": str(model.resolve())},
+        capture_output=True, text=True, timeout=15,
+    )
+    assert result.returncode == 0 and "Procedural layers passed" in result.stdout, result.stderr
+    assert "ERROR:" not in result.stderr, result.stderr
+
+
+@pytest.mark.parametrize("private_model", [False, True], ids=["source-glb", "source-vrm"])
+def test_quaternius_anatomical_retarget(desktop_project, private_model):
+    command, env = desktop_project
+    if private_model:
+        vrm = Path(os.getenv("ANGELA_TEST_VRM", ROOT / "local_assets/Angela-Balzac.vrm"))
+        if not vrm.is_file():
+            pytest.skip("Local VRM is unavailable")
+        env = dict(env, ANGELA_AVATAR_PATH=str(vrm.resolve()))
+    run = subprocess.run([*command, "--script", str(HERE / "godot_quaternius_probe.gd")],
+                         env=env, capture_output=True, text=True, timeout=20)
+    assert run.returncode == 0 and "Reference motions passed" in run.stdout and "ERROR:" not in run.stderr, run.stderr
+
+
+def test_private_pigtails_settle_after_sitting(desktop_project):
+    # This local fixture supplies long authored VRM spring chains and the seated retarget.
+    model = ROOT / "local_assets/Angela-Balzac.vrm"
+    if not model.is_file():
+        pytest.skip("Private spring-rig fixture is not installed")
+    command, env = desktop_project
+    result = subprocess.run(
+        [*command, "--fixed-fps", "24", "--quit-after", "500", "--script", str(HERE / "godot_spring_settle_probe.gd")],
+        env={**env, "ANGELA_AVATAR_PATH": str(model)}, capture_output=True, text=True, timeout=15,
+    )
+    assert result.returncode == 0 and "Hair settled:" in result.stdout and "ERROR:" not in result.stderr, result.stderr

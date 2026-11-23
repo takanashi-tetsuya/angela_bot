@@ -43,4 +43,22 @@ func _measure() -> void:
 		"avatar_corner_alpha": avatar.get_pixel(0, 0).a,
 		"opaque_samples": opaque,
 	}))
+	# The inspector shares the final surface with the pet. Closing it must
+	# remove the drawn pixels used by the compositor's input-region mask.
+	var panel: Control = main.get_node("MotionDebugPanel")
+	var center := Vector2i(panel.get_global_rect().get_center() * Vector2(window_image.get_size()) / main.size)
+	panel.show()
+	for frame in 3:
+		await RenderingServer.frame_post_draw
+	if root.get_texture().get_image().get_pixelv(center).a < 0.9:
+		push_error("Motion inspector is missing from the composed Wayland frame")
+		quit(1)
+		return
+	panel.hide()
+	for frame in 3:
+		await RenderingServer.frame_post_draw
+	if root.get_texture().get_image().get_pixelv(center).a != 0.0:
+		push_error("Motion inspector left an opaque input region after closing")
+		quit(1)
+		return
 	quit()

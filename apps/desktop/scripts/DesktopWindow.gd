@@ -19,10 +19,13 @@ var _append_to_reply := false
 var _walk_requested := false
 var _agent_activities := {}
 var _chat_state := "idle"
+var _chat_before_debug := false
 
 
 func _ready() -> void:
-	$DragHandle.clicked.connect(func(): $ChatBubble.visible = not $ChatBubble.visible)
+	$DragHandle.clicked.connect(_on_avatar_clicked)
+	$MotionDebugPanel.attach($Avatar)
+	$MotionDebugPanel.visibility_changed.connect(_on_debug_visibility)
 	var voice = $ChatBubble/Layout/VoiceControls
 	voice.setup(_client, $Avatar)
 	$MicrophoneDock/MicrophoneSlot/Microphone.attach(voice, $ChatBubble, $MicrophoneDock/VoiceNotice)
@@ -53,11 +56,37 @@ func _ready() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if event.is_action_pressed("ui_cancel") and $ChatBubble.visible:
-		if _approval.visible or $ToolArguments.visible or _tools.get_popup().visible:
-			return
+	var toggle: bool = event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F3
+	if not toggle and not event.is_action_pressed("ui_cancel"):
+		return
+	if _approval.visible or $ToolArguments.visible or _tools.get_popup().visible or $MotionDebugPanel.popup_visible():
+		return
+	if toggle:
+		$MotionDebugPanel.visible = not $MotionDebugPanel.visible
+	elif $MotionDebugPanel.visible:
+		$MotionDebugPanel.hide()
+	elif $ChatBubble.visible:
 		$ChatBubble.hide()
-		get_viewport().set_input_as_handled()
+	else:
+		return
+	get_viewport().set_input_as_handled()
+
+
+func _on_avatar_clicked() -> void:
+	if $MotionDebugPanel.visible:
+		$MotionDebugPanel.hide()
+		$ChatBubble.show()
+	else:
+		$ChatBubble.visible = not $ChatBubble.visible
+
+
+func _on_debug_visibility() -> void:
+	if $MotionDebugPanel.visible:
+		_chat_before_debug = $ChatBubble.visible
+		$ChatBubble.hide()
+	else:
+		$ChatBubble.visible = _chat_before_debug
+	_refresh_motion()
 
 
 func _send_chat(text: String) -> void:
@@ -138,6 +167,8 @@ func _on_event(kind: String, data: Dictionary) -> void:
 			if _chat_state == "idle" and not _agent_activities.is_empty():
 				_apply_agent_activity()
 			_refresh_motion()
+		"avatar.behavior":
+			$Avatar.handle_event(kind, data)
 		"agent.idle", "agent.planning", "agent.researching", "agent.working", "agent.awaiting_approval", "agent.task_completed", "agent.task_failed":
 			_on_agent_event(kind, data)
 		"agent.control_result":
@@ -237,7 +268,7 @@ func _apply_agent_activity() -> void:
 
 func _refresh_motion() -> void:
 	var editing := _composer.has_focus() and not _composer.text.is_empty()
-	var available: bool = _approvals.is_empty() and not editing and not $ToolArguments.visible
+	var available: bool = _approvals.is_empty() and not editing and not $ToolArguments.visible and not $MotionDebugPanel.visible
 	var idle: bool = $Avatar.state == "idle" and not $Avatar.face.speaking
 	$DesktopMotion.autonomous_enabled = idle
 	$DesktopMotion.set_available(available)

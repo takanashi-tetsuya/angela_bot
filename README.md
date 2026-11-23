@@ -26,6 +26,8 @@ Console 可以用 `/identity` 確認身分，用 `/memory_status` 查看可用�
 
 點一下角色下方的麥克風即可連續用中文交談。說完稍停，Angela 會用聲音回答並同步嘴型。再點一次就會停止收音與朗讀。聊天框內另有「日語錄音」和日語「連續」模式。桌面聊天會沿用同一使用者的文字和語音記憶。[語音與授權](docs/voice.md) · [開發工具與人工批准](docs/tool-gateway.md) · [效能與測試](docs/desktop-performance.md)
 
+在桌寵視窗按 **F3** 可預覽分層動作，觀察說話、點頭與步態如何同時混合。附檔的 CC0 動作也可在這裡比較。[角色動作、外部剪輯與分階段驗收](docs/character-motion.md)
+
 ## 自主任務
 
 獨立的 Python 排程服務可在關閉桌寵後繼續研究、監測及執行已授權的開發工作。桌面聊天框可輸入 `/task help`，終端機可用 `.venv/bin/angela-agent list` 查看任務。例如，輸入 `/task create "追蹤發版條件" --watch release.md --until-text READY --every 300 --runs 24` 可定期檢查授權工作區中的文件。符合條件時，Angela 會主動報告結果。[設定服務、批准、研究筆記與恢復](docs/autonomous-agent.md)

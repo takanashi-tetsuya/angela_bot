@@ -2,6 +2,7 @@ extends TextureRect
 
 signal speaking_changed
 
+const BehaviorBridge = preload("res://scripts/AvatarBehaviorBridge.gd")
 const Model = preload("res://scripts/AvatarModel.gd")
 const ScreenGaze = preload("res://scripts/ScreenGaze.gd")
 const LocalPose = preload("res://scripts/LocalPose.gd")
@@ -13,6 +14,11 @@ const STATE_ACTION := {"idle": "idle", "thinking": "think", "working": "work", "
 @onready var motion = $World/Stage/Motion
 @onready var face = $Expression
 var local_pose
+var behavior := BehaviorBridge.new()
+var _preview_gestures: Array[String] = []
+var _preview_base := ""
+var _preview_attention := ""
+var _preview_target := Vector2.ZERO
 var _screen_gaze := ScreenGaze.new()
 var _eye_in_avatar := Vector2(0.5, 0.22)
 var model
@@ -49,20 +55,22 @@ func _ready() -> void:
 	var camera: Camera3D = $World/Camera
 	camera.size = maxf(box.size.y, box.size.x / maxf(size.aspect(), 0.1)) * 1.12
 	camera.position = box.get_center() + Vector3(0, 0, maxf(box.size.length() * 1.2, 1.0))
-	if model.bones.has("head"):
-		var head: Vector3 = model.skeleton.get_bone_global_pose(model.bones["head"]).origin
-		_eye_in_avatar = camera.unproject_position(model.skeleton.to_global(head)) / Vector2($World.size)
 	motion.setup(model, $World/Stage/Tree)
 	face.model = model
 	local_pose = LocalPose.new()
 	local_pose.model = model
 	model.skeleton.add_child(local_pose)
 	local_pose.suit_lights = SuitLights.new(model.meshes)
+	_sync_behavior()
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--action="):
-			set_action(argument.trim_prefix("--action="))
+			var base := argument.trim_prefix("--action=")
+			if motion.has_base(base):
+				set_action(base)
+			else:
+				push_warning("Unknown base motion: " + base)
 		elif argument.begins_with("--emotion="):
-			face.set_emotion(argument.trim_prefix("--emotion="))
+			handle_event("avatar.emotion", {"emotion": argument.trim_prefix("--emotion=")})
 
 
 func _resize_render_target() -> void:
@@ -80,6 +88,10 @@ func _process(_delta: float) -> void:
 		if relative.is_finite():
 			var in_viewport := relative * get_viewport_rect().size
 			pointer = get_global_transform_with_canvas().affine_inverse() * in_viewport
+		# The anchor follows the composed skeleton, including a lowered seated hip.
+		var head: Vector3 = model.skeleton.get_bone_global_pose(model.bones.head).origin
+		_eye_in_avatar = $World/Camera.unproject_position(model.skeleton.to_global(head)) / Vector2($World.size)
+		local_pose.head_layer_weight = motion.layer_weight("head")
 		var offset := pointer - _eye_in_avatar * size
 		# A bounded 3D sight-line preserves the angle even at distant screen corners.
 		var gaze := Vector3(offset.x, offset.y, maxf(size.x * 0.4, 1.0)).normalized()
@@ -91,7 +103,7 @@ func _process(_delta: float) -> void:
 
 
 func set_action(action: String) -> void:
-	if action in motion.ACTIONS:
+	if motion.has_base(action):
 		_target_action = action
 		_apply_motion()
 
@@ -108,6 +120,8 @@ func _apply_motion() -> void:
 		speaking_changed.emit()
 	if _window_walking:
 		motion.set_action("walk")
+	elif not _preview_base.is_empty():
+		motion.set_action(_preview_base)
 	elif (_speech_active or _voice_playing) and _target_action in ["idle", "think", "speak"]:
 		motion.set_action("speak")
 	else:
@@ -137,22 +151,42 @@ func clear_voice_mouth() -> void:
 
 
 func reset_activity() -> void:
+	_preview_base = ""
+	_preview_attention = ""
+	_window_walking = false
+	_preview_gestures.clear()
+	motion.cancel_gestures()
+	behavior = BehaviorBridge.new()
+	_sync_behavior()
 	clear_voice_mouth()
 	_speech_active = false
 	_pending_end = false
 	state = "idle"
-	face.set_emotion("neutral")
 	set_action("idle")
 
 
 func handle_event(kind: String, data: Dictionary) -> void:
 	match kind:
+		"avatar.behavior":
+			var explaining := behavior.activity == "conversation" and behavior.gesture_intensity >= 0.5
+			if behavior.read(data):
+				_sync_behavior()
+				# A single explicit conversational cue, gated by the clip's cooldown.
+				if (not explaining and behavior.activity == "conversation" and behavior.gesture_intensity >= 0.5
+						and motion.play_gesture("explain")):
+					_preview_gestures.erase("explain")
 		"avatar.emotion":
-			face.set_emotion(data.get("emotion", "neutral"))
+			behavior.from_emotion(data.get("emotion", "neutral"))
+			_sync_behavior()
 		"avatar.state":
-			state = data.get("state", "idle")
+			if data.get("state") not in STATE_ACTION:
+				return
+			state = data.state
+			_preview_base = ""
+			behavior.from_state(state)
+			_sync_behavior()
 			# Speaking can accompany a gesture or a walk.
-			if state in STATE_ACTION and (state != "speaking" or _target_action in ["idle", "think", "speak"]):
+			if state != "speaking" or _target_action in ["idle", "think", "speak"]:
 				set_action(STATE_ACTION[state])
 		"avatar.action":
 			set_action(data.get("action", "idle"))
@@ -165,3 +199,57 @@ func handle_event(kind: String, data: Dictionary) -> void:
 			_pending_end = true
 			if _target_action == "speak":
 				_target_action = "idle"
+
+
+func _sync_behavior() -> void:
+	if not local_pose:
+		return
+	local_pose.set_context(behavior.activity, behavior.emotion, behavior.intensity)
+	face.set_context(behavior.activity, behavior.emotion, behavior.intensity)
+	var attention := behavior.attention if _preview_attention.is_empty() else _preview_attention
+	if attention == "center":
+		local_pose.set_gaze_attention("target", Vector2.ZERO)
+	else:
+		local_pose.set_gaze_attention(attention, _preview_target)
+
+
+func preview_motion(id: String) -> bool:
+	if motion.has_base(id):
+		_preview_base = id
+		_apply_motion()
+		return true
+	if not motion.play_gesture(id):
+		return false
+	if id not in _preview_gestures:
+		_preview_gestures.append(id)
+	return true
+
+
+func preview_attention(mode: String, target := Vector2.ZERO) -> void:
+	if mode in ["user", "away", "target"] and target.is_finite():
+		_preview_attention = mode
+		_preview_target = target.limit_length(1.0)
+		_sync_behavior()
+
+
+func preview_reset() -> void:
+	_preview_base = ""
+	_preview_attention = ""
+	for id in _preview_gestures:
+		motion.cancel_gesture(id)
+	_preview_gestures.clear()
+	_sync_behavior()
+	_apply_motion()
+
+
+func motion_snapshot() -> Dictionary:
+	var info: Dictionary = motion.snapshot()
+	info["action"] = motion.action
+	info["activity"] = behavior.activity
+	info["emotion"] = behavior.emotion
+	info["intensity"] = behavior.intensity
+	info["attention"] = behavior.attention if _preview_attention.is_empty() else _preview_attention
+	var procedural: Dictionary = local_pose.debug_state() if local_pose else {}
+	procedural.merge(face.debug_state())
+	info["procedural"] = procedural
+	return info
