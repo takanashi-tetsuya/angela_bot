@@ -12,8 +12,8 @@ from uuid import UUID
 
 import pytest
 
-from plugins.psychology import RoleStateStore
-from plugin_api.identity import PlatformIdentity
+from packages.plugins.psychology import RoleStateStore
+from packages.protocol.contracts.identity import PlatformIdentity
 
 
 USER = PlatformIdentity("test", "user-one", "Display name")

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:angela:avatar",
+  "title": "Avatar state update",
+  "type": "object",
+  "minProperties": 1,
+  "additionalProperties": false,
+  "properties": {
+    "expression": {"enum": ["neutral", "happy", "thinking", "sad"]},
+    "animation": {"enum": ["idle", "talk", "wave"]},
+    "mouth_open": {"type": "number", "minimum": 0, "maximum": 1}
+  }
+}

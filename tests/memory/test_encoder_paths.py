@@ -3,11 +3,12 @@ from pathlib import Path
 
 import pytest
 
-from plugin_api import paths
-from plugins.memory.src.sennmem import pq16, pq16_encoder
+from packages.protocol.contracts import paths
+from packages.plugins.memory.src.sennmem import pq16, pq16_encoder
 
 
-def test_server_selection_uses_operator_config_before_path(tmp_path, monkeypatch):
+@pytest.mark.parametrize("plugin_dir", ["packages/plugins/memory", "plugins/memory"])
+def test_server_selection_uses_operator_config_before_path(tmp_path, monkeypatch, plugin_dir):
     monkeypatch.setenv("ANGELA_HOME", str(tmp_path / "state"))
     monkeypatch.delenv("SENNMEM_LLAMA_SERVER", raising=False)
     home = paths.application_home()
@@ -20,7 +21,7 @@ def test_server_selection_uses_operator_config_before_path(tmp_path, monkeypatch
     monkeypatch.setenv("PATH", str(bin_dir))
     assert Path(pq16_encoder._server_executable()) == installed
 
-    config = home / "plugins/memory/config/model_config.toml"
+    config = home / plugin_dir / "config/model_config.toml"
     config.parent.mkdir(parents=True)
     selected = config.parent / "private-server"
     selected.touch(mode=0o755)

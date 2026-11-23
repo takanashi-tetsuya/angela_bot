@@ -3,8 +3,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from plugins.memory.src.sennmem import pq16
-from plugins.memory.src.sennmem.product_quantizer import ProductIndex
+from packages.plugins.memory.src.sennmem import pq16
+from packages.plugins.memory.src.sennmem.product_quantizer import ProductIndex
 
 
 def test_large_index_uses_sixteen_bytes_and_asymmetric_distances():

@@ -7,11 +7,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from plugins.memory.src.sennmem.dag_diffusion import spread_activation_dag
-from plugins.memory.src.sennmem.execution import ExecutionStopped
-from plugins.memory.src.sennmem.graph_cache import CachedStore, build_graph
-from plugins.memory.src.sennmem.store import MemoryStore
-from plugins.memory.src.sennmem.types import Association, Concept, Episode
+from packages.plugins.memory.src.sennmem.dag_diffusion import spread_activation_dag
+from packages.plugins.memory.src.sennmem.execution import ExecutionStopped
+from packages.plugins.memory.src.sennmem.graph_cache import CachedStore, build_graph
+from packages.plugins.memory.src.sennmem.store import MemoryStore
+from packages.plugins.memory.src.sennmem.types import Association, Concept, Episode
 
 
 def graph(concepts, episodes, edges):

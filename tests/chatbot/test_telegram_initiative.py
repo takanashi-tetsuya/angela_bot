@@ -5,9 +5,9 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from chatbot.adapters import telegram as tg
-from chatbot.initiative import Checkins, GroupAttention, PrivateRoom
-from chatbot.conversation import ConversationSessionBuffer
+from services.core.adapters import telegram as tg
+from services.core.chatbot.initiative import Checkins, GroupAttention, PrivateRoom
+from services.core.chatbot.conversation import ConversationSessionBuffer
 
 pytestmark = pytest.mark.anyio
 
@@ -229,7 +229,7 @@ async def test_private_commands_and_scheduler_use_actual_telegram_entrypoints(tm
 ])
 async def test_draft_only_dispatches_a_complete_opted_question(decision, terminal, expected):
     import asyncio
-    from chatbot.llm.engine import GenerationText
+    from services.core.chatbot.llm.engine import GenerationText
     model = SimpleNamespace(generate_response=AsyncMock(return_value=GenerationText(
         decision, finish_reason=terminal, model="fixture")))
     runtime = SimpleNamespace(semaphore=asyncio.Semaphore(1), coordinator=SimpleNamespace(

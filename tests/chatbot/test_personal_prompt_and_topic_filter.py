@@ -10,15 +10,15 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock
 
-from chatbot.prompts.chat_prompts import render_memory_context
-from chatbot.prompts.system_prompt_config import system_prompt_value
-from chatbot.delivery import DeliveryLedger
-from chatbot.event_dedup import EventClaim
-from chatbot.runtime import AdapterRuntime
-from chatbot.sensitive_topic_filter import (
+from services.core.chatbot.prompts.chat_prompts import render_memory_context
+from services.core.chatbot.prompts.system_prompt_config import system_prompt_value
+from services.core.chatbot.delivery import DeliveryLedger
+from services.core.chatbot.event_dedup import EventClaim
+from services.core.chatbot.runtime import AdapterRuntime
+from services.core.chatbot.sensitive_topic_filter import (
     SENSITIVE_TOPIC_REPLY, detect_sensitive_topic,
 )
-from plugin_api.identity import PlatformIdentity
+from packages.protocol.contracts.identity import PlatformIdentity
 
 
 class PersonalPromptTests(unittest.TestCase):

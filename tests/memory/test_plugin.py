@@ -4,11 +4,11 @@ from uuid import uuid4
 
 import pytest
 
-from plugin_api.identity import PlatformIdentity
-from plugin_api.memory import MemoryRoute
-from plugins.memory import create_memory_backend
-from plugins.memory.src.sennmem.cli import main
-from plugins.memory.src.sennmem.store import MemoryStore
+from packages.protocol.contracts.identity import PlatformIdentity
+from packages.protocol.contracts.memory import MemoryRoute
+from packages.plugins.memory import create_memory_backend
+from packages.plugins.memory.src.sennmem.cli import main
+from packages.plugins.memory.src.sennmem.store import MemoryStore
 
 
 def async_test(function):
@@ -21,7 +21,7 @@ def async_test(function):
 def test_native_six_array_roundtrip(tmp_path):
     from pathlib import Path
     import json
-    fixture = Path(__file__).resolve().parents[2] / "plugins/memory/examples/two_layer_memory.json"
+    fixture = Path(__file__).resolve().parents[2] / "packages/plugins/memory/examples/two_layer_memory.json"
     db = tmp_path / "memory.sqlite"
     target = tmp_path / "result.json"
     main(["import", "--db", str(db), "--input", str(fixture)])
@@ -65,7 +65,7 @@ async def test_graph_dialog_is_audience_bound_and_keeps_erasure(tmp_path, monkey
 @async_test
 async def test_named_knowledge_graph_returns_only_authorized_evidence(tmp_path, monkeypatch):
     from pathlib import Path
-    fixture = Path(__file__).resolve().parents[2] / "plugins/memory/examples/two_layer_memory.json"
+    fixture = Path(__file__).resolve().parents[2] / "packages/plugins/memory/examples/two_layer_memory.json"
     db = tmp_path / "stories.sqlite"
     main(["import", "--db", str(db), "--input", str(fixture)])
     registry = tmp_path / "domains.toml"
@@ -100,8 +100,8 @@ readers = ["console:reader"]
 
 @async_test
 async def test_private_pq_entry_changes_which_episode_is_ranked_first(tmp_path, monkeypatch):
-    from plugin_api.delivery import exchange_turn_id
-    from plugins.memory.src.sennmem.dialog_graph import _id
+    from packages.protocol.contracts.delivery import exchange_turn_id
+    from packages.plugins.memory.src.sennmem.dialog_graph import _id
 
     monkeypatch.setenv("SENNMEM_MEMORY_MODE", "baseline")
     person = PlatformIdentity("matrix", "reader")
@@ -120,7 +120,7 @@ async def test_private_pq_entry_changes_which_episode_is_ranked_first(tmp_path, 
             assert result.raw_result["graph"]["first_seed"] == "index-" + _id("topic", topic)
             assert result.raw_result["events"][0]["id"] == source_id
         # No text or typed claims may escape when the graph supplies no entry.
-        monkeypatch.setattr("plugins.memory.src.sennmem.pq16.select_seeds", lambda *a, **kw: {})
+        monkeypatch.setattr("packages.plugins.memory.src.sennmem.pq16.select_seeds", lambda *a, **kw: {})
         empty = await memory.recall(person, "What do I like?", route, session_id="room")
         assert not empty.context and not empty.raw_result["claims"]
     finally:
@@ -128,9 +128,9 @@ async def test_private_pq_entry_changes_which_episode_is_ranked_first(tmp_path, 
 
 
 def test_scope_restricts_pq_entry_and_diffusion(tmp_path):
-    from plugins.memory.src.sennmem.application import MemoryApplication
-    from plugins.memory.src.sennmem.contracts import RecallRequest
-    from plugins.memory.src.sennmem.types import Episode, HardLink, IndexNode
+    from packages.plugins.memory.src.sennmem.application import MemoryApplication
+    from packages.plugins.memory.src.sennmem.contracts import RecallRequest
+    from packages.plugins.memory.src.sennmem.types import Episode, HardLink, IndexNode
 
     path = tmp_path / "scoped.sqlite"
     with MemoryStore(path) as store:

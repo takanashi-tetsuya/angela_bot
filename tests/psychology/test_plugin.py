@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from plugins.psychology import create_psychology_plugin
-from plugins.psychology.contracts import PlannerMessage
+from packages.plugins.psychology import create_psychology_plugin
+from packages.plugins.psychology.contracts import PlannerMessage
 
 from .test_social_reasoning import FakeEngine
 
@@ -85,7 +85,7 @@ def test_host_message_and_failure_notice_survive_plugin_reopen(tmp_path, monkeyp
 
 
 def test_mixed_graph_recall_respects_the_memory_plugins_rendered_evidence():
-    from plugins.psychology.sources import build_packet
+    from packages.plugins.psychology.sources import build_packet
 
     turn = SimpleNamespace(role="user", content="Did I mention the author?", message_id="now")
     memory = SimpleNamespace(

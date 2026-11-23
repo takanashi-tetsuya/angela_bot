@@ -1,29 +1,35 @@
-# Angela chatbot
+# Angela
 
-Angela 提供 Telegram、QQ 和本機 console。聊天服務透過兩個插件取得長期記憶與角色心理狀態。記憶入口使用本地 BGE-M3 和 PQ16 選擇 L1 初始節點，沿 L1 的探索邊與硬連接進入 L2，最後由 Concept、Episode、Association 圖取回有來源的對話或劇情證據。
+Angela 可透過 Godot 桌寵、本機 console 或聊天平台交談。三種入口共用 AI 核心，以及 SENNMEM 的 L2–L1 聯想記憶插件和角色心理插件。
 
 ## 啟動
 
-在專案根目錄執行下列任一入口。本機工作副本已配好 Python 3.12 環境、BGE-M3 權重和知識庫。
+在這份工作副本執行下列任一入口。
 
 ```bash
+.venv/bin/angela-desktop
 .venv/bin/angela-console
 .venv/bin/angela-bot
 ```
 
-Console 可以用 `/identity` 確認身分，用 `/memory_status` 查看可用知識庫。平台啟動器依 `ENABLE_TELEGRAM`、`ENABLE_QQ` 等設定啟動對應的適配器。聊天模型沿用 `chatbot/config/openai_tiered.toml`，也可用 `MODEL_CONFIG_PATH` 指定其他設定檔。
+桌寵可拖動、對話及顯示表情。工具選單提供系統名稱和 UTC 時間，核准視窗會顯示即將執行的參數。使用私人角色圖時，將 PNG 放進 `local_assets/`，並以 `ANGELA_AVATAR_PATH=local_assets/角色.png .venv/bin/angela-desktop` 啟動。
 
-## 模組
+Console 可以用 `/identity` 確認身分，用 `/memory_status` 查看可用知識庫。平台啟動器依 `ENABLE_TELEGRAM`、`ENABLE_QQ` 等設定啟用適配器。聊天模型預設使用 `services/core/chatbot/config/openai_tiered.toml`，也可用 `MODEL_CONFIG_PATH` 指定設定檔。
+
+## 專案結構
 
 | 位置 | 職責 |
 | --- | --- |
-| `chatbot/` | 平台與 console、使用者身分驗證、對話協調、模型回覆、送達帳本與重啟恢復。插件在 `composition.py` 組裝。 |
-| `plugin_api/` | 共用的平台身分、記憶請求與結果、時限及送達識別。 |
-| `plugins/memory/` | 私人事件的授權、撤回、遺忘，L1 入口選擇、圖探索、L2 關聯擴散，及原生圖的匯入和發布。 |
-| `plugins/psychology/` | 根據當回合可見證據規劃角色反應。確認送達後，將核准的角色狀態寫入 SQLite。 |
-| `data/` | 這台機器的模型、發布庫、衍生索引與私人執行狀態。 |
+| `apps/desktop/` | Godot 場景、角色控制、聊天氣泡與工具核准介面。 |
+| `services/core/` | `agent.py` 服務桌面連線，`adapters/` 連接各平台，`chatbot/` 處理對話、回覆與送達。 |
+| `packages/plugins/` | `memory/` 負責雙層記憶，`psychology/` 負責角色反應與心理狀態。兩者由核心的 `plugin_manager.py` 載入。 |
+| `services/tool_gateway/` | 白名單、逐次核准、執行與審計。可依本機政策選用 Podman 容器。 |
+| `services/voice/` | 本機 WAV 語音辨識、合成與嘴型時間序列。 |
+| `packages/protocol/` | 桌面事件、工具與角色狀態的 JSON Schema，以及核心與插件共用的 Python 契約。 |
+| `assets/`、`local_assets/` | 公開美術與動畫、僅供本機使用的私人素材。 |
+| `infra/sandbox/`、`tests/`、`scripts/` | 沙箱映像建置、各模組與跨服務測試、工作副本啟動腳本。 |
 
-調整回覆流程從 `chatbot/chat_service.py` 的 `ConversationCoordinator.handle` 開始。適配器、檢索、心理指引、生成、審核和送達後提交各自有對應模組。記憶插件的資料契約、匯入與查詢入口見[記憶插件說明](plugins/memory/README.md)。
+桌面連線、語音介面及資料邊界見[架構說明](docs/architecture.md)。劇情語料與圖查詢見[記憶插件說明](packages/plugins/memory/README.md)。模型與第三方程式的來源見 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)。
 
 ## 使用記憶庫
 
@@ -44,7 +50,9 @@ python3.12 -m venv .venv
 cp .env.example .env
 ```
 
-Telegram 和 QQ 包含在基本安裝中。其他平台可安裝 `.[adapters]`。在 `.env` 填入啟用平台和回覆模型所需的憑證。程序環境的優先級最高，其次為 `chatbot/.env`，最後是根目錄的 `.env`。
+桌面入口需要 Godot 4 編輯器（已用 4.4.1 驗證）。可將 `godot` 放入 PATH 或 `.venv/bin/`，或使用 `angela-desktop --godot /path/to/godot`。目前工作副本已備妥可執行檔。
+
+Telegram 和 QQ 包含在基本安裝中。其他平台可安裝 `.[adapters]`。在 `.env` 填入啟用平台和回覆模型所需的憑證。程序環境的優先級最高，其次為 `services/core/chatbot/.env`，最後是根目錄的 `.env`。
 
 本機編碼需要 llama.cpp 的 `llama-server`。可將它加入 `PATH` 或設定 `SENNMEM_LLAMA_SERVER`。把 FP16 GGUF 權重存為 `data/models/bge-m3/bge-m3-FP16.gguf`，也可用 `SENNMEM_PQ16_MODEL` 指定檔案。程序會核對權重的 SHA-256，並只在本機 loopback 啟動編碼服務。使用 CPU 時可設 `SENNMEM_BGE_GPU_LAYERS=0`。[下載與核對 BGE-M3 FP16 GGUF](https://huggingface.co/gpustack/bge-m3-GGUF/blob/main/bge-m3-FP16.gguf)
 
@@ -54,4 +62,4 @@ Telegram 和 QQ 包含在基本安裝中。其他平台可安裝 `.[adapters]`�
 .venv/bin/python -m pytest
 ```
 
-真實向量整合測試需要上述 BGE-M3 權重、llama.cpp 和可用的本機 loopback。
+Godot 整合測試可設定 `GODOT_BIN="$PWD/.venv/bin/godot"`。真實向量整合測試需要上述 BGE-M3 權重、llama.cpp 和可用的本機 loopback。

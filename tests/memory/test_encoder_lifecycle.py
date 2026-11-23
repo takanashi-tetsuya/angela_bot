@@ -39,8 +39,8 @@ HTTPServer((option("--host"), int(option("--port"))), Handler).serve_forever()
 OWNER = """
 from concurrent.futures import ThreadPoolExecutor
 import sys
-from plugins.memory.src.sennmem import pq16_encoder
-from plugins.memory.src.sennmem.embedding import file_sha256
+from packages.plugins.memory.src.sennmem import pq16_encoder
+from packages.plugins.memory.src.sennmem.embedding import file_sha256
 
 executable, model = sys.argv[1:]
 pq16_encoder.MODEL_SHA256 = file_sha256(model)
@@ -85,7 +85,7 @@ def test_explicit_cli_server_survives_start_command_until_stop(tmp_path, fake_se
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
     config = tmp_path / "model.toml"
-    template = Path(__file__).resolve().parents[2] / "plugins/memory/config/model_config.example.toml"
+    template = Path(__file__).resolve().parents[2] / "packages/plugins/memory/config/model_config.example.toml"
     config.write_text(template.read_text() + f"""
 [embedding]
 enabled = true
@@ -102,7 +102,7 @@ timeout = 5
 
     def cli(action):
         result = subprocess.run(
-            [sys.executable, "-m", "plugins.memory", "embedding-server", action,
+            [sys.executable, "-m", "packages.plugins.memory", "embedding-server", action,
              "--model-config", str(config), "--state-dir", str(tmp_path / "state")],
             capture_output=True, text=True, timeout=15, check=True,
         )

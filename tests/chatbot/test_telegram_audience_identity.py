@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from chatbot.adapters import telegram as tg
-from chatbot.group_floor import GroupFloor
-from chatbot.initiative import GroupAttention
+from services.core.adapters import telegram as tg
+from services.core.chatbot.group_floor import GroupFloor
+from services.core.chatbot.initiative import GroupAttention
 from tests.psychology.test_role_state_integration import PERSONA, make_runtime
 
 

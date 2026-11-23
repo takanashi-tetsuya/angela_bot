@@ -11,15 +11,15 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from chatbot.chat_service import ConversationCoordinator
-from chatbot.delivery import DeliveryLedger, write_exchange
-from chatbot.dispatch import DebouncedDispatcher
-from chatbot.event_dedup import EventClaim, PersistentEventDeduplicator
-from chatbot.runtime import AdapterRuntime
-from chatbot.llm.user_settings import UserModelSettingsStore
-from plugin_api.identity import PlatformIdentity
-from plugins.memory.system import MemorySystem, MemorySystemConfig
-from chatbot.conversation import ConversationJournal, ConversationSessionBuffer
+from services.core.chatbot.chat_service import ConversationCoordinator
+from services.core.chatbot.delivery import DeliveryLedger, write_exchange
+from services.core.chatbot.dispatch import DebouncedDispatcher
+from services.core.chatbot.event_dedup import EventClaim, PersistentEventDeduplicator
+from services.core.chatbot.runtime import AdapterRuntime
+from services.core.chatbot.llm.user_settings import UserModelSettingsStore
+from packages.protocol.contracts.identity import PlatformIdentity
+from packages.plugins.memory.system import MemorySystem, MemorySystemConfig
+from services.core.chatbot.conversation import ConversationJournal, ConversationSessionBuffer
 
 
 class OfflineEngine:

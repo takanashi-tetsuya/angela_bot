@@ -6,12 +6,12 @@ build-backend = "setuptools.build_meta"
 name = "angela-chatbot"
 version = "0.0.1"
 readme = "README.md"
-license-files = ["NOTICE", "licenses/*.txt"]
-description = "Chat interfaces with pluggable associative memory and character psychology"
+license-files = ["THIRD_PARTY_NOTICES", "licenses/*.txt"]
+description = "Angela chatbot with a Godot desktop client and memory and psychology plugins"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "colorlog>=6.8", "google-genai>=0.1", "httpx>=0.28,<1", "jsonschema>=4.23",
-    "numpy>=2,<3", "pydantic>=2,<3", "python-dotenv>=1",
+    "numpy>=2,<3", "pydantic>=2,<3", "python-dotenv>=1", "PyYAML>=6,<7", "referencing>=0.28.4,<1",
     "python-telegram-bot[job-queue]>=22.8,<23", "qqbot-agent-sdk>=1.2,<2",
     "scipy>=1.14,<2", "tiktoken>=0.8,<1", "lxml>=5,<7",
 ]
@@ -29,27 +29,34 @@ adapters = [
 ]
 
 [project.scripts]
-angela-bot = "chatbot.__main__:main"
-angela-console = "chatbot.console:main"
-sennmem = "plugins.memory.__main__:main"
+angela-bot = "services.core.chatbot.__main__:main"
+angela-console = "services.core.chatbot.console:main"
+angela-core = "services.core.agent:main"
+angela-desktop = "apps.desktop.launcher:main"
+sennmem = "packages.plugins.memory.__main__:main"
 
 [tool.setuptools]
 include-package-data = false
 
 [tool.setuptools.packages.find]
-include = ["chatbot*", "plugin_api*", "plugins*"]
-namespaces = true
-exclude = ["*.config.__pycache__*", "*.__pycache__*"]
+include = [
+    "apps", "apps.desktop", "services", "services.*", "packages", "packages.*",
+]
+namespaces = false
 
 [tool.setuptools.package-data]
-"chatbot.config" = ["*.toml"]
-"chatbot.prompts" = ["*.toml"]
-"plugins.memory" = [
+"services.core.chatbot" = ["config/*.toml", "prompts/*.toml"]
+"apps.desktop" = [
+    "project.godot", "scenes/**/*", "scripts/**/*", "shaders/**/*", "addons/**/*", "assets/**/*",
+]
+"packages.protocol" = ["*.schema.json"]
+"services.tool_gateway" = ["policies/*.yaml"]
+"packages.plugins.memory" = [
     "README.md", "config/*.example.toml", "config/answer_growth.toml", "config/l1_seed_terms_v3.toml",
     "config/system_prompt_config.toml", "configs/*.json", "examples/*.json",
     "prompts/*.txt", "prompts/tei_stream/*.txt", "schemas/tei_p5/*.rng", "schemas/tei_p5/PROVENANCE.json",
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["tests/chatbot", "tests/memory", "tests/psychology"]
+testpaths = ["tests"]
 addopts = "-q"

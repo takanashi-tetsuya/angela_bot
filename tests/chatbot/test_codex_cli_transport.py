@@ -7,10 +7,10 @@ from unittest.mock import patch
 
 import pytest
 
-from chatbot.llm import codex_cli
-from chatbot.llm.engine import EngineFactory, LLMEngine, LLMConfig, Message
-from chatbot.llm.progress_stream import ProgressStreamingEngine, ProgressStreamTimeout
-from chatbot.conversation import ConversationSessionBuffer
+from services.core.chatbot.llm import codex_cli
+from services.core.chatbot.llm.engine import EngineFactory, LLMEngine, LLMConfig, Message
+from services.core.chatbot.llm.progress_stream import ProgressStreamingEngine, ProgressStreamTimeout
+from services.core.chatbot.conversation import ConversationSessionBuffer
 
 MODEL = "gpt-6.2-sol"
 VERDICT = {"type": "json_schema", "json_schema": {
@@ -196,7 +196,7 @@ def test_factory_preflight_and_shared_writer(fixture_cli, tmp_path, monkeypatch)
         f'codex_path={json.dumps(fixture_cli)}\napi_key_env="IGNORED"\n'
         'base_url="https://unused.invalid"\n[[engines.chat]]\n')
     monkeypatch.setenv("MODEL_CONFIG_PATH", str(model_config))
-    with patch("chatbot.llm.credentials.referenced_api_key", side_effect=AssertionError):
+    with patch("services.core.chatbot.llm.credentials.referenced_api_key", side_effect=AssertionError):
         engine = EngineFactory.create("chat")
     config = engine.configs[0]
     assert config.api_key == "" and config.base_url is None

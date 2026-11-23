@@ -6,12 +6,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from chatbot.event_dedup import EventClaim
-from chatbot.final_answer_gate import GENERATION_FAILURE_REPLY, SAFE_REPLY
-from chatbot.reply_notices import GENERATION_TIMEOUT_REPLY
-from plugins.psychology import PlanPayload, SocialPlan
-from chatbot.llm.codex_cli import CodexTimeout
-from chatbot.llm.engine import GenerationText, ModelRequestTimeout
+from services.core.chatbot.event_dedup import EventClaim
+from services.core.chatbot.final_answer_gate import GENERATION_FAILURE_REPLY, SAFE_REPLY
+from services.core.chatbot.reply_notices import GENERATION_TIMEOUT_REPLY
+from packages.plugins.psychology import PlanPayload, SocialPlan
+from services.core.chatbot.llm.codex_cli import CodexTimeout
+from services.core.chatbot.llm.engine import GenerationText, ModelRequestTimeout
 from .test_role_state_integration import ALICE, HINT, PERSONA, make_runtime
 
 

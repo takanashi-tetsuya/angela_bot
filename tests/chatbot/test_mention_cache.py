@@ -1,8 +1,8 @@
 import asyncio
 from unittest.mock import AsyncMock
 
-from chatbot import public_lookup
-from plugin_api.identity import PlatformIdentity
+from services.core.chatbot import public_lookup
+from packages.protocol.contracts.identity import PlatformIdentity
 from .test_auto_web_runtime import make_runtime, page
 
 

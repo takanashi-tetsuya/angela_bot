@@ -1,0 +1,12 @@
+# Build with a static BusyBox named "busybox" in an otherwise empty build context.
+# Example from the project root (Linux with busybox-static and rootless Podman):
+#   context=$(mktemp -d)
+#   cp /usr/bin/busybox "$context/busybox"
+#   podman build --pull=never --network=none -f infra/sandbox/Containerfile -t localhost/angela-tool-sandbox:0.0.1 "$context"
+#   rm "$context/busybox" && rmdir "$context"
+FROM scratch
+COPY --chmod=0555 busybox /usr/bin/uname
+COPY --chmod=0555 busybox /usr/bin/date
+USER 65534:65534
+WORKDIR /
+CMD ["/usr/bin/uname", "-s"]

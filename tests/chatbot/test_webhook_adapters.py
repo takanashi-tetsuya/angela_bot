@@ -9,7 +9,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from chatbot.adapters.google_chat import (
+from services.core.adapters.google_chat import (
     GoogleChatAdapter,
     GoogleChatApiSender,
     create_google_chat_sender,
@@ -17,14 +17,14 @@ from chatbot.adapters.google_chat import (
     google_chat_space_allows,
     start_google_chat_adapter,
 )
-from chatbot.adapters.messenger import (
+from services.core.adapters.messenger import (
     MessengerAdapter,
     messenger_chat_allows,
     messenger_identity,
     start_messenger_adapter,
 )
-from chatbot.webhook_support import stop_webhook_components, verify_meta_signature
-from chatbot.adapters.whatsapp import (
+from services.core.chatbot.webhook_support import stop_webhook_components, verify_meta_signature
+from services.core.adapters.whatsapp import (
     WhatsAppAdapter,
     start_whatsapp_adapter,
     whatsapp_chat_allows,

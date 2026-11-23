@@ -1,0 +1,128 @@
+extends Control
+
+const TOOLS := ["system_name", "utc_time"]
+const TOOL_LABELS := ["系統名稱", "UTC 時間"]
+const RESULT_LABELS := {"ok": "已完成", "denied": "已拒絕", "error": "操作失敗"}
+const MAX_HISTORY_ENTRIES := 32
+
+@onready var _client = $EventClient
+@onready var _input: LineEdit = $ChatBubble/Layout/Composer/Input
+@onready var _send: Button = $ChatBubble/Layout/Composer/Send
+@onready var _tools: MenuButton = $ChatBubble/Layout/Header/Tools
+@onready var _message: RichTextLabel = $ChatBubble/Layout/Message
+@onready var _feedback: RichTextLabel = $ChatBubble/Layout/Feedback
+@onready var _approval: ConfirmationDialog = $ApprovalDialog
+
+var _approvals: Array[Dictionary] = []
+var _history := PackedStringArray()
+var _append_to_reply := false
+
+
+func _ready() -> void:
+	get_viewport().transparent_bg = true
+	_client.received.connect(_on_event)
+	_client.availability_changed.connect(_on_availability)
+	_send.pressed.connect(func(): _send_chat(_input.text))
+	_input.text_submitted.connect(_send_chat)
+	for label: String in TOOL_LABELS:
+		_tools.get_popup().add_item(label)
+	_tools.get_popup().id_pressed.connect(_request_tool)
+	$ChatBubble/Layout/Header/Close.pressed.connect(get_tree().quit)
+	_approval.confirmed.connect(_resolve_approval.bind(true))
+	_approval.canceled.connect(_resolve_approval.bind(false))
+
+
+func _send_chat(text: String) -> void:
+	var trimmed := text.strip_edges()
+	if trimmed.is_empty():
+		return
+	if _client.send_event("chat.send", {"text": trimmed}):
+		_input.clear()
+		_add_message("你　" + trimmed)
+		_append_to_reply = false
+
+
+func _add_message(text: String) -> void:
+	_history.append(text)
+	if _history.size() > MAX_HISTORY_ENTRIES:
+		_history.remove_at(0)
+	_message.text = "\n\n".join(_history)
+
+
+func _add_reply(text: String) -> void:
+	if _append_to_reply:
+		_history[-1] += text
+		_message.text = "\n\n".join(_history)
+	else:
+		_add_message("Angela　" + text)
+		_append_to_reply = true
+
+
+func _show_feedback(text: String) -> void:
+	_feedback.text = text
+	_feedback.show()
+
+
+func _request_tool(index: int) -> void:
+	if index >= 0 and index < TOOLS.size():
+		_client.send_event("tool.request", {"name": TOOLS[index]})
+
+
+func _on_availability(available: bool) -> void:
+	$ChatBubble/Layout/Header/Status.text = "已連線" if available else "離線"
+	_input.editable = available
+	_send.disabled = not available
+	_tools.disabled = not available
+	if not available:
+		_approvals.clear()
+		_approval.hide()
+		_append_to_reply = false
+
+
+func _on_event(kind: String, data: Dictionary) -> void:
+	match kind:
+		"chat.reply":
+			if data.get("text") is String:
+				_add_reply(data.text)
+		"avatar.state":
+			$Avatar.apply_state(data)
+		"tool.approval_requested":
+			_queue_approval(data)
+		"tool.result":
+			if data.get("status") is String and data.get("output") is String:
+				_show_feedback("%s　%s" % [RESULT_LABELS.get(data.status, data.status), data.output])
+		"error":
+			if data.get("message") is String:
+				_show_feedback(data.message)
+
+
+func _queue_approval(data: Dictionary) -> void:
+	if not data.get("request_id") is String or data.request_id.is_empty():
+		return
+	if not data.get("name") is String or not data.get("argv") is Array:
+		return
+	for argument: Variant in data.argv:
+		if not argument is String:
+			return
+	for pending in _approvals:
+		if pending.request_id == data.request_id:
+			return
+	_approvals.append(data)
+	if _approvals.size() == 1:
+		_show_approval()
+
+
+func _show_approval() -> void:
+	if _approvals.is_empty():
+		return
+	var request := _approvals[0]
+	_approval.dialog_text = "%s\n%s" % [request.name, JSON.stringify(request.argv)]
+	_approval.popup_centered()
+
+
+func _resolve_approval(approved: bool) -> void:
+	if _approvals.is_empty():
+		return
+	var request: Dictionary = _approvals.pop_front()
+	_client.send_event("tool.approval", {"request_id": request.request_id, "approved": approved})
+	call_deferred("_show_approval")

@@ -4,11 +4,11 @@ import json
 
 import pytest
 
-from chatbot.chat_service import ConversationCoordinator
-from plugin_api.memory import RetrievedMemory
-from chatbot.conversation import ConversationSessionBuffer
-from plugin_api.identity import PlatformIdentity
-from plugins.psychology import SocialReasoner
+from services.core.chatbot.chat_service import ConversationCoordinator
+from packages.protocol.contracts.memory import RetrievedMemory
+from services.core.chatbot.conversation import ConversationSessionBuffer
+from packages.protocol.contracts.identity import PlatformIdentity
+from packages.plugins.psychology import SocialReasoner
 
 from .test_social_reasoning import CURRENT, PRIVATE_HINT, FakeEngine, payload
 

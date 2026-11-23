@@ -6,9 +6,9 @@ from uuid import UUID
 
 import pytest
 
-from plugins.memory.src.sennmem.ingestion import ingest_text, split_episode_sources
-from plugins.memory.src.sennmem.store import MemoryStore
-from plugins.memory.src.sennmem.types import Episode
+from packages.plugins.memory.src.sennmem.ingestion import ingest_text, split_episode_sources
+from packages.plugins.memory.src.sennmem.store import MemoryStore
+from packages.plugins.memory.src.sennmem.types import Episode
 
 
 def document():

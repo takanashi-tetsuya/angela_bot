@@ -6,12 +6,12 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from chatbot.delivery import DeliveryLedger
-from chatbot.event_dedup import EventClaim
-from chatbot.runtime import AdapterRuntime
-from chatbot.sensitive_topic_filter import SENSITIVE_TOPIC_REPLY
-from chatbot.conversation import ConversationSessionBuffer
-from plugin_api.identity import PlatformIdentity
+from services.core.chatbot.delivery import DeliveryLedger
+from services.core.chatbot.event_dedup import EventClaim
+from services.core.chatbot.runtime import AdapterRuntime
+from services.core.chatbot.sensitive_topic_filter import SENSITIVE_TOPIC_REPLY
+from services.core.chatbot.conversation import ConversationSessionBuffer
+from packages.protocol.contracts.identity import PlatformIdentity
 
 
 pytestmark = pytest.mark.anyio
@@ -88,7 +88,7 @@ async def test_clear_ack_survives_guard_outage_and_clears_context():
 
 async def test_qq_group_attention_followup_passes_the_same_contextual_guard(monkeypatch):
     pytest.importorskip("qqbot_agent_sdk")
-    from chatbot.adapters.qq import QQAdapter
+    from services.core.adapters.qq import QQAdapter
     monkeypatch.setenv("QQ_GROUP_MODE", "attention")
     monkeypatch.setenv("BOT_DEBOUNCE_WAIT", "0")
     review = SimpleNamespace(allows=AsyncMock(side_effect=[True, False]))

@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from plugins.memory.src.sennmem.dialog_recall import dated_source_rank, rank_events, resolve_event_day, temporal_query_basis
+from packages.plugins.memory.src.sennmem.dialog_recall import dated_source_rank, rank_events, resolve_event_day, temporal_query_basis
 
 
 def account(key, text, *, speaker="Mira", day="2028-04-02", **extras):

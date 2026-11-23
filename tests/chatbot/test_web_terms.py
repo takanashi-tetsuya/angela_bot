@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from chatbot.web_terms import detect_public_terms
-from chatbot.llm.engine import GenerationText
+from services.core.chatbot.web_terms import detect_public_terms
+from services.core.chatbot.llm.engine import GenerationText
 
 
 def classify(text, names=(), *, persona_names=()):

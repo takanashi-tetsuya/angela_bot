@@ -7,16 +7,16 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from chatbot.adapters import telegram as tg
-from chatbot.chat_service import ConversationCoordinator
-from chatbot.event_dedup import PersistentEventDeduplicator
-from chatbot.group_floor import GroupFloor
-from chatbot.initiative import GroupAttention
-from chatbot.runtime import AdapterRuntime
-from chatbot.llm.engine import GenerationText
-from chatbot.llm.user_settings import UserModelSettingsStore
-from plugin_api.memory import RetrievedMemory
-from chatbot.conversation import ConversationJournal, ConversationSessionBuffer
+from services.core.adapters import telegram as tg
+from services.core.chatbot.chat_service import ConversationCoordinator
+from services.core.chatbot.event_dedup import PersistentEventDeduplicator
+from services.core.chatbot.group_floor import GroupFloor
+from services.core.chatbot.initiative import GroupAttention
+from services.core.chatbot.runtime import AdapterRuntime
+from services.core.chatbot.llm.engine import GenerationText
+from services.core.chatbot.llm.user_settings import UserModelSettingsStore
+from packages.protocol.contracts.memory import RetrievedMemory
+from services.core.chatbot.conversation import ConversationJournal, ConversationSessionBuffer
 
 pytestmark = pytest.mark.anyio
 

@@ -1,0 +1,242 @@
+"""Deliver approved replies and replay their idempotent local commits."""
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+import hashlib
+import json
+import random
+import re
+from typing import Any
+from weakref import WeakValueDictionary
+
+from services.core.chatbot.delivery import DeliveryLedger, write_exchange
+from services.core.chatbot.messages import split_reply_paragraphs
+from services.core.chatbot.qq_topic_review import QQ_TOPIC_POLICY_ID
+from services.core.chatbot.reply_notices import is_known_failure_notice
+from services.core.chatbot.sensitive_topic_filter import SENSITIVE_TOPIC_REPLY, qq_party_topic
+from services.core.chatbot.trace.live import emit
+from services.core.chatbot.utils.logger import setup_logger
+from packages.protocol.contracts.delivery import exchange_turn_id
+from packages.protocol.contracts.identity import PlatformIdentity
+
+logger = setup_logger(__name__)
+SendText = Callable[[str], Awaitable[None]]
+
+
+def _qq_static_reply(text: str) -> bool:
+    return text in {
+        SENSITIVE_TOPIC_REPLY, "確認好了，這段對話的近期內容原本就是空的。長期記憶仍保留。",
+    } or re.fullmatch(r"已清空這段對話的(?: [0-9]+ 則)?近期訊息。長期記憶仍保留。", text) is not None
+
+
+def _qq_approval_digest(payload: dict) -> str:
+    # A local outbox receipt binds approval to the immutable exchange. A policy
+    # change invalidates older approvals without recovering any private history.
+    fields = [QQ_TOPIC_POLICY_ID, payload["identity"], payload["conversation_key"],
+              payload["user_text"], payload["reply_text"]]
+    return hashlib.sha256(json.dumps(fields, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def _qq_notice_payload(payload: dict) -> dict:
+    return DeliveryLedger.payload(PlatformIdentity(**payload["identity"]), payload["conversation_key"],
+                                  payload["user_text"], SENSITIVE_TOPIC_REPLY, commit=False)
+
+
+async def send_final_reply(text: str, send_text: SendText) -> None:
+    """Send the audited reply as at most three conversational paragraphs."""
+
+    parts = split_reply_paragraphs(text)
+    if not parts:
+        return
+    for index, part in enumerate(parts, 1):
+        if index > 1:
+            delay = random.uniform(0.1, 0.5)
+            emit(
+                "transport", "分段回覆間隔",
+                data={"after": index - 1, "seconds": delay},
+            )
+            await asyncio.sleep(delay)
+        emit(
+            "transport", "傳送回答分段", status="started",
+            data={"index": index, "total": len(parts), "text": part},
+        )
+        await send_text(part)
+        emit(
+            "transport", "回答分段已送出", status="completed",
+            data={"index": index, "total": len(parts)},
+        )
+
+
+async def review_outbound(payload: dict, coordinator, reviewer) -> dict:
+    platform = payload["identity"]["platform"]
+    reply = payload["reply_text"]
+    if platform.casefold() != "qq" or _qq_static_reply(reply):
+        return payload
+    if not qq_party_topic(platform, reply):
+        try:
+            history = [{"role": turn.role, "content": turn.content}
+                       for turn in coordinator.sessions.get(payload["conversation_key"])]
+            approved = await reviewer.allows(
+                user_text=payload["user_text"], reply_text=reply, history=history)
+            if approved is True:
+                payload["qq_topic_approval"] = _qq_approval_digest(payload)
+                return payload
+        except Exception as exc:
+            logger.warning("QQ reply review unavailable (%s)", type(exc).__name__)
+    return _qq_notice_payload(payload)
+
+@dataclass(slots=True)
+class DeliveryOutbox:
+    ledger: DeliveryLedger
+    coordinator: Any
+    journal: Any
+    memory: Any
+    has_legacy_workers: bool = False
+    _session_deliveries: set[str] = field(default_factory=set, init=False)
+
+    _answer_receipts: dict[str, Callable[[PlatformIdentity, str], Awaitable[str]]] = field(
+        default_factory=dict, init=False, repr=False,
+    )
+
+    _commit_locks: WeakValueDictionary[str, asyncio.Lock] = field(
+        default_factory=WeakValueDictionary, init=False, repr=False,
+    )
+
+    def prepare_reply(self, payload: dict, reply, claims, *, identity: PlatformIdentity,
+                      source_user_text: str, remember_user_text: bool):
+        """Bind a pending reply to its receipt, source text and original memory store."""
+        payload["source_user_text"] = source_user_text
+        proposal = getattr(reply, "role_state_proposal", None)
+        if proposal is not None:
+            payload["role_state_proposal"] = proposal
+            payload["role_state_user_text"] = source_user_text
+        backend = getattr(self.memory, "backend_name", "sennmem")
+        if backend == "sennmem-dialog":
+            payload["memory_backend"] = backend
+            storage_identity = getattr(self.memory, "storage_identity", None)
+            if not storage_identity:
+                raise ValueError(f"{backend} backend has no initialized storage identity")
+            payload["memory_store_identity"] = storage_identity
+            payload["memory_user_text"] = source_user_text if remember_user_text else ""
+            if not getattr(reply, "memory_recorded_at", None):
+                raise ValueError("dialog delivery requires its original source time")
+            payload["memory_recorded_at"] = reply.memory_recorded_at
+            if getattr(reply, "dialog_clarification_of", None):
+                payload["dialog_clarification_of"] = list(reply.dialog_clarification_of)
+        binder = getattr(self.memory, "bind_delivered_answer", None)
+        record = binder(identity, reply.memory, reply.text) if binder is not None else None
+        row = self.ledger.prepare(payload, claims, delivery_id=getattr(reply, "delivery_id", None),
+                                  pending_answer=record is not None)
+        if record is not None:
+            self._answer_receipts[row["id"]] = record
+        return row
+
+    async def commit(self, row: Any) -> None:
+        # Retry scans from different conversations can find the same row.
+        async with self._commit_locks.setdefault(row["id"], asyncio.Lock()):
+            await self._commit_confirmed(row["id"])
+
+    async def _commit_confirmed(self, delivery_id: str) -> None:
+        row = self.ledger.get(delivery_id)
+        if row["state"] == "committed":
+            return
+        if row["state"] != "delivered":
+            raise ValueError("only confirmed delivery may commit conversation state")
+        payload = json.loads(row["payload"])
+        if payload["commit"]:
+            # Delivery is already confirmed. Keep the actual exchange visible
+            # even if a later subjective-state, journal or memory write fails.
+            if row["id"] not in self._session_deliveries:
+                self.coordinator.sessions.add(payload["conversation_key"], "user", payload["user_text"],
+                    message_id=exchange_turn_id(row["id"], "user"),
+                    source_user_text=payload.get("source_user_text", payload.get("memory_user_text")))
+                self.coordinator.sessions.add(payload["conversation_key"], "assistant", payload["reply_text"],
+                    message_id=exchange_turn_id(row["id"], "assistant"))
+                self._session_deliveries.add(row["id"])
+            proposal = payload.get("role_state_proposal")
+            if (proposal is not None
+                    and not (payload.get("version", 1) == 1 and is_known_failure_notice(payload["reply_text"]))):
+                store = getattr(self.coordinator, "role_state_store", None)
+                if store is None:
+                    raise RuntimeError("pending role state requires its original state store")
+                store.commit(proposal, identity=PlatformIdentity(**payload["identity"]),
+                    user_text=payload["role_state_user_text"], reply_text=payload["reply_text"],
+                    delivery_id=row["id"])
+            backend = getattr(self.memory, "backend_name", "sennmem")
+            target_backend = payload.get("memory_backend", "sennmem")
+            if target_backend not in {"sennmem", "sennmem-dialog"}:
+                raise ValueError("delivery names an unknown memory backend")
+            if target_backend == "sennmem-dialog" and backend != target_backend:
+                raise RuntimeError(f"pending {target_backend} delivery requires its original memory backend")
+            if target_backend == "sennmem-dialog":
+                expected_store = payload.get("memory_store_identity")
+                if not expected_store or expected_store != getattr(self.memory, "storage_identity", None):
+                    raise RuntimeError(f"pending {target_backend} delivery requires its original memory store")
+            if self.has_legacy_workers:
+                raise RuntimeError("durable delivery supports journal/session commits only")
+            if self.journal is not None:
+                write_exchange(self.journal.root, row["id"], payload)
+            commit_exchange = getattr(self.memory, "commit_delivered_exchange", None)
+            user_text = payload.get("memory_user_text", payload["user_text"])
+            if commit_exchange is not None and target_backend == backend and user_text:
+                await commit_exchange(
+                    PlatformIdentity(**payload["identity"]),
+                    user_text, payload["reply_text"],
+                    delivery_id=row["id"], session_id=payload["conversation_key"],
+                    **({"recorded_at": payload["memory_recorded_at"]} if backend == "sennmem-dialog" else {}),
+                    **({"clarification_of": payload["dialog_clarification_of"]}
+                       if backend == "sennmem-dialog" and payload.get("dialog_clarification_of") else {}),
+                )
+        if row["answer_status"] == "pending":
+            record = self._answer_receipts.get(row["id"])
+            if record is None:
+                status = "skipped_no_live_receipt"
+            else:
+                try:
+                    status = await record(PlatformIdentity(**payload["identity"]), payload["reply_text"])
+                except PermissionError:
+                    status = "skipped_authorization"
+            self.ledger.finish_answer(row["id"], status)
+            self._answer_receipts.pop(row["id"], None)
+        self.ledger.transition(row["id"], "delivered", "committed")
+
+    async def deliver(self, row: Any, send_text: SendText) -> bool:
+        ledger = self.ledger
+        state = row["state"]
+        if state == "committed":
+            return True
+        if state in {"sending", "delivery_uncertain"}:
+            logger.error("Delivery uncertain; automatic resend blocked: %s", row["id"])
+            return False
+        if state == "prepared":
+            payload = json.loads(row["payload"])
+            # Legacy prepared QQ rows lack their original review context. Only
+            # deliver a fixed notice or the exact reply approved at preparation.
+            platform, reply = payload["identity"]["platform"], payload["reply_text"]
+            if platform.casefold() == "qq" and not _qq_static_reply(reply):
+                if qq_party_topic(platform, reply) or payload.get("qq_topic_approval") != _qq_approval_digest(payload):
+                    payload = _qq_notice_payload(payload)
+                    ledger.replace_prepared_payload(row["id"], payload)
+                    self._answer_receipts.pop(row["id"], None)
+            ledger.transition(row["id"], "prepared", "sending")
+            try:
+                await send_final_reply(payload["reply_text"], send_text)
+            except BaseException:
+                self._answer_receipts.pop(row["id"], None)
+                ledger.transition(row["id"], "sending", "delivery_uncertain")
+                raise
+            try:
+                ledger.transition(row["id"], "sending", "delivered")
+            except Exception:
+                self._answer_receipts.pop(row["id"], None)
+                # Acknowledged sends cannot be undone. Recovery treats sending as uncertain.
+                logger.exception("Sends acknowledged but delivery receipt write failed: %s", row["id"])
+                return True
+        try:
+            await self.commit(ledger.get(row["id"]))
+        except Exception:
+            # Delivery succeeded. Local commit failure must never request a resend.
+            logger.exception("Delivered reply commit pending: %s", row["id"])
+        return True

@@ -7,12 +7,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from chatbot.conversation import ConversationSessionBuffer
-from chatbot.delivery import DeliveryLedger
-from chatbot.outbox import DeliveryOutbox
-from plugin_api.identity import PlatformIdentity
-from plugin_api.memory import RetrievedMemory
-from plugins.memory.answer_delivery import bind_delivered_answer
+from services.core.chatbot.conversation import ConversationSessionBuffer
+from services.core.chatbot.delivery import DeliveryLedger
+from services.core.chatbot.outbox import DeliveryOutbox
+from packages.protocol.contracts.identity import PlatformIdentity
+from packages.protocol.contracts.memory import RetrievedMemory
+from packages.plugins.memory.answer_delivery import bind_delivered_answer
 
 
 ALICE = PlatformIdentity("test", "alice")
@@ -146,13 +146,13 @@ def test_capture_rejects_rebound_owner_or_text_and_cannot_be_created_from_raw_me
 
 def test_authorized_native_recall_reaches_both_growth_queues_after_delivery(tmp_path, monkeypatch):
     from pathlib import Path
-    from plugin_api.memory import MemoryRoute
-    from plugins.memory import create_memory_backend
-    from plugins.memory.src.sennmem.answer_capture import AnswerCapture
-    from plugins.memory.src.sennmem.answer_growth import AnswerEventStore, AnswerGrowthCoordinator, GrowthQueue
-    from plugins.memory.src.sennmem.cli import main
+    from packages.protocol.contracts.memory import MemoryRoute
+    from packages.plugins.memory import create_memory_backend
+    from packages.plugins.memory.src.sennmem.answer_capture import AnswerCapture
+    from packages.plugins.memory.src.sennmem.answer_growth import AnswerEventStore, AnswerGrowthCoordinator, GrowthQueue
+    from packages.plugins.memory.src.sennmem.cli import main
 
-    example = Path(__file__).resolve().parents[2] / "plugins/memory/examples/two_layer_memory.json"
+    example = Path(__file__).resolve().parents[2] / "packages/plugins/memory/examples/two_layer_memory.json"
     main(["import", "--db", str(tmp_path / "source.sqlite"), "--input", str(example)])
     registry = tmp_path / "domains.toml"
     registry.write_text('version = 1\n[storage]\nuser_database_dir = "users"\n'
@@ -162,7 +162,7 @@ def test_authorized_native_recall_reaches_both_growth_queues_after_delivery(tmp_
     monkeypatch.setenv("SENNMEM_MEMORY_MODE", "baseline")
     monkeypatch.setenv("AEVNEMA_DIALOG_DIR", str(tmp_path / "dialog"))
     # This test exercises the real source-capture/queue path without loading a model.
-    monkeypatch.setattr("plugins.memory.src.sennmem.pq16.select_seeds",
+    monkeypatch.setattr("packages.plugins.memory.src.sennmem.pq16.select_seeds",
                         lambda store, *args, **kwargs: {store.index_nodes()[0].id: 1.0})
     events = AnswerEventStore(tmp_path / "answers.sqlite")
     l1 = GrowthQueue(tmp_path / "l1.sqlite", lane="l1")

@@ -4,4 +4,4 @@
 *.md text eol=lf
 *.rng text eol=lf
 # Preserve the byte-for-byte TEI Consortium schema.
-plugins/memory/schemas/tei_p5/tei_all.rng -whitespace
+packages/plugins/memory/schemas/tei_p5/tei_all.rng -whitespace

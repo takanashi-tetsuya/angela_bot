@@ -7,17 +7,17 @@ import sqlite3
 
 import pytest
 
-from chatbot.chat_service import ConversationCoordinator
-from chatbot.delivery import DeliveryLedger
-from chatbot.event_dedup import PersistentEventDeduplicator
-from plugins.psychology import RoleStateStore
-from chatbot.reply_notices import is_known_failure_notice
-from chatbot.runtime import AdapterRuntime
-from plugins.psychology import PlanPayload, SocialPlan
-from chatbot.llm.user_settings import UserModelSettingsStore
-from plugin_api.memory import RetrievedMemory
-from chatbot.conversation import ConversationJournal, ConversationSessionBuffer
-from plugin_api.identity import PlatformIdentity
+from services.core.chatbot.chat_service import ConversationCoordinator
+from services.core.chatbot.delivery import DeliveryLedger
+from services.core.chatbot.event_dedup import PersistentEventDeduplicator
+from packages.plugins.psychology import RoleStateStore
+from services.core.chatbot.reply_notices import is_known_failure_notice
+from services.core.chatbot.runtime import AdapterRuntime
+from packages.plugins.psychology import PlanPayload, SocialPlan
+from services.core.chatbot.llm.user_settings import UserModelSettingsStore
+from packages.protocol.contracts.memory import RetrievedMemory
+from services.core.chatbot.conversation import ConversationJournal, ConversationSessionBuffer
+from packages.protocol.contracts.identity import PlatformIdentity
 
 
 ALICE = PlatformIdentity("test", "alice")

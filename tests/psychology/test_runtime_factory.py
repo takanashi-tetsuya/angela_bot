@@ -7,11 +7,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from chatbot import startup
-from chatbot.delivery import DeliveryLedger
-from plugins.psychology import PsychologyPlugin, RoleStateStore
-from chatbot.runtime import AdapterRuntime
-from plugin_api.identity import PlatformIdentity
+from services.core.chatbot import startup
+from services.core.chatbot.delivery import DeliveryLedger
+from packages.plugins.psychology import PsychologyPlugin, RoleStateStore
+from services.core.chatbot.runtime import AdapterRuntime
+from packages.protocol.contracts.identity import PlatformIdentity
 
 
 ALICE = PlatformIdentity("test", "factory-alice")

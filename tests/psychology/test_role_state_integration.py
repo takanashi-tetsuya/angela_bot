@@ -5,18 +5,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from chatbot.chat_service import ConversationCoordinator
-from chatbot.delivery import DeliveryLedger
-from chatbot.event_dedup import EventClaim, PersistentEventDeduplicator
-from plugins.psychology import RoleStateStore
-from chatbot.reply_notices import is_known_failure_notice
-from chatbot.runtime import AdapterRuntime
-from plugins.psychology import PlanPayload, SocialPlan
-from plugins.psychology.sources import build_packet
-from chatbot.llm.user_settings import UserModelSettingsStore
-from plugin_api.memory import RetrievedMemory
-from chatbot.conversation import ConversationJournal, ConversationSessionBuffer
-from plugin_api.identity import PlatformIdentity
+from services.core.chatbot.chat_service import ConversationCoordinator
+from services.core.chatbot.delivery import DeliveryLedger
+from services.core.chatbot.event_dedup import EventClaim, PersistentEventDeduplicator
+from packages.plugins.psychology import RoleStateStore
+from services.core.chatbot.reply_notices import is_known_failure_notice
+from services.core.chatbot.runtime import AdapterRuntime
+from packages.plugins.psychology import PlanPayload, SocialPlan
+from packages.plugins.psychology.sources import build_packet
+from services.core.chatbot.llm.user_settings import UserModelSettingsStore
+from packages.protocol.contracts.memory import RetrievedMemory
+from services.core.chatbot.conversation import ConversationJournal, ConversationSessionBuffer
+from packages.protocol.contracts.identity import PlatformIdentity
 
 PERSONA = "Actor A; kind but independent."
 HINT = "PRIVATE_ROLE_STATE_SENTINEL:角色感到安心，願意耐心陪伴。"
@@ -201,7 +201,7 @@ def test_current_role_guidance_follows_prior_state_and_both_are_scrubbed(tmp_pat
 
 
 def test_transient_reaction_then_correction_across_delivered_exchanges(tmp_path):
-    from plugins.psychology import SocialReasoner
+    from packages.plugins.psychology import SocialReasoner
 
     boundary = "After being interrupted, ask to present my own work."
     revision = "The interruption was requested. I trust them to help when asked."
@@ -396,7 +396,7 @@ def test_empty_or_noncontract_plans_do_not_create_state(tmp_path):
 def test_vision_source_survives_pending_delivery_restart_without_role_proposal(
         tmp_path, monkeypatch, user_text):
     async def check():
-        import chatbot.outbox as outbox_module
+        import services.core.chatbot.outbox as outbox_module
         memory = Memory()
         runtime, planner, _, store, _ = make_runtime(tmp_path, memory=memory)
         planner.hint = ""
@@ -440,7 +440,7 @@ def test_vision_source_survives_pending_delivery_restart_without_role_proposal(
 def test_console_role_state_path_defaults_to_console_directory_and_respects_env(tmp_path, monkeypatch):
     import os
     from unittest.mock import patch
-    from chatbot import console as chat_console
+    from services.core.chatbot import console as chat_console
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
     options = chat_console.parser().parse_args(["--data-dir", str(tmp_path / "console")])
     with patch.dict(os.environ):

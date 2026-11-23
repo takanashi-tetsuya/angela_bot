@@ -10,9 +10,9 @@ import sys
 
 import pytest
 
-from plugins.memory.src.sennmem.store import MemoryStore
-from plugins.memory.src.tei_memory.source import read_tei
-from plugins.memory.src.tei_memory.single_pipeline import canonicalize_candidate_aliases, full_schema, run_single, validate_payload
+from packages.plugins.memory.src.sennmem.store import MemoryStore
+from packages.plugins.memory.src.tei_memory.source import read_tei
+from packages.plugins.memory.src.tei_memory.single_pipeline import canonicalize_candidate_aliases, full_schema, run_single, validate_payload
 
 
 @pytest.fixture
@@ -249,8 +249,8 @@ def test_extraction_alias_error_reaches_single_review_unchanged(document, payloa
 
 
 def test_exact_duplicate_aliases_preserve_raw_and_independent_decisions(document, payload, tmp_path):
-    from plugins.memory.src.tei_memory.alias_publication import load_publication_payload
-    from plugins.memory.src.tei_memory.block_cache import _verify_product
+    from packages.plugins.memory.src.tei_memory.alias_publication import load_publication_payload
+    from packages.plugins.memory.src.tei_memory.block_cache import _verify_product
     raw = deepcopy(payload)
     raw['concepts'][0]['aliases'] = ['結衣', '結門', '結衣', '結門']
     distinct = deepcopy(raw)
@@ -308,7 +308,7 @@ def test_alias_adjudication_does_not_mutate_source(document, payload, tmp_path):
 
 
 def test_alias_published_product_retains_strict_source_check(document, payload, tmp_path):
-    from plugins.memory.src.tei_memory.block_cache import _verify_product
+    from packages.plugins.memory.src.tei_memory.block_cache import _verify_product
     original = deepcopy(document)
     payload['concepts'][0]['aliases'] = ['結門']
     program = executable(tmp_path, payload, payload,

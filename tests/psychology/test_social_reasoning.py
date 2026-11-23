@@ -9,12 +9,12 @@ import json
 
 import pytest
 
-from plugins.psychology import PlanPayload, SocialReasoner
-from plugins.psychology.sources import build_packet
-from chatbot.llm.engine import GenerationText
-from plugins.psychology.contracts import PlannerMessage
-from plugin_api.memory import RetrievedMemory
-from chatbot.conversation import ChatTurn
+from packages.plugins.psychology import PlanPayload, SocialReasoner
+from packages.plugins.psychology.sources import build_packet
+from services.core.chatbot.llm.engine import GenerationText
+from packages.plugins.psychology.contracts import PlannerMessage
+from packages.protocol.contracts.memory import RetrievedMemory
+from services.core.chatbot.conversation import ChatTurn
 
 
 PRIVATE_HINT = "PRIVATE_GUIDANCE: prefer the user's current correction over older recalled preferences."

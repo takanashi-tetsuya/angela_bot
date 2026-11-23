@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 import httpx
 import pytest
 
-from chatbot import web_search as web
+from services.core.chatbot import web_search as web
 
 
 def anchor(url, text, kind="a"):

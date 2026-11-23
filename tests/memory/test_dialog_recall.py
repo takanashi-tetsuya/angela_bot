@@ -2,8 +2,8 @@
 from datetime import date
 import pytest
 
-from plugins.memory.src.sennmem.dialog_memory import DialogMemory, Event
-from plugins.memory.src.sennmem.dialog_recall import dated_source_rank, rank_events, resolve_event_day
+from packages.plugins.memory.src.sennmem.dialog_memory import DialogMemory, Event
+from packages.plugins.memory.src.sennmem.dialog_recall import dated_source_rank, rank_events, resolve_event_day
 
 
 def event(source_id, text, *, speaker="星晴", day="2026-11-11T01:20:00+09:00", role="user", **kwargs):

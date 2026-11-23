@@ -1,0 +1,60 @@
+"""Deliver validated desktop events to the observers of one authenticated session."""
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Awaitable, Callable
+
+from packages.protocol.events import validate_event
+
+MAX_FRAME_BYTES = 64 * 1024
+Event = dict
+Subscriber = Callable[[Event], Awaitable[None]]
+
+
+def encode_event(event: Event) -> bytes:
+    validate_event(event)
+    frame = json.dumps(event, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8") + b"\n"
+    if len(frame) > MAX_FRAME_BYTES:
+        raise ValueError("Desktop event exceeds the frame limit")
+    return frame
+
+
+def decode_event(frame: bytes) -> Event:
+    if not frame.endswith(b"\n") or len(frame) > MAX_FRAME_BYTES:
+        raise ValueError("Invalid JSON Lines frame")
+    event = json.loads(frame.decode("utf-8"), object_pairs_hook=_unique_fields,
+                       parse_float=_finite_number, parse_constant=_finite_number)
+    validate_event(event)
+    return event
+
+
+def _unique_fields(pairs: list) -> dict:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate desktop event field")
+    return fields
+
+
+def _finite_number(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Non-finite desktop event number")
+    return number
+
+
+class EventBus:
+    """Observe local changes in publication order, with backpressure from each consumer."""
+
+    def __init__(self) -> None:
+        self._subscribers: list[Subscriber] = []
+
+    def subscribe(self, subscriber: Subscriber) -> None:
+        if subscriber not in self._subscribers:
+            self._subscribers.append(subscriber)
+
+    async def publish(self, event_type: str, **payload) -> None:
+        event = {"type": event_type, "payload": payload}
+        validate_event(event)
+        for subscriber in tuple(self._subscribers):
+            await subscriber(event)

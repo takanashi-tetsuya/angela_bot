@@ -1,0 +1,5 @@
+allowed_commands:
+  - system_name
+  - utc_time
+approval_ttl_seconds: 60
+sandbox: local

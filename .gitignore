@@ -6,7 +6,7 @@ data/
 logs/
 /cache/
 /.cache/
-plugins/memory/config/model_config.toml
+packages/plugins/memory/config/model_config.toml
 *.sqlite*
 *.db
 *.db-wal
@@ -25,3 +25,8 @@ __pycache__/
 *.egg-info/
 build/
 dist/
+
+# Godot import cache and private character art
+.godot/
+/local_assets/*
+!/local_assets/.gitkeep

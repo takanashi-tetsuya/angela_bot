@@ -10,23 +10,23 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from chatbot.adapters import dingtalk as dingtalk_module
-from chatbot.adapters import line as line_module
-from chatbot.adapters import qq as qq_module
-from chatbot.adapters.dingtalk import (
+from services.core.adapters import dingtalk as dingtalk_module
+from services.core.adapters import line as line_module
+from services.core.adapters import qq as qq_module
+from services.core.adapters.dingtalk import (
     DingTalkAdapter,
     dingtalk_identity,
     dingtalk_message_allows,
 )
-from chatbot.adapters.lark import LarkAdapter, lark_identity, lark_message_allows
-from chatbot.adapters.line import (
+from services.core.adapters.lark import LarkAdapter, lark_identity, lark_message_allows
+from services.core.adapters.line import (
     LineAdapter,
     line_identity,
     line_message_allows,
     verify_line_signature,
 )
-from chatbot.adapters.qq import QQAdapter, qq_identity, qq_message_allows
-from chatbot.adapters.wecom import (
+from services.core.adapters.qq import QQAdapter, qq_identity, qq_message_allows
+from services.core.adapters.wecom import (
     WeComAdapter,
     parse_wecom_frame,
     wecom_identity,

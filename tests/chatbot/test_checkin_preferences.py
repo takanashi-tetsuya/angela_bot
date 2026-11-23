@@ -8,13 +8,13 @@ import asyncio
 
 import pytest
 
-from chatbot.checkin_preferences import topic_preferences
-from chatbot.initiative import Checkins, PrivateRoom
-from chatbot.adapters.telegram import draft_checkin, private_checkin_role_state
-from chatbot.persona import get_dynamic_persona_prompt, load_persona
-from plugins.psychology import RoleStateStore
-from plugin_api.identity import PlatformIdentity
-from chatbot.llm.engine import GenerationText
+from services.core.chatbot.checkin_preferences import topic_preferences
+from services.core.chatbot.initiative import Checkins, PrivateRoom
+from services.core.adapters.telegram import draft_checkin, private_checkin_role_state
+from services.core.chatbot.persona import get_dynamic_persona_prompt, load_persona
+from packages.plugins.psychology import RoleStateStore
+from packages.protocol.contracts.identity import PlatformIdentity
+from services.core.chatbot.llm.engine import GenerationText
 
 ROOM = PrivateRoom(7, 11, 2)
 DAY = 1795219200  # 2026-11-21 09:00 Asia/Tokyo

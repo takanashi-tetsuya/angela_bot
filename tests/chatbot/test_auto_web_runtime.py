@@ -6,17 +6,17 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from chatbot import public_lookup
-from chatbot.runtime import AdapterRuntime
-from chatbot.chat_service import ConversationCoordinator
-from chatbot.delivery import DeliveryLedger
-from chatbot.event_dedup import EventClaim
-from chatbot.sensitive_topic_filter import SENSITIVE_TOPIC_REPLY
-from chatbot.web_search import SearchResult, WebSearchError
-from chatbot.llm.engine import GenerationText
-from plugin_api.memory import RetrievedMemory
-from chatbot.conversation import ConversationSessionBuffer
-from plugin_api.identity import PlatformIdentity
+from services.core.chatbot import public_lookup
+from services.core.chatbot.runtime import AdapterRuntime
+from services.core.chatbot.chat_service import ConversationCoordinator
+from services.core.chatbot.delivery import DeliveryLedger
+from services.core.chatbot.event_dedup import EventClaim
+from services.core.chatbot.sensitive_topic_filter import SENSITIVE_TOPIC_REPLY
+from services.core.chatbot.web_search import SearchResult, WebSearchError
+from services.core.chatbot.llm.engine import GenerationText
+from packages.protocol.contracts.memory import RetrievedMemory
+from services.core.chatbot.conversation import ConversationSessionBuffer
+from packages.protocol.contracts.identity import PlatformIdentity
 
 
 def make_runtime(draft, platform="telegram", ledger=None):
@@ -208,7 +208,7 @@ def test_malformed_auto_citation_recovers_as_conversation_not_a_results_list(mon
 
 @pytest.mark.parametrize("name", ["Node.js", "Vue.js", "ASP.NET", ".NET"])
 def test_only_selected_dotted_product_is_permitted_in_ordinary_prose(name):
-    from chatbot.web_answer import WebEvidence
+    from services.core.chatbot.web_answer import WebEvidence
     evidence = WebEvidence(name, (page("docs"),), result_terms=(name,))
     for draft in (f"{name} is useful [1].", f"我覺得 {name} 很好用。"):
         rendered, cited = evidence.render(draft, optional=True, completed=True)
@@ -224,7 +224,7 @@ def test_only_selected_dotted_product_is_permitted_in_ordinary_prose(name):
     "Node.js:8080", "name@Node.js", "Node.js#here", "Node.js.假例", "Node.js。公司/path",
 ])
 def test_mention_product_exception_never_whitelists_urls_paths_or_subdomains(fake):
-    from chatbot.web_answer import WebEvidence
+    from services.core.chatbot.web_answer import WebEvidence
     evidence = WebEvidence("Node.js", (page("docs"),), result_terms=("Node.js",))
     rendered, valid = evidence.render(f"Read {fake} [1]", optional=True, completed=True)
     assert not valid and fake not in rendered
@@ -237,7 +237,7 @@ def test_mention_product_exception_never_whitelists_urls_paths_or_subdomains(fak
     ("今天晾的衣服一下子就乾了，曬過的味道真好。", 1),
 ])
 def test_adaptive_casual_turn_calls_only_needed_models_and_keeps_history(text, expected_classifier_calls, monkeypatch):
-    from chatbot.web_terms import classify_chat_turn
+    from services.core.chatbot.web_terms import classify_chat_turn
 
     async def run():
         rt, writer, social, identity = make_runtime("我喜歡那股陽光味。")
@@ -271,7 +271,7 @@ def test_adaptive_casual_turn_calls_only_needed_models_and_keeps_history(text, e
 ])
 def test_adaptive_routes_preserve_memory_boundaries_and_lookup(
         classification, source, want_social, public_term, monkeypatch):
-    from chatbot.web_terms import classify_chat_turn
+    from services.core.chatbot.web_terms import classify_chat_turn
 
     async def run():
         rt, writer, social, identity = make_runtime("我記得你提過。")
@@ -298,7 +298,7 @@ def test_adaptive_routes_preserve_memory_boundaries_and_lookup(
     ("她後來選了哪一個？", "both", (True, True), 1),
 ])
 def test_adaptive_private_document_and_mixed_dependencies(text, assessment, expected, calls, monkeypatch):
-    from chatbot.web_terms import classify_chat_turn
+    from services.core.chatbot.web_terms import classify_chat_turn
 
     async def run():
         rt, _, _, identity = make_runtime("收到了。")

@@ -1,0 +1,338 @@
+"""Audience-bound dialog memory with source revisions and native associative graph retrieval."""
+from __future__ import annotations
+
+import asyncio
+from contextlib import closing, contextmanager
+from dataclasses import replace
+from datetime import datetime, time
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+from zoneinfo import ZoneInfo
+
+from packages.protocol.contracts.memory import RetrievedMemory
+from packages.protocol.contracts.identity import PlatformIdentity
+from .dialog_continuity import previous_exchange
+
+
+_ADDRESS_QUERY = re.compile(r"稱呼|称呼|怎[麼么](?:叫|喊)|叫我|喊我|名字|\b(?:address|name|nickname|call(?:ed)? me)\b", re.I)
+_HISTORICAL = re.compile(r"之[前後后]|以前|過去|过去|當初|当初|原本|最早|最初|當時|当时|曾經|曾经|\b(?:before|previous(?:ly)?|used to|then|original(?:ly)?|at the time)\b", re.I)
+_INTEREST_QUERY = re.compile(r"(?:我的?|我有什[麼么])(?:[興兴]趣|[愛爱]好)|我(?:平[時时])?喜[歡欢](?:什[麼么]|哪些)"
+                             r"|\bmy (?:hobbies|interests)\b|\bwhat (?:do|did) I (?:like|love)\b", re.I)
+_STATE_QUERY = re.compile(r"截至|截止到|怎[麼么](?:[稱称]呼|叫|喊)我|我的(?:[稱称]呼|名字)"
+                          r"|\bas of\b|\bmy (?:name|nickname)\b|\bcall(?:ed)? me\b", re.I)
+
+
+class DialogBackend:
+    previous_exchange = staticmethod(previous_exchange)
+    backend_name = "sennmem-dialog"
+
+    def __init__(self, directory, timezone="Asia/Tokyo", *, command=None):
+        self.path = Path(directory).absolute() / "dialog.sqlite"
+        self.zone = ZoneInfo(timezone)
+        self.checkin_zone = ZoneInfo(os.getenv("AEVNEMA_CHECKIN_TIMEZONE", "Asia/Tokyo"))
+        self.storage_identity = ""
+        self.command = command
+
+    @classmethod
+    def from_env(cls, root, **options):
+        return cls(Path(root) / os.getenv("AEVNEMA_DIALOG_DIR", "data/sennmem-dialog"),
+                   os.getenv("AEVNEMA_DIALOG_TIMEZONE", os.getenv("AEVNEMA_CHECKIN_TIMEZONE", "Asia/Tokyo")),
+                   command=os.getenv("SENNMEM_EXPLORATION_COMMAND"),
+                   **options)
+
+    def recorded_at(self):
+        return datetime.now(self.zone).isoformat()
+
+    async def initialize(self):
+        try:
+            from packages.plugins.memory.src.sennmem.dialog_memory import DialogMemory
+            from packages.plugins.memory.src.sennmem.dialog_encoding import encode_turn
+            from packages.plugins.memory.src.sennmem.dialog_graph import dialog_controller, dialog_graph_sources, recall_dialog_events
+            from packages.plugins.memory.src.sennmem.episode_time import calendar_window
+            from packages.plugins.memory.src.sennmem.implicit_preference import implicit_query
+        except ImportError as exc:
+            raise RuntimeError("Install the SENNMEM package with dialog memory support in the chatbot environment") from exc
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self._controller = dialog_controller(self.command)
+        self._open, self._encode, self._rank = DialogMemory, encode_turn, recall_dialog_events
+        self._graph_sources = dialog_graph_sources
+        self._calendar = calendar_window
+        self._method_query = implicit_query
+        with closing(self._open(self.path, "metadata")) as store:
+            self.storage_identity = store.storage_identity
+
+    async def close(self):
+        self.storage_identity = ""
+
+    @contextmanager
+    def _store(self, identity, session_id):
+        if not self.storage_identity:
+            raise RuntimeError("Dialog backend is not initialized")
+        if not isinstance(identity, PlatformIdentity):
+            raise ValueError("A verified platform identity is required")
+        # Only the local terminal's user identity is known to be private across
+        # arbitrary session labels. Adapter-provided room/topic IDs remain bound.
+        audience = identity.key if identity.platform == "console" else (session_id or identity.key)
+        payload = json.dumps([identity.platform, identity.platform_user_id, audience], ensure_ascii=False)
+        scope = sha256(payload.encode("utf-8")).hexdigest()
+        with closing(self._open(self.path, scope)) as store:
+            if store.storage_identity != self.storage_identity:
+                raise RuntimeError("The active dialog store has been replaced")
+            yield store
+
+    def authorize_knowledge_bases(self, identity, knowledge_bases):
+        if knowledge_bases:
+            raise ValueError("This conversation backend has no document libraries")
+        return ()
+
+    async def commit_delivered_exchange(self, identity, user_text, reply_text, *, delivery_id, session_id,
+                                        recorded_at, clarification_of=None):
+        from packages.protocol.contracts.delivery import exchange_turn_id
+        from .dialog_continuity import asked_for_details
+        # The delivery receipt supplies only original human text. Assistant
+        # assertions, generated vision captions and transport notices cannot
+        # become user facts. The ordinary journal retains the two-sided exchange.
+        event, claims = self._encode(source_id=exchange_turn_id(delivery_id, "user"), speaker=identity.platform_user_id,
+                                     role="user", recorded_at=recorded_at, text=user_text)
+        if (identity.platform == "telegram" and identity.platform_user_id.isdigit() and
+                re.fullmatch(rf"telegram:{identity.platform_user_id}:(?:root|[0-9]+):{identity.platform_user_id}", session_id)):
+            from packages.protocol.contracts.delivery import waking_time_at
+            def schedule(claim):
+                if claim.kind != "appointment":
+                    return claim
+                requested = datetime.fromisoformat(claim.due_at)
+                start = waking_time_at(requested.timestamp(), self.checkin_zone)
+                return replace(claim, deliver_at=datetime.fromtimestamp(start, self.checkin_zone).isoformat())
+            claims = tuple(schedule(claim) for claim in claims)
+        with self._store(identity, session_id) as store:
+            # Console sessions share one private memory scope, but a source from
+            # one live conversation cannot be used as a predecessor in another.
+            def prompt_locator(turn_id):
+                return sha256(json.dumps([session_id, turn_id], ensure_ascii=False).encode()).hexdigest()
+            prompt_id = (prompt_locator(exchange_turn_id(delivery_id, "assistant"))
+                         if asked_for_details(reply_text) else None)
+            prior = None
+            if clarification_of is not None:
+                if (not isinstance(clarification_of, (tuple, list)) or len(clarification_of) != 2
+                        or not all(isinstance(item, str) and item for item in clarification_of)):
+                    raise ValueError("invalid previous dialog exchange")
+                prior = (clarification_of[0], prompt_locator(clarification_of[1]))
+            store.write(event, claims, clarification_of=prior, clarifying_prompt_id=prompt_id, bind_interest_denials=True)
+
+    async def recall(self, identity, question, route=None, *, session_id=None, original_question=None,
+                     allowed_scopes=None, knowledge_bases=None, **kwargs):
+        self.authorize_knowledge_bases(identity, knowledge_bases)
+        raw = {"backend": self.backend_name, "events": [], "claims": [], "memories": [], "knowledge": []}
+        if allowed_scopes is not None:
+            return RetrievedMemory("", raw, error="Dialog backend does not accept graph source-scope identifiers")
+        if route is not None and not route.user:
+            return RetrievedMemory("", raw)
+        return await asyncio.to_thread(self._recall, identity, session_id, original_question or question, raw)
+
+    def _recall(self, identity, session_id, question, raw):
+        from .dialog_calendar import month_events, query_window
+        from .dialog_preferences import CallerPreferences, caller_interest_query
+        observed_at = datetime.fromisoformat(self.recorded_at()).astimezone(self.zone)
+        reference_date = observed_at.date()
+        window, expanded = query_window(question, reference_date, self._calendar)
+        if window.basis == "ambiguous":
+            return RetrievedMemory("", raw)
+        cutoff = datetime.combine(datetime.fromisoformat(window.end).date(), time.max, self.zone) if window.end else None
+        owner_state, interest_topic = caller_interest_query(question)
+        method = None
+        if (window.basis == "unrestricted" and not owner_state
+                and not _HISTORICAL.search(question) and not _ADDRESS_QUERY.search(question)):
+            method = self._method_query(question, ("I", "我"))
+        general_interest = owner_state or bool(_INTEREST_QUERY.search(question))
+        state_at_date = (cutoff is not None and window.basis not in {"utterance", "recent_report"}
+                         and (window.basis == "state" or general_interest or bool(_STATE_QUERY.search(question))))
+        if state_at_date:
+            window = replace(window, basis="state")
+        dated_originals_only = cutoff is not None and not state_at_date
+        claim_cutoff = observed_at if owner_state and not cutoff else cutoff
+        with self._store(identity, session_id) as store, store.read_snapshot():
+            # For a state snapshot, both the claim and its source had to be known
+            # by the cutoff. An occurrence question can use later eyewitness reports.
+            reports = [replace(event, recorded_at=datetime.fromisoformat(event.recorded_at).astimezone(self.zone).isoformat())
+                       for event in store.events()
+                       if event.role == "user" and event.speaker == identity.platform_user_id
+                       and (not (state_at_date or owner_state) or datetime.fromisoformat(event.recorded_at) <= claim_cutoff)]
+            reports, source_scores, raw["graph"] = self._graph_sources(question, reports,
+                                                       controller=self._controller)
+            if not reports:
+                return RetrievedMemory("", raw)
+            source_ids = {report.source_id for report in reports}
+            if method is not None:
+                from .dialog_methods import recall_methods
+                return recall_methods(store, method, speaker=identity.platform_user_id,
+                                      until=observed_at, zone=self.zone, raw=raw, source_ids=source_ids)
+            evidence = CallerPreferences(reports, interest_topic)
+            calendar_details = {}
+            if window.precision == "month":
+                raw["calendar_window"] = {"basis": window.basis, "start": window.start, "end": window.end}
+                events, calendar_details = month_events(expanded, window, reports, reference_date)
+            else:
+                events = self._rank(expanded, reports, reference_date=reference_date, limit=8,
+                                    source_scores=source_scores)
+            hits = {event.source_id for event in events}
+            preferences = [] if dated_originals_only else store.claims_for_sources(hits, kind="preference")
+            history_keys = {r["key"] for r in preferences if evidence.supports(r)
+                            and (not owner_state or r["key"].startswith("interest:"))}
+            historic = bool(_HISTORICAL.search(question) or cutoff)
+            active_interests = {}
+            if owner_state and not historic:
+                for kind in ("preference", "hypothesis"):
+                    rows = store.current_claims(kind, claim_cutoff)
+                    active_interests[kind] = [
+                        r for r in rows if r["key"].startswith("interest:") and evidence.supports(r, current=True)
+                        and (kind != "hypothesis" or (not interest_topic and r["support_count"] >= 2
+                             and store.habitual_source_current(r["source_id"], r["value"], claim_cutoff)))]
+                ids = {row["source_id"] for rows in active_interests.values() for row in rows}
+                ids.update(evidence.habitual_sources(store, claim_cutoff))
+                # A current interest needs an effective claim or the caller's
+                # explicit habitual report, including on records without a typed claim.
+                ranked = [event for event in events if event.source_id in ids]
+                missing = ids.difference(event.source_id for event in ranked)
+                ranked.extend(event for event in reversed(reports) if event.source_id in missing)
+                events = ranked[:8]
+            if _ADDRESS_QUERY.search(question) and not historic:
+                address = store.current("preference", "address")
+                if address is not None and address["source_id"] not in source_ids:
+                    address = None
+                if address or any(row["source_id"] in source_ids for row in store.history("preference", "address")):
+                    raw["current_address"] = ({"status": "active", "value": address["value"],
+                                               "source_id": address["source_id"]} if address else {"status": "unknown"})
+                earlier_names = {claim["source_id"] for claim in preferences if claim["key"] == "address"
+                                 and (not address or claim["source_id"] != address["source_id"])}
+                events = [event for event in events if event.source_id not in earlier_names]
+            for event in events:
+                item = {"id": event.source_id, "speaker": event.speaker, "recorded_at": event.recorded_at,
+                        "event_on": event.event_on, "original": event.text}
+                if event.source_id in calendar_details:
+                    item["calendar_evidence"] = calendar_details[event.source_id]
+                if len(json.dumps(raw["events"] + [item], ensure_ascii=False)) > 8000:
+                    continue
+                raw["events"].append(item)
+                raw["memories"].append({"id": event.source_id, "memory": event.text})
+            # Date-constrained recall and verified preferences already supply their
+            # own evidence contracts. Supplement only ordinary episode requests.
+            if not cutoff and not general_interest and not _ADDRESS_QUERY.search(question):
+                visible = [e["id"] for e in raw["events"]]
+                details = []
+                for followup in store.clarifications(visible):
+                    if followup["source_id"] not in source_ids:
+                        continue
+                    item = {"anchor_id": followup["anchor_source_id"], "reply_id": followup["source_id"],
+                            "speaker": followup["speaker"], "recorded_at": followup["recorded_at"]}
+                    if item["reply_id"] not in visible:
+                        item["original"] = followup["text"]
+                    if len(json.dumps(raw["events"] + details + [item], ensure_ascii=False)) <= 8000:
+                        details.append(item)
+                    if len(details) >= 2:
+                        break
+                if details:
+                    raw["clarifications"] = details
+            claim_kinds = (() if dated_originals_only else ("preference", "hypothesis") if owner_state
+                           else ("preference", "boundary", "appointment", "hypothesis"))
+            for kind in claim_kinds:
+                if kind in active_interests:
+                    current = active_interests[kind]
+                elif general_interest and kind in {"preference", "hypothesis"}:
+                    current = store.current_claims(kind, claim_cutoff)
+                else:
+                    current = store.current_claims(kind, claim_cutoff, source_ids=hits, include_keys=("address",))
+                for claim in current:
+                    if claim["source_id"] not in source_ids or any(
+                            source not in source_ids for source in claim.get("support_ids", ())):
+                        continue
+                    if kind not in active_interests and not evidence.supports(claim, current=True):
+                        continue
+                    if kind == "hypothesis" and claim["support_count"] < 2:
+                        continue
+                    item = {k: claim[k] for k in ("kind", "key", "value", "quote", "source_id", "recorded_at")}
+                    if kind == "appointment":
+                        item["due_at"] = claim["due_at"]
+                        item["deliver_at"] = claim["deliver_at"]
+                    if kind == "hypothesis":
+                        item["support_ids"] = claim["support_ids"]
+                    if len(json.dumps(raw["claims"] + [item], ensure_ascii=False)) <= 3000:
+                        raw["claims"].append(item)
+                    if kind == "preference" and general_interest and claim["key"].startswith("interest:"):
+                        history_keys.add(claim["key"])
+            for key in sorted(history_keys):
+                if store.current("preference", key, claim_cutoff) is None:
+                    withdrawals = [row for row in store.history("retract", key, claim_cutoff)
+                                   if row["source_id"] in source_ids]
+                    item = {"kind": "inactive_preference", "key": key}
+                    if withdrawals:
+                        item.update({k: withdrawals[-1][k] for k in ("source_id", "quote", "recorded_at")})
+                    if len(json.dumps(raw["claims"] + [item], ensure_ascii=False)) <= 3000:
+                        raw["claims"].append(item)
+            if historic and not dated_originals_only:
+                if _ADDRESS_QUERY.search(question):
+                    history_keys.add("address")
+                raw["history"] = []
+                for key in sorted(history_keys):
+                    rows = sorted((r for r in store.history("preference", key, cutoff) + store.history("retract", key, cutoff)
+                                   if r["source_id"] in source_ids and evidence.supports(r)), key=lambda c: (c["recorded_at"], c["seq"]))
+                    if len(rows) > 4:
+                        rows = rows[:1] + rows[-3:]
+                    effective = store.current("preference", key, cutoff)
+                    for claim in rows:
+                        item = {k: claim[k] for k in ("kind", "key", "value", "quote", "recorded_at", "source_id")}
+                        item["effective_at_cutoff"] = bool(effective and effective["source_id"] == claim["source_id"]
+                                                          and claim["kind"] == "preference"
+                                                          and evidence.supports(claim, current=True))
+                        if len(json.dumps(raw["history"] + [item], ensure_ascii=False)) <= 3000:
+                            raw["history"].append(item)
+                raw["history_as_of"] = cutoff.isoformat() if cutoff else "current"
+        if not any(raw.get(key) for key in ("events", "claims", "history", "current_address")):
+            return RetrievedMemory("", raw)
+        context = ("【本對話受眾的記憶】events 是使用者原話，可能含引述、假設、更正或問題。說話日期與事件日期分列。"
+                   "claims 列出有原文依據的設定；指定日期時取 history_as_of 當時有效的版本。hypothesis 是待確認的推測。"
+                   "使用者的喜好依他最新的自述，角色可以有自己的口味和判斷。"
+                   "current_address.status 為 unknown 時，舊稱呼已無現行依據；若本輪沒有新指定，省略稱呼或向對方確認。"
+                   "history 按時間列出稱呼或偏好的歷次設定與撤回。回答往事時採用該時期適用的版本，"
+                   "effective_at_cutoff 表示截至 history_as_of 仍然有效。"
+                   "clarifications 表示使用者在同場開放式追問後的親自補述；按 anchor_id 對照原話。\n"
+                   + ("calendar_evidence 中 event_date 表示原句支持事件日期；report_window 只表示發言日期落在期間內。\n"
+                      if "calendar_window" in raw else "")
+                   + json.dumps({key: raw[key] for key in ("events", "clarifications", "claims", "current_address", "history", "history_as_of", "calendar_window")
+                                 if key in raw}, ensure_ascii=False))
+        return RetrievedMemory(context, raw, domains=("private",))
+
+    def room_appointment(self, room, source_id, as_of=None):
+        with self._store(PlatformIdentity("telegram", str(room.user_id)), room.session) as store:
+            return next((item for item in store.current_claims("appointment", as_of, source_ids=(source_id,))
+                         if item["source_id"] == source_id), None)
+
+    def room_cancellation(self, room, source_id):
+        with self._store(PlatformIdentity("telegram", str(room.user_id)), room.session) as store:
+            return bool(store.claims_for_sources((source_id,), kind="cancel"))
+
+    def room_boundaries(self, room):
+        with self._store(PlatformIdentity("telegram", str(room.user_id)), room.session) as store:
+            return store.current_claims("boundary")
+
+    def consume_room_appointment(self, room, source_id, topic, now):
+        with self._store(PlatformIdentity("telegram", str(room.user_id)), room.session) as store:
+            return store.consume(source_id, topic, now)
+
+    def retire_room_appointment(self, room, source_id, topic, now):
+        with self._store(PlatformIdentity("telegram", str(room.user_id)), room.session) as store:
+            return store.retire_appointment(source_id, topic, now)
+
+    def forget_source(self, identity, session_id, source_id):
+        with self._store(identity, session_id) as store:
+            return store.forget_source(source_id)
+
+    def recent_sources(self, identity, session_id):
+        with self._store(identity, session_id) as store:
+            return [(e.source_id, e.text) for e in reversed(store.events()[-8:])]
+
+    async def stats(self, identity, *, session_id=None):
+        with self._store(identity, session_id) as store:
+            return {self.backend_name: {"events": len(store.events()), "active_boundaries": len(store.current_claims("boundary"))}}

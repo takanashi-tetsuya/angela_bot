@@ -8,25 +8,25 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from chatbot import __main__ as bot_entrypoint
+from services.core.chatbot import __main__ as bot_entrypoint
 
-from chatbot.adapter_registry import AdapterSpec, validate_enabled_adapters
-from chatbot.adapter_support import (
+from services.core.chatbot.adapter_registry import AdapterSpec, validate_enabled_adapters
+from services.core.chatbot.adapter_support import (
     DebouncedDispatcher,
     require_access_policy,
     whitelist_values,
 )
-from chatbot.adapter_support import AdapterRuntime
-from chatbot.chat_service import ConversationCoordinator
-from chatbot.event_dedup import PersistentEventDeduplicator
-from chatbot.adapters.telegram import (
+from services.core.chatbot.adapter_support import AdapterRuntime
+from services.core.chatbot.chat_service import ConversationCoordinator
+from services.core.chatbot.event_dedup import PersistentEventDeduplicator
+from services.core.adapters.telegram import (
     _telegram_allowed,
     _telegram_group_allowed,
     telegram_conversation_key,
     telegram_identity,
 )
-from plugin_api.identity import PlatformIdentity
-from chatbot.conversation import ConversationSessionBuffer
+from packages.protocol.contracts.identity import PlatformIdentity
+from services.core.chatbot.conversation import ConversationSessionBuffer
 
 
 class PersistentEventDeduplicatorTests(unittest.TestCase):

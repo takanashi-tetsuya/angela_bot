@@ -3,15 +3,15 @@ from __future__ import annotations
 import asyncio
 import unittest
 
-from chatbot.adapter_support import AdapterRuntime, DebouncedDispatcher, split_message
-from chatbot.adapters.matrix import matrix_identity, matrix_room_allows
-from chatbot.adapters.xmpp import (
+from services.core.chatbot.adapter_support import AdapterRuntime, DebouncedDispatcher, split_message
+from services.core.adapters.matrix import matrix_identity, matrix_room_allows
+from services.core.adapters.xmpp import (
     XMPPAdapter,
     _allowed_jids,
     _positive_int_env,
     xmpp_identity,
 )
-from plugin_api.identity import PlatformIdentity
+from packages.protocol.contracts.identity import PlatformIdentity
 
 
 class _FakeCoordinator:

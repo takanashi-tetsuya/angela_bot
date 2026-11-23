@@ -6,8 +6,8 @@ import json
 
 import pytest
 
-from chatbot.llm.engine import GenerationOptions, LLMConfig, Message
-from chatbot.llm.progress_stream import ProgressStreamingEngine, ProgressStreamError, ProgressStreamTimeout
+from services.core.chatbot.llm.engine import GenerationOptions, LLMConfig, Message
+from services.core.chatbot.llm.progress_stream import ProgressStreamingEngine, ProgressStreamError, ProgressStreamTimeout
 
 
 DONE = b"data: [DONE]\r\n\r\n"
@@ -309,7 +309,7 @@ def test_transport_exception_does_not_retain_authenticated_request_context():
 
 @pytest.mark.parametrize("reported", ["openai/gpt-6.2-sol", "wrong-model"])
 def test_sol_stream_pins_returned_model_and_preserves_effort(reported):
-    from chatbot.llm.openrouter import SOL_MODEL
+    from services.core.chatbot.llm.openrouter import SOL_MODEL
 
     async def check():
         packets = [(0, frame(model=reported, delta={"reasoning": "reason"})),
@@ -332,7 +332,7 @@ def test_sol_stream_pins_returned_model_and_preserves_effort(reported):
 
 
 def test_stalled_primary_leaves_time_for_streaming_backup_and_binds_its_model():
-    from chatbot.llm.progress_stream import streaming_route
+    from services.core.chatbot.llm.progress_stream import streaming_route
     async def check():
         async with Server([], await_disconnect=True) as primary, Server([
                 (0, frame(content='{"decision":"allow"}', model="backup")),
@@ -349,8 +349,8 @@ def test_stalled_primary_leaves_time_for_streaming_backup_and_binds_its_model():
 
 @pytest.mark.parametrize("value", ['{"decision":"block"}', '{"decision":"uncertain"}', 'invalid-json', None])
 def test_qq_backup_does_not_retry_completed_verdict_or_partial_turn(value):
-    from chatbot.qq_topic_review import QQTopicReviewer
-    from chatbot.llm.progress_stream import streaming_route
+    from services.core.chatbot.qq_topic_review import QQTopicReviewer
+    from services.core.chatbot.llm.progress_stream import streaming_route
     async def check():
         events = [(0, frame(content=value if value else '{"decision":"blo'))]
         if value is not None:
@@ -365,7 +365,7 @@ def test_qq_backup_does_not_retry_completed_verdict_or_partial_turn(value):
 
 
 def test_streaming_backup_cannot_reinterpret_bad_model_or_protocol_or_user_cancellation():
-    from chatbot.llm.progress_stream import streaming_route
+    from services.core.chatbot.llm.progress_stream import streaming_route
     async def check():
         messages = [Message(role="user", content="check")]
         async with Server([(0, frame(content="invalid model", model="different"))]) as primary, Server([]) as backup:
@@ -392,10 +392,10 @@ def test_streaming_backup_cannot_reinterpret_bad_model_or_protocol_or_user_cance
 @pytest.mark.parametrize("task", ["social", "qq"])
 def test_application_factories_use_the_lightweight_fallback_after_an_empty_disconnect(task, monkeypatch, tmp_path):
     from types import SimpleNamespace
-    from chatbot.qq_topic_review import EngineFactory, QQTopicReviewer
-    from chatbot.composition import load_psychology
-    from plugin_api.memory import RetrievedMemory
-    from chatbot.conversation import ChatTurn
+    from services.core.chatbot.qq_topic_review import EngineFactory, QQTopicReviewer
+    from services.core.plugin_manager import load_psychology
+    from packages.protocol.contracts.memory import RetrievedMemory
+    from services.core.chatbot.conversation import ChatTurn
 
     async def check():
         answer = '{"hint":"","refs":[]}' if task == "social" else '{"decision":"allow"}'

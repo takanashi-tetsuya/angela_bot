@@ -6,8 +6,8 @@ import sqlite3
 
 import pytest
 
-from plugins.memory.src.sennmem.store import MemoryStore
-from plugins.memory.src.sennmem.types import (
+from packages.plugins.memory.src.sennmem.store import MemoryStore
+from packages.plugins.memory.src.sennmem.types import (
     EXPLORATION_RELATIONS,
     INDEX_KINDS,
     Association,

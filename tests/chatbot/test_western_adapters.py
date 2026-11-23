@@ -5,10 +5,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from chatbot.adapters import discord as discord_module
-from chatbot.adapters import slack as slack_module
-from chatbot.adapters import teams as teams_module
-from chatbot.adapters.discord import (
+from services.core.adapters import discord as discord_module
+from services.core.adapters import slack as slack_module
+from services.core.adapters import teams as teams_module
+from services.core.adapters.discord import (
     DiscordAdapter,
     discord_conversation_key,
     discord_identity,
@@ -16,7 +16,7 @@ from chatbot.adapters.discord import (
     start_discord_adapter,
     strip_discord_bot_mention,
 )
-from chatbot.adapters.slack import (
+from services.core.adapters.slack import (
     SlackAdapter,
     slack_conversation_key,
     slack_event_allows,
@@ -24,7 +24,7 @@ from chatbot.adapters.slack import (
     start_slack_adapter,
     strip_slack_bot_mention,
 )
-from chatbot.adapters.teams import (
+from services.core.adapters.teams import (
     TeamsAdapter,
     start_teams_adapter,
     strip_teams_bot_mention,

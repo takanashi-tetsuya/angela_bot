@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from plugins.memory.src.sennmem.domains import KnowledgeBase, MemoryDomains, MemoryPrincipal
+from packages.plugins.memory.src.sennmem.domains import KnowledgeBase, MemoryDomains, MemoryPrincipal
 
 
 def _file(path, content=b'fixture database identity only'):

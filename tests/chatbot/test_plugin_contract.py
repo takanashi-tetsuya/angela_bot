@@ -4,11 +4,11 @@ from uuid import uuid4
 
 import pytest
 
-from chatbot.composition import load_memory
-from chatbot import settings
-from plugin_api import paths
-from plugin_api.identity import PlatformIdentity
-from plugin_api.memory import MemoryPlugin, MemoryRoute, RetrievedMemory
+from services.core.plugin_manager import load_memory
+from services.core.chatbot import settings
+from packages.protocol.contracts import paths
+from packages.protocol.contracts.identity import PlatformIdentity
+from packages.protocol.contracts.memory import MemoryPlugin, MemoryRoute, RetrievedMemory
 
 
 class InMemoryPlugin:
@@ -68,10 +68,35 @@ def test_bundled_paths_and_home_overrides(tmp_path):
     bundled = settings.PACKAGE_ROOT / profile
     assert settings.resource_path(profile, home=tmp_path) == bundled
     assert settings.resource_path("chatbot/" + profile, home=tmp_path) == bundled
+    assert settings.resource_path("core/chatbot/" + profile, home=tmp_path) == bundled
+    assert settings.resource_path("services/core/chatbot/" + profile, home=tmp_path) == bundled
     custom = tmp_path / profile
     custom.parent.mkdir()
     custom.touch()
     assert settings.resource_path(profile, home=tmp_path) == custom
+
+
+def test_environment_from_legacy_home_and_current_layout(tmp_path, monkeypatch):
+    loaded = []
+    monkeypatch.setattr(settings, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(settings, "load_dotenv", loaded.append)
+    legacy = tmp_path / "chatbot" / ".env"
+    legacy.parent.mkdir()
+    legacy.touch()
+    settings.load_environment()
+    assert loaded == [legacy, tmp_path / ".env"]
+    loaded.clear()
+    intermediate = tmp_path / "core/chatbot" / ".env"
+    intermediate.parent.mkdir(parents=True)
+    intermediate.touch()
+    settings.load_environment()
+    assert loaded == [intermediate, tmp_path / ".env"]
+    loaded.clear()
+    current = tmp_path / "services/core/chatbot" / ".env"
+    current.parent.mkdir(parents=True)
+    current.touch()
+    settings.load_environment()
+    assert loaded == [current, tmp_path / ".env"]
 
 
 def test_wheel_defaults_to_user_data_directory(tmp_path, monkeypatch):

@@ -1,0 +1,27 @@
+The SENNMEM two-layer graph implementation and the Aevnema chatbot and
+psychology implementations originate in the user's SENNMEM workspace.
+The imported Aevnema checkout identified its upstream snapshot as
+ec599e2f1412f0032ca69bbdd5e41254abae6ebe. The working copy included
+subsequent local changes. Existing ownership and license terms apply.
+
+The separately installed BAAI/bge-m3 model is distributed
+under the MIT license declared in its model card. The workspace uses a local FP16
+GGUF conversion of its dense encoder with llama.cpp. The TEI P5 schema
+has its own provenance in packages/plugins/memory/schemas/tei_p5/PROVENANCE.json.
+
+The TEI import pipeline incorporates bounded streaming design from RootMem.
+Its original AGPL-3.0 license is retained in licenses/RootMem-AGPL-3.0.txt.
+
+The desktop client runs in a separately installed Godot Engine (MIT).
+https://godotengine.org/license/
+
+Local speech support invokes the separately installed whisper.cpp (MIT) and
+eSpeak NG (GPL-3.0-or-later). The local multilingual quantized Whisper model
+is distributed separately by ggerganov/whisper.cpp under the model card's MIT
+license. The Python distribution does not bundle those executables or weights.
+https://github.com/ggml-org/whisper.cpp
+https://huggingface.co/ggerganov/whisper.cpp
+https://github.com/espeak-ng/espeak-ng
+
+The optional tool sandbox uses a host-supplied static BusyBox (GPL-2.0).
+https://busybox.net/license.html

@@ -8,8 +8,8 @@ import pytest
 
 sdk = pytest.importorskip("qqbot_agent_sdk.api_client")
 
-from chatbot.adapters.qq import QQAdapter, QQApiClient
-from chatbot.sensitive_topic_filter import SENSITIVE_TOPIC_REPLY
+from services.core.adapters.qq import QQAdapter, QQApiClient
+from services.core.chatbot.sensitive_topic_filter import SENSITIVE_TOPIC_REPLY
 
 
 @pytest.mark.parametrize("scope,path", [

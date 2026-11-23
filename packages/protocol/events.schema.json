@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:angela:events",
+  "title": "Angela desktop event",
+  "type": "object",
+  "required": ["type", "payload"],
+  "additionalProperties": false,
+  "properties": {"type": {"type": "string"}, "payload": {"type": "object"}},
+  "$defs": {
+    "hello": {
+      "type": "object", "additionalProperties": false, "required": ["token"],
+      "properties": {"token": {"type": "string", "minLength": 1, "maxLength": 512}}
+    },
+    "chat": {
+      "type": "object", "additionalProperties": false, "required": ["text"],
+      "properties": {"text": {"type": "string", "minLength": 1}}
+    },
+    "error": {
+      "type": "object", "additionalProperties": false, "required": ["message"],
+      "properties": {"message": {"type": "string", "minLength": 1}}
+    }
+  },
+  "oneOf": [
+    {"properties": {"type": {"const": "session.hello"}, "payload": {"$ref": "#/$defs/hello"}}},
+    {"properties": {"type": {"const": "session.ready"}, "payload": {"maxProperties": 0}}},
+    {"properties": {"type": {"const": "chat.send"}, "payload": {"$ref": "#/$defs/chat"}}},
+    {"properties": {"type": {"const": "chat.reply"}, "payload": {"$ref": "#/$defs/chat"}}},
+    {"properties": {"type": {"const": "avatar.state"}, "payload": {"$ref": "urn:angela:avatar"}}},
+    {"properties": {"type": {"const": "tool.request"}, "payload": {"$ref": "urn:angela:tools#/$defs/request"}}},
+    {"properties": {"type": {"const": "tool.approval_requested"}, "payload": {"$ref": "urn:angela:tools#/$defs/preview"}}},
+    {"properties": {"type": {"const": "tool.approval"}, "payload": {"$ref": "urn:angela:tools#/$defs/decision"}}},
+    {"properties": {"type": {"const": "tool.result"}, "payload": {"$ref": "urn:angela:tools#/$defs/result"}}},
+    {"properties": {"type": {"const": "error"}, "payload": {"$ref": "#/$defs/error"}}}
+  ]
+}

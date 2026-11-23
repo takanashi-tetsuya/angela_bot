@@ -7,8 +7,8 @@ import sqlite3
 
 import pytest
 
-from plugins.memory.src.scenario_tei.render import render_group
-from plugins.memory.src.sennmem.publication import publish_workflow as _publish_workflow
+from packages.plugins.memory.src.scenario_tei.render import render_group
+from packages.plugins.memory.src.sennmem.publication import publish_workflow as _publish_workflow
 
 
 def publish_workflow(*args, **kwargs):
@@ -16,9 +16,9 @@ def publish_workflow(*args, **kwargs):
     kwargs.setdefault("validation_profile", "source_replay")
     return _publish_workflow(*args, **kwargs)
 
-from plugins.memory.src.sennmem.store import MemoryStore
-from plugins.memory.src.tei_memory.extraction import materialize
-from plugins.memory.src.tei_memory.source import read_tei
+from packages.plugins.memory.src.sennmem.store import MemoryStore
+from packages.plugins.memory.src.tei_memory.extraction import materialize
+from packages.plugins.memory.src.tei_memory.source import read_tei
 
 
 def digest(path):
@@ -218,7 +218,7 @@ def test_complete_release_and_collision_safe_delimiters(workflow, tmp_path):
 
 
 def test_no_overwrite_racing_empty_directory(tmp_path):
-    from plugins.memory.src.sennmem.publication import _rename_new
+    from packages.plugins.memory.src.sennmem.publication import _rename_new
     stage, output = tmp_path / 'stage', tmp_path / 'release'
     stage.mkdir()
     output.mkdir()
@@ -300,7 +300,7 @@ def test_hardlink_target_failure_is_not_hidden_by_json_sqlite_equality(workflow,
 
 
 def test_prepare_pq16_and_install_native_release(workflow, tmp_path, monkeypatch, capsys):
-    from plugins.memory.src.sennmem.cli import main
+    from packages.plugins.memory.src.sennmem.cli import main
 
     root, _, _ = workflow
     published = tmp_path / "published"
@@ -345,9 +345,9 @@ def test_prepare_pq16_and_install_native_release(workflow, tmp_path, monkeypatch
 
 def test_committed_overlay_reuses_published_codes_and_scope_never_reads_base(workflow, tmp_path, monkeypatch):
     from contextlib import closing
-    from plugins.memory.src.sennmem import pq16
-    from plugins.memory.src.sennmem.application import MemoryApplication, RecallRequest
-    from plugins.memory.src.sennmem.maintenance import NavigationRepository
+    from packages.plugins.memory.src.sennmem import pq16
+    from packages.plugins.memory.src.sennmem.application import MemoryApplication, RecallRequest
+    from packages.plugins.memory.src.sennmem.maintenance import NavigationRepository
 
     release = tmp_path / "release"
     publish_workflow(workflow[0], release)

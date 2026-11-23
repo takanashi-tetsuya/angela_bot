@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from plugins.memory.src.sennmem.dialog_memory import Claim, DialogMemory, Event
+from packages.plugins.memory.src.sennmem.dialog_memory import Claim, DialogMemory, Event
 
 
 def event(id_, day, text, **props):
@@ -172,8 +172,8 @@ def test_timestamp_contract_rejects_ambiguous_time_and_past_reservations(memory)
 
 
 def test_local_report_day_survives_utc_midnight_roundtrip(tmp_path):
-    from plugins.memory.src.sennmem.dialog_encoding import encode_turn
-    from plugins.memory.src.sennmem.dialog_recall import rank_events
+    from packages.plugins.memory.src.sennmem.dialog_encoding import encode_turn
+    from packages.plugins.memory.src.sennmem.dialog_recall import rank_events
     path = tmp_path / 'db'
     memory = DialogMemory(path, 'a')
     dt = '2026-11-22T00:30:00+09:00'
@@ -194,7 +194,7 @@ def test_local_report_day_survives_utc_midnight_roundtrip(tmp_path):
 
 
 def test_filtered_effective_state_and_subject_erasure_from_natural_text(memory):
-    from plugins.memory.src.sennmem.dialog_encoding import encode_turn
+    from packages.plugins.memory.src.sennmem.dialog_encoding import encode_turn
     for i, text in enumerate(['請叫我小禾。', '以後請叫我小杉。', '今天我去練習攀岩。', '我喜歡拉琴。']):
         e, claims = encode_turn(source_id=str(i),role='user',speaker='p',recorded_at=f'2026-11-0{i+1}T12:00+08:00',text=text)
         assert memory.write(e, claims)
@@ -326,7 +326,7 @@ def test_existing_private_db_must_not_be_world_readable_or_a_symlink(tmp_path):
 
 
 def test_native_current_applies_legacy_untyped_denial_to_its_time_and_speaker(memory):
-    from plugins.memory.src.sennmem.dialog_encoding import encode_turn
+    from packages.plugins.memory.src.sennmem.dialog_encoding import encode_turn
 
     def write(id_, body, at, speaker="caller"):
         event, claims = encode_turn(source_id=id_, role="user", speaker=speaker, text=body,

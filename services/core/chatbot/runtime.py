@@ -1,0 +1,504 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+from contextlib import AsyncExitStack, suppress
+from dataclasses import dataclass, field
+import json
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+
+from services.core.chatbot.prompts import VISION_SYSTEM, VISION_USER
+from services.core.chatbot.chat_service import ConversationCoordinator
+from services.core.chatbot.call_options import accepts_keyword
+from services.core.chatbot.event_dedup import EventClaim, PersistentEventDeduplicator
+from services.core.chatbot.delivery import DeliveryLedger
+from services.core.chatbot.qq_topic_review import QQTopicReviewer
+from services.core.chatbot.sensitive_topic_filter import SENSITIVE_TOPIC_REPLY, detect_sensitive_topic
+from services.core.chatbot.persona import (
+    apply_model_setting,
+    get_persona_greeting,
+    get_persona_names,
+)
+from services.core.plugin_manager import load_memory, load_psychology
+from services.core.chatbot.startup import create_runtime
+from services.core.chatbot.outbox import DeliveryOutbox, SendText, review_outbound, send_final_reply
+from services.core.chatbot.memory_commands import memory_command, memory_status
+from services.core.chatbot.web_answer import WebEvidence, requested_search
+from services.core.chatbot.web_search import SearchResult
+from services.core.chatbot.public_lookup import explicit_lookup, lookup_mentions
+from services.core.chatbot.web_terms import TurnNeeds
+from services.core.chatbot.llm.engine import Message
+from services.core.chatbot.llm.user_settings import UserModelSettingsStore
+from packages.protocol.contracts.memory import MemoryPlugin
+from packages.protocol.contracts.identity import PlatformIdentity
+from services.core.chatbot.conversation import ConversationJournal
+from services.core.chatbot.trace.live import emit
+from services.core.chatbot.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
+SetTyping = Callable[[bool], Awaitable[None]]
+
+
+async def _send_domestic_topic_notice(
+    identity: PlatformIdentity, text: str, send_text: SendText
+) -> bool | None:
+    category = detect_sensitive_topic(identity.platform, text)
+    if category is None:
+        return None
+    # This gate records only the category and never writes a memory journal entry.
+    emit(
+        "route", "國內平台敏感話題攔截", status="completed",
+        data={"platform": identity.platform, "category": category},
+    )
+    try:
+        await send_text(SENSITIVE_TOPIC_REPLY)
+    except Exception:
+        emit("transport", "敏感話題提示發送失敗", status="error")
+        logger.exception("发送 %s 敏感话题提示失败", identity.platform)
+        return False
+    emit("transport", "敏感話題提示已送出", status="completed")
+    return True
+
+
+@dataclass(slots=True)
+class AdapterRuntime:
+    """Process-wide services injected into every enabled transport adapter."""
+
+    memory: MemoryPlugin
+    journal: ConversationJournal
+    ingestion_worker: None
+    growth_worker: None
+    model_settings_store: UserModelSettingsStore
+    coordinator: ConversationCoordinator
+    vision_engine: Any
+    semaphore: asyncio.Semaphore
+    event_deduplicator: PersistentEventDeduplicator
+    delivery_ledger: DeliveryLedger | None = None
+    qq_topic_reviewer: QQTopicReviewer | None = field(default_factory=QQTopicReviewer)
+    _outbox: DeliveryOutbox | None = field(default=None, init=False, repr=False)
+    _delivery_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
+    _role_state_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
+    _closed: bool = False
+    web_term_engine: Any | None = None
+    # Short-lived public excerpts are scoped to the participant and conversation.
+    _mention_cache: dict[tuple[str, str], dict[str, tuple[float, tuple[SearchResult, ...]]]] = field(
+        default_factory=dict, init=False, repr=False,
+    )
+    turn_classifier: Callable[..., Awaitable[TurnNeeds]] | None = None
+
+    psychology_plugin: Any | None = None
+
+    @property
+    def outbox(self) -> DeliveryOutbox:
+        """Bind the process ledger once; recovery shares its delivered-session state."""
+        ledger = self.delivery_ledger
+        if ledger is None:
+            raise RuntimeError("durable delivery requires a delivery ledger")
+        existing = getattr(self, "_outbox", None)
+        if existing is None or existing.ledger is not ledger:
+            self._outbox = DeliveryOutbox(
+                ledger, self.coordinator, getattr(self, "journal", None), getattr(self, "memory", None),
+                has_legacy_workers=any(getattr(self, field, None) is not None
+                                       for field in ("ingestion_worker", "growth_worker")),
+            )
+        return self._outbox
+
+    @classmethod
+    async def create(
+        cls, *, memory_factory: Callable[[Path], MemoryPlugin] = load_memory,
+        psychology_factory=load_psychology,
+    ) -> "AdapterRuntime":
+        return await create_runtime(cls, memory_factory=memory_factory, psychology_factory=psychology_factory)
+
+    async def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        results: list[Exception] = []
+        psychology = self.psychology_plugin or getattr(self.coordinator, "role_state_store", None)
+        if psychology is not None:
+            try:
+                psychology.close()
+            except Exception as exc:
+                results.append(exc)
+        if self.delivery_ledger is not None:
+            try:
+                self.delivery_ledger.close()
+            except Exception as exc:
+                results.append(exc)
+        try:
+            self.event_deduplicator.close()
+        except Exception as exc:
+            results.append(exc)
+        try:
+            await self.memory.close()
+        except Exception as exc:
+            results.append(exc)
+        if results:
+            raise ExceptionGroup("failed to close adapter runtime", results)
+
+    async def memory_status(self, identity: PlatformIdentity, *, conversation_key: str | None = None) -> str:
+        return await memory_status(self.memory, identity, conversation_key=conversation_key)
+
+    async def command_reply(
+        self,
+        identity: PlatformIdentity,
+        command_line: str,
+        *,
+        conversation_key: str | None = None,
+    ) -> str | None:
+        parts = command_line.strip().split()
+        if not parts or not parts[0].startswith("/"):
+            return None
+        command = parts[0][1:].split("@", 1)[0].casefold()
+        args = parts[1:]
+        if command == "search":
+            # The conversation path performs the lookup inside its concurrency and delivery boundaries.
+            return None
+        if command == "start":
+            return get_persona_greeting()
+        if command == "identity":
+            return (
+                f"平台：{identity.platform}\n"
+                f"平台用户 ID：{identity.platform_user_id}\n"
+                f"显示名：{identity.display_name}"
+            )
+        if command == "checkin":
+            return "主動問候目前支援 Telegram 私聊。可以在與我的 Telegram 私聊中輸入 /checkin 查看用法。"
+        if command == "clear":
+            cache = getattr(self, "_mention_cache", None)
+            if cache is not None:
+                cache.pop((identity.key, conversation_key or identity.key), None)
+            if conversation_key is None:
+                removed = self.coordinator.clear_recent_context(identity)
+            else:
+                removed = self.coordinator.clear_recent_context(
+                    identity, conversation_key=conversation_key
+                )
+            if removed == 0:
+                return "確認好了，這段對話的近期內容原本就是空的。長期記憶仍保留。"
+            count = f" {removed} 則" if removed is not None else ""
+            return f"已清空這段對話的{count}近期訊息。長期記憶仍保留。"
+        if command == "memory_status":
+            return await self.memory_status(identity, conversation_key=conversation_key)
+        if command in {"tei", "episodes", "forget_episode"}:
+            result = await memory_command(self.memory, identity, command, args, conversation_key)
+            if result is not None:
+                return result
+        if command == "model":
+            return apply_model_setting(self.model_settings_store, identity, args)
+        return (
+            "未知命令。可用命令：/start、/identity、/clear、"
+            "/memory_status、/episodes、/forget_episode、/tei、/search、/model。"
+        )
+
+    async def describe_images(self, images: list[tuple[bytes, str]]) -> str:
+        if not images:
+            return ""
+        content: list[dict[str, Any]] = [
+            {
+                "type": "text",
+                "text": VISION_USER,
+            }
+        ]
+        for payload, mime_type in images:
+            encoded = base64.b64encode(payload).decode("ascii")
+            content.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{mime_type};base64,{encoded}"},
+                }
+            )
+        return await self.vision_engine.generate_response(
+            [Message(role="user", content=content)],
+            system_prompt=VISION_SYSTEM,
+            task_context="adapter:vision",
+        )
+
+    async def retry_delivery_commits(self) -> None:
+        await self._retry_delivery_commits()
+
+    def _role_state_lock(self, identity_key: str) -> asyncio.Lock | None:
+        if getattr(self.coordinator, "role_state_store", None) is None:
+            return None
+        if not hasattr(self, "_role_state_locks"):
+            self._role_state_locks = {}
+        # Scope by stable user rather than room or dynamic persona: every
+        # persona state for this user sees delivered predecessors in order.
+        return self._role_state_locks.setdefault(identity_key, asyncio.Lock())
+
+    async def _retry_delivery_commits(self, *, identity_key: str | None = None,
+                                      role_lock_held: bool = False) -> None:
+        if getattr(self, "delivery_ledger", None) is None:
+            return
+        for row in self.delivery_ledger.pending_commits():
+            try:
+                if getattr(self.coordinator, "role_state_store", None) is None:
+                    await self.outbox.commit(row)
+                    continue
+                payload = json.loads(row["payload"])
+                owner = PlatformIdentity(**payload["identity"]).key
+                if identity_key is not None and owner != identity_key:
+                    continue
+                if role_lock_held:
+                    if owner != identity_key:
+                        raise ValueError("role-state retry requires the matching user lock")
+                    await self.outbox.commit(row)
+                else:
+                    async with self._role_state_lock(owner):
+                        await self.outbox.commit(row)
+            except Exception:
+                logger.exception("Delivered reply commit pending: %s", row["id"])
+
+    async def _review_outbound(self, payload: dict) -> dict:
+        return await review_outbound(payload, self.coordinator, getattr(self, "qq_topic_reviewer", None))
+
+    async def process_message(
+        self, *, identity: PlatformIdentity, text: str, send_text: SendText,
+        conversation_key: str | None = None, set_typing: SetTyping | None = None,
+        images: list[tuple[bytes, str]] | None = None,
+        event_claims: list[EventClaim] | None = None,
+        public_group_context: str = "",
+    ) -> bool:
+        if not hasattr(self, "_delivery_locks"):
+            self._delivery_locks = {}
+        if not hasattr(self, "delivery_ledger"):
+            self.delivery_ledger = None
+        claims = event_claims or []
+        key = conversation_key or identity.key
+        async with AsyncExitStack() as locks:
+            role_lock = self._role_state_lock(identity.key)
+            if role_lock is not None:
+                await locks.enter_async_context(role_lock)
+            await locks.enter_async_context(self._delivery_locks.setdefault(key, asyncio.Lock()))
+            if role_lock is None:
+                await self.retry_delivery_commits()
+            else:
+                # This lock spans planning, generation, sending and commit.
+                # Other users' pending writes must acquire their own locks.
+                await self._retry_delivery_commits(identity_key=identity.key, role_lock_held=True)
+            if claims and self.delivery_ledger is not None:
+                row = self.delivery_ledger.find(claims)
+                if row is not None:
+                    payload = json.loads(row["payload"])
+                    if payload["identity"]["platform"] != identity.platform or payload["identity"]["platform_user_id"] != identity.platform_user_id or payload["conversation_key"] != key:
+                        raise ValueError("delivery event identity mismatch")
+                    try:
+                        return await self.outbox.deliver(row, send_text)
+                    except Exception:
+                        logger.exception("Persisted delivery failed")
+                        return False
+            return await self._process_message(
+                identity=identity, text=text, send_text=send_text,
+                conversation_key=conversation_key, set_typing=set_typing,
+                images=images, event_claims=claims,
+                **({"public_group_context": public_group_context} if public_group_context else {}),
+            )
+
+    async def _look_up_mentions(
+        self, identity: PlatformIdentity, original_text: str, *, terms: tuple[str, ...] | None = None,
+        conversation_key: str | None = None,
+    ) -> WebEvidence | None:
+        return await lookup_mentions(
+            identity, original_text, terms=terms, conversation_key=conversation_key,
+            engine=self.web_term_engine, cache_by_scope=self._mention_cache,
+        )
+
+    async def _process_message(
+        self,
+        *,
+        identity: PlatformIdentity,
+        text: str,
+        send_text: SendText,
+        conversation_key: str | None = None,
+        set_typing: SetTyping | None = None,
+        images: list[tuple[bytes, str]] | None = None,
+        event_claims: list[EventClaim] | None = None,
+        public_group_context: str = "",
+    ) -> bool:
+        clean_text = text.strip()
+        source_user_text = clean_text
+        async def local_send(reply_text: str) -> None:
+            payload = await self._review_outbound(DeliveryLedger.payload(
+                identity, conversation_key, clean_text, reply_text, commit=False))
+            if self.delivery_ledger is not None:
+                row = self.delivery_ledger.prepare(payload, event_claims or [])
+                if not await self.outbox.deliver(row, send_text):
+                    raise RuntimeError("local reply delivery uncertain")
+            else:
+                await send_text(payload["reply_text"])
+
+        filtered = await _send_domestic_topic_notice(identity, clean_text, local_send)
+        if filtered is not None:
+            return filtered
+        emit(
+            "route", "平台輸入", status="started",
+            data={"platform": identity.platform, "text": clean_text,
+                  "image_count": len(images or [])},
+        )
+        command = await self.command_reply(
+            identity, clean_text, conversation_key=conversation_key
+        )
+        if command is not None:
+            try:
+                emit("route", "本地指令", data={"reply": command})
+                emit("transport", "傳送指令回覆", status="started", data={"text": command})
+                await local_send(command)
+                emit("transport", "指令回覆已送出", status="completed")
+                return True
+            except Exception:
+                emit("transport", "指令回覆傳送失敗", status="error")
+                logger.exception("发送 %s 命令回复失败", identity.platform)
+                return False
+
+        search_request = requested_search(source_user_text)
+        image_rows = (images or []) if search_request is None else []
+        if image_rows and getattr(self.vision_engine, "accepts_images", True) is False:
+            emit("route", "目前模型僅支援文字", status="skipped")
+            if not clean_text:
+                await local_send("我目前只能讀文字。可以描述一下圖片，或把裡面想問的文字貼給我嗎？")
+                return True
+            clean_text += "\n\n[目前的模型只能讀取上面的文字，無法查看附圖。]"
+            image_rows = []
+        if image_rows:
+            try:
+                emit(
+                    "route", "圖片理解", status="started",
+                    data={"image_count": len(image_rows),
+                          "mime_types": [mime for _body, mime in image_rows]},
+                )
+                description = await self.describe_images(image_rows)
+                filtered = await _send_domestic_topic_notice(identity, description, local_send)
+                if filtered is not None:
+                    return filtered
+                emit("route", "圖片理解完成", status="completed", data={"description": description})
+                clean_text = (
+                    f"{clean_text}\n\n[用户发送的图片内容：{description}]"
+                    if clean_text
+                    else f"[用户发送的图片内容：{description}]"
+                )
+            except Exception as exc:
+                emit("route", "圖片理解失敗", status="error", data={"error": type(exc).__name__})
+                logger.exception("平台图片理解失败")
+                clean_text = (
+                    f"{clean_text}\n\n[用户发送了图片，但视觉解析失败]"
+                    if clean_text
+                    else "[用户发送了图片，但视觉解析失败]"
+                )
+        if not clean_text:
+            emit("route", "空白訊息略過", status="skipped")
+            return True
+
+        if set_typing is not None:
+            with suppress(Exception):
+                await set_typing(True)
+        answer_send_started = False
+        answer_sent = False
+        mentioned_web_lookup = None
+        try:
+            async with self.semaphore:
+                emit("route", "進入對話協調器", status="started", data={"text": clean_text})
+                handle_options = {}
+                if search_request is not None:
+                    lookup = await explicit_lookup(search_request, identity.platform)
+                    if isinstance(lookup, str):
+                        answer_send_started = True
+                        await local_send(lookup)
+                        return True
+                    handle_options["web_evidence"] = lookup
+                elif source_user_text and getattr(self, "web_term_engine", None) is not None:
+                    # Route on the original human message only. When an image is
+                    # present, keep recall and appraisal for the full multimodal turn.
+                    terms = None
+                    classifier = getattr(self, "turn_classifier", None)
+                    if classifier is not None and not image_rows:
+                        needs = await classifier(source_user_text, self.web_term_engine,
+                                                 persona_names=get_persona_names())
+                        handle_options["turn_needs"] = needs
+                        terms = needs.terms
+                        emit("route", "判斷本輪需要的資料", data={"memory_scope": needs.memory_scope,
+                             "social_plan": needs.social_plan, "public_term_count": len(terms)})
+                    if terms is None or terms:
+                        # Public lookup overlaps recall and appraisal. Never send
+                        # surrounding dialogue to a search provider.
+                        mentioned_web_lookup = asyncio.create_task(
+                            self._look_up_mentions(identity, source_user_text, terms=terms,
+                                                   conversation_key=conversation_key))
+                        handle_options["mentioned_web_lookup"] = mentioned_web_lookup
+                if public_group_context:
+                    handle_options["public_group_context"] = public_group_context
+                if accepts_keyword(self.coordinator.handle, "source_user_text"):
+                    handle_options["source_user_text"] = source_user_text
+                reply = await self.coordinator.handle(
+                    identity=identity,
+                    text=clean_text,
+                    conversation_key=conversation_key,
+                    defer_commit=True,
+                    **handle_options,
+                )
+                if reply.memory.error:
+                    emit(
+                        "retrieval", "記憶檢索降級", status="error",
+                        data={"error": reply.memory.error},
+                    )
+                    logger.warning(
+                        "memory retrieval degraded for %s: %s",
+                        identity.key,
+                        reply.memory.error,
+                    )
+                verify_text = getattr(reply, "assert_text_identity", None)
+                if verify_text is not None:
+                    verify_text()
+                payload = await self._review_outbound(DeliveryLedger.payload(
+                    identity, conversation_key, clean_text, reply.text, commit=True))
+                if not payload["commit"]:
+                    answer_send_started = True
+                    await local_send(SENSITIVE_TOPIC_REPLY)
+                    return True
+                emit(
+                    "transport", "傳送最終回答", status="started",
+                    data={"text": reply.text,
+                          "route": getattr(getattr(reply, "route", None), "intensity", ""),
+                          "generation_metadata": getattr(reply, "generation_metadata", None)},
+                )
+                if self.delivery_ledger is not None:
+                    row = self.outbox.prepare_reply(
+                        payload, reply, event_claims or [], identity=identity, source_user_text=source_user_text,
+                        remember_user_text=search_request is None,
+                    )
+                    answer_send_started = True
+                    return await self.outbox.deliver(row, send_text)
+                answer_send_started = True
+                await send_final_reply(payload["reply_text"], send_text)
+                answer_sent = True
+                emit("transport", "最終回答已送出", status="completed",
+                     data={"characters": len(reply.text)})
+                finalize = getattr(reply, "finalize", None)
+                if finalize is not None:
+                    await finalize()
+                emit("postprocess", "本輪持久化完成", status="completed",
+                     data={"timings": getattr(reply, "timings", None)})
+                return True
+        except Exception as exc:
+            emit("route", "本輪處理失敗", status="error",
+                 data={"error": type(exc).__name__,
+                       "answer_send_started": answer_send_started})
+            logger.exception("处理 %s 消息失败", identity.platform)
+            if not answer_send_started:
+                with suppress(Exception):
+                    failure_reply = f"这次处理失败了：{type(exc).__name__}"
+                    emit("transport", "傳送錯誤回覆", status="started",
+                         data={"text": failure_reply})
+                    await local_send(failure_reply)
+                    emit("transport", "錯誤回覆已送出", status="completed")
+            return answer_sent
+        finally:
+            if mentioned_web_lookup is not None:
+                if not mentioned_web_lookup.done() and not mentioned_web_lookup.cancelling():
+                    mentioned_web_lookup.cancel()
+                with suppress(asyncio.CancelledError):
+                    await mentioned_web_lookup
+            if set_typing is not None:
+                with suppress(Exception):
+                    await set_typing(False)

@@ -8,19 +8,19 @@ import unittest
 import time
 from unittest.mock import patch
 
-from chatbot.chat_service import ConversationCoordinator
-from chatbot.persona import apply_model_setting
-from chatbot.llm.engine import (
+from services.core.chatbot.chat_service import ConversationCoordinator
+from services.core.chatbot.persona import apply_model_setting
+from services.core.chatbot.llm.engine import (
     EngineFactory,
     GenerationOptions,
     LLMConfig,
     LLMEngine,
     Message,
 )
-from chatbot.llm.user_settings import UserModelSettingsStore
-from chatbot.conversation import ConversationSessionBuffer
-from plugin_api.identity import PlatformIdentity
-from plugin_api.memory import DeadlineBudget, RetrievedMemory
+from services.core.chatbot.llm.user_settings import UserModelSettingsStore
+from services.core.chatbot.conversation import ConversationSessionBuffer
+from packages.protocol.contracts.identity import PlatformIdentity
+from packages.protocol.contracts.memory import DeadlineBudget, RetrievedMemory
 
 
 class GenerationConfigurationTests(unittest.TestCase):
@@ -65,7 +65,7 @@ class GenerationConfigurationTests(unittest.TestCase):
         engine = LLMEngine([model])
         response = Mock()
         response.json.return_value = {"model": "different", "choices": [{"message": {"content": "text"}}]}
-        with patch("chatbot.llm.engine.httpx.post", return_value=response) as post:
+        with patch("services.core.chatbot.llm.engine.httpx.post", return_value=response) as post:
             with self.assertRaisesRegex(ValueError, "configured model"):
                 engine._call_openai(model, [Message(role="user", content="hello")])
             with self.assertRaisesRegex(ValueError, "text input only"):
@@ -73,9 +73,9 @@ class GenerationConfigurationTests(unittest.TestCase):
         post.assert_called_once()
 
     def test_live_main_reply_has_its_own_timeout_when_other_tasks_share_its_model(self):
-        profile = Path(__file__).resolve().parents[2] / "chatbot/config/telegram_sol_low.toml"
+        profile = Path(__file__).resolve().parents[2] / "services/core/chatbot/config/telegram_sol_low.toml"
         with patch.dict(os.environ, {"MODEL_CONFIG_PATH": str(profile), "OPENROUTER_API_KEY": "fixture"}), \
-                patch("chatbot.llm.codex_cli.preflight", return_value="codex"):
+                patch("services.core.chatbot.llm.codex_cli.preflight", return_value="codex"):
             for task in ("chat", "chat_fast", "vision", "embedding"):
                 with self.subTest(task=task):
                     engine = EngineFactory.create(task)
@@ -167,7 +167,7 @@ enable_thinking = false
 
 class TraceConfigurationTests(unittest.TestCase):
     def test_content_switch_enables_request_and_response_without_summary_switch(self):
-        from chatbot.llm import engine as engine_module
+        from services.core.chatbot.llm import engine as engine_module
 
         config = LLMConfig(provider="openai", model_name="test", api_key="test-key")
         reply = unittest.mock.Mock()
@@ -190,7 +190,7 @@ class TraceConfigurationTests(unittest.TestCase):
     def test_content_trace_overrides_warning_level_and_uses_private_file(self):
         import logging
         from uuid import uuid4
-        from chatbot.utils.logger import setup_logger
+        from services.core.chatbot.utils.logger import setup_logger
 
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
             "LOG_LEVEL": "WARNING",
@@ -214,7 +214,7 @@ class TraceConfigurationTests(unittest.TestCase):
                     handler.close()
 
     def test_summary_switch_does_not_log_content(self):
-        from chatbot.llm import engine as engine_module
+        from services.core.chatbot.llm import engine as engine_module
 
         config = LLMConfig(provider="openai", model_name="test", api_key="test-key")
         reply = unittest.mock.Mock()
@@ -260,7 +260,7 @@ class RequestDeadlineTests(unittest.IsolatedAsyncioTestCase):
                 {"message": {"content": "delivered"}, "finish_reason": "stop"}]})
         def make_client(**options):
             return client_cls(transport=httpx.MockTransport(receive), **options)
-        with patch("chatbot.llm.engine.httpx.AsyncClient", side_effect=make_client):
+        with patch("services.core.chatbot.llm.engine.httpx.AsyncClient", side_effect=make_client):
             r = await EngineFactory.create("chat").generate_response(
                 [Message(role="user", content="hi")], request_options={"max_tokens": 100})
         self.assertEqual(str(r), "delivered")
@@ -287,21 +287,21 @@ class RequestDeadlineTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_explicit_provider_refusal_does_not_retry_another_model(self):
         from unittest.mock import Mock
-        from chatbot.llm.engine import ModelReplyRejected
+        from services.core.chatbot.llm.engine import ModelReplyRejected
         configs = [LLMConfig(provider="openai", model_name=name, require_response_model=True)
                    for name in ("primary", "alternate")]
         engine = LLMEngine(configs)
         response = Mock()
         response.json.return_value = {"model": "primary", "choices": [
             {"message": {"refusal": "refused", "content": ""}, "finish_reason": "stop"}]}
-        with patch("chatbot.llm.engine.httpx.post", return_value=response) as post:
+        with patch("services.core.chatbot.llm.engine.httpx.post", return_value=response) as post:
             with self.assertRaises(ModelReplyRejected):
                 await engine.generate_response([Message(role="user", content="hi")])
         post.assert_called_once()
 
     async def test_exhausted_http_read_timeout_is_identifiable_to_the_writer(self):
         import httpx
-        from chatbot.llm.engine import ModelRequestTimeout
+        from services.core.chatbot.llm.engine import ModelRequestTimeout
         engine = LLMEngine([LLMConfig(provider="openai", model_name="one")], max_retries=1)
         with patch.object(engine, "_call_openai", side_effect=httpx.ReadTimeout("late")):
             with self.assertRaises(ModelRequestTimeout):
@@ -322,7 +322,7 @@ class RequestDeadlineTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_transport_read_timeout_starts_real_second_request(self):
         import httpx
-        from chatbot.llm import engine as engine_module
+        from services.core.chatbot.llm import engine as engine_module
 
         engine = LLMEngine(
             [LLMConfig(provider="openai", model_name="primary", api_key="test",
@@ -367,7 +367,7 @@ class RequestDeadlineTests(unittest.IsolatedAsyncioTestCase):
         engine._call_openai = slow
         with self.assertRaises(RuntimeError) as raised:
             await engine.generate_response([Message(role="user", content="hi")])
-        from chatbot.llm.engine import ModelRequestTimeout
+        from services.core.chatbot.llm.engine import ModelRequestTimeout
         self.assertIsInstance(raised.exception, ModelRequestTimeout)
         self.assertIn("task deadline exceeded", str(raised.exception))
 
@@ -523,8 +523,8 @@ if __name__ == "__main__":
 def test_sol_writer_uses_supported_controls_and_checks_returned_model():
     from unittest.mock import Mock
     import pytest
-    from chatbot.llm import engine
-    from chatbot.llm.openrouter import SOL_MODEL
+    from services.core.chatbot.llm import engine
+    from services.core.chatbot.llm.openrouter import SOL_MODEL
 
     config = engine.LLMConfig(provider="openai", model_name=SOL_MODEL, api_key="fixture",
                               top_p=1.0, extra_body={"reasoning": {"effort": "low"}})

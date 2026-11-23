@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from chatbot.adapters import telegram as telegram
-from chatbot.conversation import ConversationSessionBuffer
+from services.core.adapters import telegram as telegram
+from services.core.chatbot.conversation import ConversationSessionBuffer
 
 
 def update(text, update_id):

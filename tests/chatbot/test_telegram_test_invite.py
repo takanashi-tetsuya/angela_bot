@@ -6,10 +6,10 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from chatbot.adapters import telegram as telegram
-from chatbot.chat_service import ConversationCoordinator
-from chatbot.runtime import AdapterRuntime
-from chatbot.conversation import ConversationSessionBuffer
+from services.core.adapters import telegram as telegram
+from services.core.chatbot.chat_service import ConversationCoordinator
+from services.core.chatbot.runtime import AdapterRuntime
+from services.core.chatbot.conversation import ConversationSessionBuffer
 
 
 @pytest.fixture

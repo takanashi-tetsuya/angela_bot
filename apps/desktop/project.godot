@@ -1,0 +1,21 @@
+config_version=5
+
+[application]
+config/name="Angela"
+run/main_scene="res://scenes/Main.tscn"
+config/features=PackedStringArray("4.3", "GL Compatibility")
+run/max_fps=30
+config/icon="res://assets/characters/placeholder/neutral.png"
+
+[display]
+window/size/viewport_width=350
+window/size/viewport_height=355
+window/size/resizable=false
+window/size/borderless=true
+window/size/always_on_top=true
+window/size/transparent=true
+window/per_pixel_transparency/allowed=true
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+environment/defaults/default_clear_color=Color(0, 0, 0, 0)

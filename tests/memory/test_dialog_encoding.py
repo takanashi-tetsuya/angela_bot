@@ -3,8 +3,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from plugins.memory.src.sennmem.dialog_encoding import encode_turn
-from plugins.memory.src.sennmem.dialog_memory import DialogMemory
+from packages.plugins.memory.src.sennmem.dialog_encoding import encode_turn
+from packages.plugins.memory.src.sennmem.dialog_memory import DialogMemory
 
 
 def encode(text, role="user"):

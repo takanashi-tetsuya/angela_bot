@@ -3,7 +3,7 @@ from dataclasses import FrozenInstanceError
 
 import pytest
 
-from chatbot.conversation import ChatTurn, ConversationSessionBuffer
+from services.core.chatbot.conversation import ChatTurn, ConversationSessionBuffer
 
 
 def test_legacy_construction_and_session_defaults_remain_compatible():

@@ -26,7 +26,7 @@ def _viewer():
             self.value = value
 
     wx_stub.TextCtrl = TextCtrl
-    path = Path(__file__).resolve().parents[2] / "chatbot/trace/viewer.py"
+    path = Path(__file__).resolve().parents[2] / "services/core/chatbot/trace/viewer.py"
     spec = importlib.util.spec_from_file_location("trace_readability_test_viewer", path)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)

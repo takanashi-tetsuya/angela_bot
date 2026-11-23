@@ -3,8 +3,8 @@ from uuid import uuid4
 
 import pytest
 
-from plugins.memory.dialog_backend import DialogBackend
-from plugin_api.identity import PlatformIdentity
+from packages.plugins.memory.dialog_backend import DialogBackend
+from packages.protocol.contracts.identity import PlatformIdentity
 
 pytestmark = pytest.mark.anyio
 

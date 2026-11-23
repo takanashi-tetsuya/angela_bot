@@ -16,7 +16,7 @@ except ModuleNotFoundError:
     encrypt_attachment = None
     NIO_AVAILABLE = False
 
-from chatbot.adapters.matrix import (
+from services.core.adapters.matrix import (
     MatrixAdapter,
     _authenticate_matrix_client,
     start_matrix_adapter,
@@ -138,7 +138,7 @@ class MatrixAdapterTests(unittest.IsolatedAsyncioTestCase):
                     "MATRIX_WHITELIST_ENABLED": "false",
                 },
             ),
-            patch("chatbot.adapters.matrix.AsyncClient", return_value=client),
+            patch("services.core.adapters.matrix.AsyncClient", return_value=client),
         ):
             await start_matrix_adapter(runtime)  # type: ignore[arg-type]
         callback_types = {event_type for _callback, event_type in client.callbacks}

@@ -1,0 +1,33 @@
+[gd_resource type="Animation" format=3]
+
+[resource]
+resource_name = "wave"
+length = 0.8
+loop_mode = 0
+tracks/0/type = "value"
+tracks/0/path = NodePath("Art:position:y")
+tracks/0/interp = 1
+tracks/0/keys = {
+"times": PackedFloat32Array(0, 0.2, 0.4, 0.6, 0.8),
+"transitions": PackedFloat32Array(1, 1, 1, 1, 1),
+"update": 0,
+"values": [0, -5, -2, -5, 0]
+}
+tracks/1/type = "value"
+tracks/1/path = NodePath("Art:rotation")
+tracks/1/interp = 1
+tracks/1/keys = {
+"times": PackedFloat32Array(0, 0.2, 0.4, 0.6, 0.8),
+"transitions": PackedFloat32Array(1, 1, 1, 1, 1),
+"update": 0,
+"values": [0, -0.12, 0.12, -0.12, 0]
+}
+tracks/2/type = "value"
+tracks/2/path = NodePath("Art/Expression:speech_motion")
+tracks/2/interp = 1
+tracks/2/keys = {
+"times": PackedFloat32Array(0.0),
+"transitions": PackedFloat32Array(1),
+"update": 0,
+"values": [0.0]
+}

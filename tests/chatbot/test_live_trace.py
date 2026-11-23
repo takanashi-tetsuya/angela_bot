@@ -14,8 +14,8 @@ from types import ModuleType
 from unittest.mock import patch
 from uuid import uuid4
 
-from chatbot.trace import live
-from chatbot.trace import launcher
+from services.core.chatbot.trace import live
+from services.core.chatbot.trace import launcher
 
 
 def _read(path: Path) -> list[dict]:
@@ -147,7 +147,7 @@ def test_viewer_combines_send_and_return_without_reordering_other_hops() -> None
     wx_stub = ModuleType("wx")
     wx_stub.Frame = object
     with patch.dict(sys.modules, {"wx": wx_stub}):
-        viewer = importlib.import_module("chatbot.trace.viewer")
+        viewer = importlib.import_module("services.core.chatbot.trace.viewer")
     records = [
         {"sequence": 1, "kind": "model_request", "label": "send A", "call_id": "a", "status": "waiting", "data": {"request": "A"}},
         {"sequence": 2, "kind": "route", "label": "other branch", "call_id": "", "status": "info"},
@@ -188,7 +188,7 @@ def test_launcher_starts_independent_wx_viewer(tmp_path: Path, monkeypatch) -> N
         with patch.object(live, "_recorder", None):
             path = launcher.start_live_trace(tmp_path)
             assert path.exists()
-            assert started[0][0][1:3] == ["-m", "chatbot.trace.viewer"]
+            assert started[0][0][1:3] == ["-m", "services.core.chatbot.trace.viewer"]
             assert started[0][0][3] == str(path)
             assert started[0][1]["start_new_session"] is True
             assert _read(path)[0]["kind"] == "system"

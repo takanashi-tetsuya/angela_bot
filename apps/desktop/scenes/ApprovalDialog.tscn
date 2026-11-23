@@ -1,0 +1,9 @@
+[gd_scene format=3]
+
+[node name="ApprovalDialog" type="ConfirmationDialog"]
+title = "允許執行這項操作嗎？"
+min_size = Vector2i(300, 120)
+unresizable = true
+ok_button_text = "允許"
+cancel_button_text = "拒絕"
+dialog_autowrap = true

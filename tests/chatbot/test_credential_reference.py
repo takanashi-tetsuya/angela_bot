@@ -1,6 +1,6 @@
 import pytest
 
-from chatbot.llm.credentials import referenced_api_key
+from services.core.chatbot.llm.credentials import referenced_api_key
 
 
 def configure(tmp_path, monkeypatch, *, endpoint="https://api.example.test/v1", key="test-private-key"):

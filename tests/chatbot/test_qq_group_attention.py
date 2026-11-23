@@ -6,8 +6,8 @@ import pytest
 
 pytest.importorskip("qqbot_agent_sdk")
 
-from chatbot.adapters.qq import QQAdapter, QQWebSocket
-from chatbot.sensitive_topic_filter import SENSITIVE_TOPIC_REPLY
+from services.core.adapters.qq import QQAdapter, QQWebSocket
+from services.core.chatbot.sensitive_topic_filter import SENSITIVE_TOPIC_REPLY
 
 
 @pytest.fixture

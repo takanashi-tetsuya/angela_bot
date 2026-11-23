@@ -3,9 +3,9 @@ import json
 
 import pytest
 
-from chatbot.qq_topic_review import MAX_PACKET_CHARS, QQTopicReviewer, REVIEW_PROMPT
-from chatbot.llm.engine import GenerationText
-from chatbot.llm.progress_stream import ProgressStreamingEngine
+from services.core.chatbot.qq_topic_review import MAX_PACKET_CHARS, QQTopicReviewer, REVIEW_PROMPT
+from services.core.chatbot.llm.engine import GenerationText
+from services.core.chatbot.llm.progress_stream import ProgressStreamingEngine
 
 
 QUERY = {"user_text": "等多久？", "reply_text": "大約十分鐘。", "history": [
@@ -60,7 +60,7 @@ def test_invalid_or_oversized_packet_blocks_without_call(override):
 
 
 def test_review_uses_fast_codex_profile_with_ordered_data_and_strict_schema(monkeypatch):
-    from chatbot.llm import codex_cli
+    from services.core.chatbot.llm import codex_cli
 
     monkeypatch.setenv("MODEL_CONFIG_PATH", "config/telegram_sol_low.toml")
     monkeypatch.setattr(codex_cli, "preflight", lambda **_: "/test/codex")
