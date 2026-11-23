@@ -21,6 +21,10 @@
     }
   },
   "oneOf": [
+    {"properties": {"type": {"const": "agent.control_result"}, "payload": {"$ref":"#/$defs/error"}}},
+    {"properties": {"type": {"enum": ["agent.idle","agent.planning","agent.researching","agent.working","agent.task_completed","agent.task_failed","agent.awaiting_approval"]}, "payload": {"$ref": "urn:angela:agent#/$defs/status"}}},
+    {"properties": {"type": {"const": "agent.approval"}, "payload": {"$ref": "urn:angela:agent#/$defs/decision"}}},
+    {"properties": {"type": {"const": "agent.ack"}, "payload": {"$ref": "urn:angela:agent#/$defs/ack"}}},
     {"properties": {"type": {"const": "voice.playback.ack"}, "payload": {"$ref": "urn:angela:voice#/$defs/ack"}}},
     {"properties": {"type": {"enum": ["voice.configure"]}, "payload": {"$ref": "urn:angela:voice#/$defs/configure"}}},
     {"properties": {"type": {"enum": ["voice.capture.begin", "voice.capture.end", "voice.interrupt", "voice.playback.reset", "voice.playback.end"]}, "payload": {"$ref": "urn:angela:voice#/$defs/epoch"}}},

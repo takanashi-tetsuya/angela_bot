@@ -7,6 +7,7 @@ from pathlib import Path
 import yaml
 
 from .documentation_urls import RESOURCES, documentation_url
+from .issue_urls import public_issue_path
 from .workspace import FILE_LIMIT, relative_file
 
 
@@ -15,7 +16,7 @@ DIAGNOSTICS = {
     "utc_time": ("/usr/bin/date", "-u", "+%Y-%m-%dT%H:%M:%SZ"),
 }
 LEVELS = {"system_name": "L0", "utc_time": "L0", "read_file": "L0",
-          "run_tests": "L1", "write_file": "L2", "fetch_url": "L2"}
+          "run_tests": "L1", "write_file": "L2", "fetch_url": "L2", "fetch_issue": "L2"}
 MANUAL_ONLY = frozenset({"sudo", "system_config", "delete_file"})
 
 
@@ -79,6 +80,9 @@ class Policy:
                 return Command(name, ("GET", documentation_url(args["url"])), "https")
             if args.keys() == {"resource"} and isinstance(args["resource"], str) and args["resource"] in RESOURCES:
                 return Command(name, ("GET", documentation_url(RESOURCES[args["resource"]])), "https")
+        if name == "fetch_issue" and args.keys() == {"url"}:
+            public_issue_path(args["url"])
+            return Command(name, ("GET", args["url"]), "https")
         raise ValueError("Invalid parameters for this tool")
 
     def permits(self, command: Command):

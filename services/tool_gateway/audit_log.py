@@ -17,6 +17,8 @@ class AuditLog:
         event = {"time": datetime.now(timezone.utc).isoformat(), "action": action}
         if request:
             command = request.command
+            if request.task_id:
+                event.update(task_id=request.task_id, execution_id=request.execution_id)
             event.update(request_id=request.request_id, name=command.name, level=command.level,
                          argv=command.audit_argv, sandbox=command.sandbox)
             if action in {"ok", "error", "denied"}:

@@ -7,3 +7,4 @@ include scripts/profile_desktop.py scripts/desktop_profile.gd
 include assets/characters/placeholder/observatory.glb
 recursive-include tests/security *.py
 recursive-include tests/integration *.py *.gd
+recursive-include tests/orchestration *.py

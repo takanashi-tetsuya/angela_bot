@@ -12,6 +12,7 @@ import signal
 from .adapters.desktop import DesktopChat, create_desktop_runtime
 from websockets.exceptions import ConnectionClosed
 
+from .desktop_tasks import DesktopTasks
 from .desktop_voice import DesktopVoice
 from .desktop_transport import DEFAULT_PORT, HOST, DesktopListener, Receive, Send, Transport
 from .event_bus import EventBus
@@ -37,17 +38,21 @@ class DesktopSession:
         self._mock = mock
         self.turn: asyncio.Task | None = None
         self.voice = DesktopVoice(bus, self._submit, self._cancel_turn)
+        self.tasks = DesktopTasks(bus, chat)
         self._tools = asyncio.Queue(maxsize=8)
         self._tool_worker: asyncio.Task | None = None
 
     async def _submit(self, text: str, *, allow_tools: bool = False) -> None:
-        if self.turn is not None and not self.turn.done():
+        if allow_tools and text.strip() and text.strip().split(maxsplit=1)[0] == "/task":
+            await self.tasks.submit_command(text)
+        elif self.turn is not None and not self.turn.done():
             await self.bus.publish("error", message="請等候當前回覆完成。")
         elif not text.strip():
             await self.bus.publish("error", message="請輸入訊息。")
         elif allow_tools and text.strip().split(maxsplit=1)[0] == "/dev":
             self.turn = asyncio.create_task(self._development(text))
         else:
+            self.tasks.message_received()
             self.turn = asyncio.create_task(self._chat(text))
 
     async def _development(self, text: str) -> None:
@@ -75,6 +80,10 @@ class DesktopSession:
             await self.voice.handle(kind, payload)
         elif kind == "chat.send":
             await self._submit(payload["text"], allow_tools=True)
+        elif kind == "agent.approval":
+            await self.tasks.decision(payload)
+        elif kind == "agent.ack":
+            await self.tasks.acknowledge(payload["sequence"])
         elif kind in {"tool.request", "tool.approval"}:
             try:
                 self._tools.put_nowait(event)
@@ -115,6 +124,7 @@ class DesktopSession:
                 await self.bus.publish("error", message="對話服務暫時無法回應，請檢查模型設定。")
 
     async def close(self) -> None:
+        await self.tasks.close()
         await self.voice.close()
         await self._cancel_turn()
         if self._tool_worker:
@@ -132,6 +142,7 @@ class DesktopAgent:
             from .adapters.desktop_mock import create_mock_runtime
             runtime_factory = create_mock_runtime
         self._mock = mock
+        self._agent_events = transport == "websocket"
         self._token = token.encode("utf-8")
         self._chat = DesktopChat(runtime_factory)
         self._gateway_factory = gateway_factory
@@ -157,6 +168,8 @@ class DesktopAgent:
                 return
             session = DesktopSession(self._chat, self._gateway_factory(), bus, mock=self._mock)
             await bus.publish("session.ready")
+            if self._agent_events:
+                session.tasks.start()
             while True:
                 event = await receive()
                 await session.handle(event)

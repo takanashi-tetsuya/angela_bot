@@ -29,3 +29,10 @@ def load_psychology(chat_engine, state_path: Path):
     return create_psychology_plugin(
         engine, state_path=state_path, message_factory=Message, is_failure_notice=is_known_failure_notice,
     )
+
+
+def task_experience(directory: Path, owner: str):
+    """Provide the orchestrator with a separate, owner-scoped SENNMEM experience graph."""
+    from packages.plugins.memory.task_experience import TaskExperience
+
+    return TaskExperience(directory, owner)

@@ -209,3 +209,53 @@ def test_invalid_avatar_attachments_fall_back(desktop_project, tmp_path):
     )
     assert result.returncode == 0 and "Avatar attachment checks passed" in result.stdout, result.stderr
     assert "ERROR:" not in result.stderr, result.stderr
+
+
+def test_autonomous_task_approval_via_live_godot(desktop_project, tmp_path, monkeypatch):
+    import asyncio
+    import sys
+
+    from services.core.agent import DesktopAgent
+    from services.orchestrator.ipc import AgentUnavailable, request
+
+    command, env = desktop_project
+    monkeypatch.setenv("ANGELA_HOME", str(tmp_path))
+    monkeypatch.delenv("ANGELA_GUARDIAN_PORT", raising=False)
+
+    async def exercise():
+        service = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "services.orchestrator", "serve",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+        )
+        agent = DesktopAgent("orchestration-test", mock=True)
+        try:
+            async with asyncio.timeout(10):
+                while True:
+                    if service.returncode is not None:
+                        raise AssertionError((await service.stdout.read()).decode())
+                    try:
+                        await request("list")
+                        break
+                    except AgentUnavailable:
+                        await asyncio.sleep(.05)
+            port = await agent.start(0)
+            child = await asyncio.create_subprocess_exec(*command, "--script", str(HERE / "godot_agent_probe.gd"),
+                env={**env, "ANGELA_HOME": str(tmp_path), "ANGELA_DESKTOP_TOKEN": "orchestration-test",
+                     "ANGELA_DESKTOP_PORT": str(port)}, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+            try:
+                output, _ = await asyncio.wait_for(child.communicate(), timeout=43)
+            finally:
+                if child.returncode is None:
+                    child.kill()
+                    await child.wait()
+            assert child.returncode == 0 and b"Autonomous task approved and completed" in output, output.decode()
+            assert b"ERROR:" not in output, output.decode()
+            assert (tmp_path / "tool_workspace/note.md").read_text() == "hello"
+            task, = await request("list")
+            assert task["state"] == "completed"
+        finally:
+            await agent.close()
+            if service.returncode is None:
+                service.terminate()
+            await asyncio.wait_for(service.wait(), 10)
+    asyncio.run(exercise())

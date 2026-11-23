@@ -26,10 +26,16 @@ Console 可以用 `/identity` 確認身分，用 `/memory_status` 查看可用�
 
 開啟「連續」可用日語對話，說話時可打斷朗讀。使用「日語錄音」可逐次送出語音。桌面聊天會沿用同一使用者的文字和語音記憶。[語音與授權](docs/voice.md) · [開發工具與人工批准](docs/tool-gateway.md) · [效能與測試](docs/desktop-performance.md)
 
+## 自主任務
+
+獨立的 Python 排程服務可在關閉桌寵後繼續研究、監測及執行已授權的開發工作。桌面聊天框可輸入 `/task help`，終端機可用 `.venv/bin/angela-agent list` 查看任務。例如，輸入 `/task create "追蹤發版條件" --watch release.md --until-text READY --every 300 --runs 24` 可定期檢查授權工作區中的文件。符合條件時，Angela 會主動報告結果。[設定服務、批准、研究筆記與恢復](docs/autonomous-agent.md)
+
 ## 專案結構
 
 | 位置 | 職責 |
 | --- | --- |
+| `services/orchestrator/` | 持久化目標、計畫、排程、條件喚醒、派工與結果驗證。 |
+| `services/workers/`、`services/proactive/` | 分工研究、程式與監測，保存研究證據、變更和工作偏好。 |
 | `apps/desktop/` | Godot 場景、角色控制、聊天氣泡與工具核准介面。 |
 | `services/core/` | `agent.py` 服務桌面連線，`adapters/` 連接各平台，`chatbot/` 處理對話、回覆與送達。 |
 | `services/desktop_bridge/`、`infra/kwin/` | KDE Wayland 自主移動、KWin 腳本及可匯入的視窗規則。 |

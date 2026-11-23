@@ -13,6 +13,8 @@ class ApprovalRequest:
     request_id: str
     command: Command
     expires_at: float
+    task_id: str = ""
+    execution_id: str = ""
 
 
 class ApprovalManager:

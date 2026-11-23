@@ -17,6 +17,8 @@ var _approvals: Array[Dictionary] = []
 var _history := PackedStringArray()
 var _append_to_reply := false
 var _walk_requested := false
+var _agent_activities := {}
+var _chat_state := "idle"
 
 
 func _ready() -> void:
@@ -99,6 +101,8 @@ func _on_availability(available: bool) -> void:
 		_approval.hide()
 		_append_to_reply = false
 		_walk_requested = false
+		_agent_activities.clear()
+		_chat_state = "idle"
 		$Avatar.reset_activity()
 		_refresh_motion()
 
@@ -115,9 +119,19 @@ func _on_event(kind: String, data: Dictionary) -> void:
 				_refresh_motion()
 				return
 			$Avatar.handle_event(kind, data)
+			if action == "idle" and _chat_state == "idle" and not _agent_activities.is_empty():
+				_apply_agent_activity()
 		"avatar.state", "avatar.emotion", "speech.start", "speech.end":
+			if kind == "avatar.state":
+				_chat_state = data.get("state", "idle")
 			$Avatar.handle_event(kind, data)
+			if _chat_state == "idle" and not _agent_activities.is_empty():
+				_apply_agent_activity()
 			_refresh_motion()
+		"agent.idle", "agent.planning", "agent.researching", "agent.working", "agent.awaiting_approval", "agent.task_completed", "agent.task_failed":
+			_on_agent_event(kind, data)
+		"agent.control_result":
+			_show_feedback(data.get("message", ""))
 		"tool.approval_requested":
 			_queue_approval(data)
 		"tool.result":
@@ -153,6 +167,8 @@ func _show_approval() -> void:
 	_approval.dialog_text = ""
 	var details: TextEdit = _approval.get_node("Details")
 	details.text = "%s　%s\n%s" % [request.get("level", "L2"), request.name, JSON.stringify(request.argv, "  ")]
+	if request.has("task_id"):
+		details.text = "自主任務 %s\n%s" % [request.task_id, details.text]
 	details.scroll_vertical = 0
 	_approval.popup_centered()
 
@@ -161,9 +177,52 @@ func _resolve_approval(approved: bool) -> void:
 	if _approvals.is_empty():
 		return
 	var request: Dictionary = _approvals.pop_front()
-	_client.send_event("tool.approval", {"request_id": request.request_id, "approved": approved})
+	if request.has("task_id"):
+		_client.send_event("agent.approval", {"task_id": request.task_id, "execution_id": request.execution_id,
+			"request_id": request.request_id, "approved": approved})
+	else:
+		_client.send_event("tool.approval", {"request_id": request.request_id, "approved": approved})
 	call_deferred("_show_approval")
 	_refresh_motion()
+
+
+func _on_agent_event(kind: String, data: Dictionary) -> void:
+	var task_id: String = data.get("task_id", "")
+	if task_id.is_empty():
+		return
+	var activity: String = {"agent.planning":"thinking", "agent.researching":"thinking", "agent.working":"working"}.get(kind, "")
+	if activity.is_empty():
+		_agent_activities.erase(task_id)
+	else:
+		_agent_activities[task_id] = activity
+	if kind == "agent.awaiting_approval" and data.get("preview") is Dictionary:
+		var preview: Dictionary = data.preview.duplicate()
+		preview["task_id"] = task_id
+		preview["execution_id"] = data.execution_id
+		_queue_approval(preview)
+	else:
+		var showing: bool = not _approvals.is_empty() and _approvals[0].get("task_id") == task_id
+		_approvals.assign(_approvals.filter(func(item): return item.get("task_id") != task_id))
+		if showing:
+			_approval.hide()
+			call_deferred("_show_approval")
+	if data.get("notify", false):
+		_show_feedback("任務 %s　%s" % [task_id.left(8), data.get("message", "")])
+	if _chat_state == "idle":
+		_apply_agent_activity()
+	_refresh_motion()
+	var sequence := int(data.get("sequence", 0))
+	if sequence > 0:
+		_client.send_event("agent.ack", {"sequence": sequence})
+
+
+func _apply_agent_activity() -> void:
+	var activity := "idle"
+	if _agent_activities.values().has("working"):
+		activity = "working"
+	elif not _agent_activities.is_empty():
+		activity = "thinking"
+	$Avatar.handle_event("avatar.state", {"state": activity})
 
 
 func _refresh_motion() -> void:

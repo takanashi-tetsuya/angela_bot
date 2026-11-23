@@ -1,5 +1,6 @@
 """Run validated tool descriptions with bounded output and a scrubbed environment."""
 from dataclasses import dataclass
+from contextlib import suppress
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ from time import monotonic
 from uuid import uuid4
 
 from .documentation_urls import documentation_url
+from .issue_urls import public_issue_path
 from .policy_engine import Command
 from .sandbox_manager import PODMAN, invocation, podman_environment
 from .workspace import Workspace
@@ -84,17 +86,22 @@ def _fetch(url: str) -> Outcome:
                 env={"PATH": os.defpath, "LC_ALL": "C.UTF-8"}, cwd="/", seconds=12, include_stderr=False)
 
 
-def execute(command: Command, workspace: Workspace) -> Outcome:
+def execute(command: Command, workspace: Workspace, *, read_limit: int = MAX_OUTPUT) -> Outcome:
     if command.name == "read_file":
         data = workspace.read(command.argv[1])
-        if len(data) > MAX_OUTPUT:
-            data = data[:MAX_OUTPUT - 24] + "\n[truncated]"
+        if len(data) > read_limit:
+            data = data[:read_limit - 24] + "\n[truncated]"
         return Outcome(data, 0)
     if command.name == "write_file":
         workspace.write(command.argv[1], command.argv[2], command.revision)
         return Outcome(f"Saved {command.argv[1]}", 0)
     if command.name == "fetch_url":
         return _fetch(command.argv[1])
+    if command.name == "fetch_issue":
+        url = command.argv[1]
+        public_issue_path(url)
+        return _run((sys.executable, "-I", "-m", "services.tool_gateway.network_fetch", "--issue", url),
+                    env={"PATH": os.defpath, "LC_ALL": "C.UTF-8"}, cwd="/", seconds=12, include_stderr=False)
 
     if command.sandbox == "local":
         from .codex_guard import sandbox_argv
@@ -116,9 +123,15 @@ def execute(command: Command, workspace: Workspace) -> Outcome:
     with tempfile.TemporaryDirectory(prefix="angela-version-") as workdir:
         codex = codex_binary(Path(workdir))
     process = invocation(command, container_name=container, codex=codex)
-    result = _run(process.argv, env=env, cwd="/", seconds=process.timeout, input_data=payload)
-    if result.exit_code in (122, 124):
+    completed = False
+    try:
+        result = _run(process.argv, env=env, cwd="/", seconds=process.timeout, input_data=payload)
+        completed = result.exit_code not in (122, 124)
+        return result
+    finally:
         # The Podman monitor also enforces an independent lifetime if the service is interrupted.
-        subprocess.run([PODMAN, "rm", "--force", "--ignore", container], env=env, cwd="/",
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
-    return result
+        if not completed:
+            with suppress(OSError, subprocess.TimeoutExpired):
+                subprocess.run([PODMAN, "rm", "--force", "--ignore", container], env=env, cwd="/",
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=5)

@@ -13,6 +13,8 @@ MAX_FRAME = 64 * 1024
 
 
 class GatewayClient:
+    _service_args = ("-m", "services.tool_gateway.server")
+
     def __init__(self):
         self._process = None
         self._closed = False
@@ -30,7 +32,7 @@ class GatewayClient:
                     if key in os.environ:
                         env[key] = os.environ[key]
                 self._process = subprocess.Popen(
-                    [sys.executable, "-I", "-m", "services.tool_gateway.server"],
+                    [sys.executable, "-I", *self._service_args],
                     env=env, cwd="/", stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL, bufsize=0, close_fds=True,
                 )

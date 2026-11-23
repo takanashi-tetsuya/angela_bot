@@ -41,3 +41,13 @@ podman pull docker.io/library/python@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d
 podman build --network=none --pull=never -t localhost/angela-tool-sandbox:m4 -f infra/sandbox/Containerfile infra/sandbox
 ANGELA_TEST_CODEX=1 ANGELA_TEST_PODMAN=1 .venv/bin/python -m pytest tests/security tests/integration/test_gateway_service.py
 ```
+
+## 自主任務的授權與回執
+
+每個任務有自己的有效期限和具名工具參數。父服務透過獨立的操作員管道登記範圍或送出使用者決定。工作管道在啟動時即綁定單一任務，能執行已授權操作並讀取該任務的回執。模型和子代理只取得該步所需的資料。相同 Unix 帳號的服務和已安裝的 Python 插件屬於受信任程式。[任務管道](../services/tool_gateway/task_client.py) · [權限實作](../services/tool_gateway/task_execution.py)
+
+一次性 L2 核准會顯示檔案完整內容與版本，或完整的官方文件及公開 GitHub Issue 網址。若在建立任務時明確授予持續唯讀權限，Gateway 可在期限內重查同一個公開來源。GitHub 查詢只向官方 API 匿名取得該議題的標題、狀態、更新時間、留言數、編號及網址。暫停會撤回畫面上的核准憑證，恢復後需要新的預覽。撤銷永久終止該任務授權。[GitHub Issue 讀取接口](https://docs.github.com/en/rest/issues/issues#get-an-issue)
+
+任務的檔案觀測讀取完整 UTF-8 內容，單檔上限為 8 KiB。超過上限會回報錯誤，因此檔尾變更也能反映於條件比對和證據摘要。
+
+執行帳本位於 `$ANGELA_HOME/data/tool_gateway/receipts.sqlite`。Gateway 在動作開始前將唯一執行 ID 寫入帳本。相同 ID 與參數的重送可讀回已完成結果；跨任務或參數不符的重送會被拒絕。若程序在外部動作開始後、回執寫入前遭中斷，執行結果標記為不確定，須先由使用者核對實際檔案與日誌。已開始的受限操作與同一任務的撤銷依序處理。操作員可以透過 `TaskGatewayAdmin.inspect(task_id, execution_id)` 查閱到期或撤銷後的回執。[執行帳本](../services/tool_gateway/task_ledger.py) · [跨任務與中斷測試](../tests/security/test_task_gateway.py)

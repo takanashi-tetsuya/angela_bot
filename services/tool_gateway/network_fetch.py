@@ -1,6 +1,8 @@
 """One approved read-only HTTPS request; its parent enforces the process deadline."""
 from http.client import HTTPException, HTTPSConnection
 import ipaddress
+import json
+import signal
 import socket
 import ssl
 import sys
@@ -9,6 +11,7 @@ from urllib.parse import urlsplit
 from lxml import etree, html
 
 from .documentation_urls import documentation_url
+from .issue_urls import public_issue_path
 
 
 class _PublicTLS(HTTPSConnection):
@@ -68,10 +71,36 @@ def fetch(url: str) -> tuple[int, bytes]:
         connection.close()
 
 
-if __name__ == "__main__":
+def fetch_issue(url: str) -> tuple[int, bytes]:
+    path = public_issue_path(url)
+    connection = _PublicTLS("api.github.com", timeout=4, context=ssl.create_default_context())
     try:
-        code, data = fetch(sys.argv[1])
-    except (OSError, ValueError, HTTPException, etree.ParserError):
+        connection.request("GET", path, headers={"Accept": "application/vnd.github+json",
+                           "User-Agent": "Angela-issue-monitor", "Connection": "close"})
+        response = connection.getresponse()
+        if response.status != 200:
+            return 1, f"Public GitHub issue HTTP response {response.status}".encode()
+        data = response.read(128 * 1024 + 1)
+        if len(data) > 128 * 1024:
+            raise ValueError("Issue metadata exceeded the response limit")
+        issue = json.loads(data)
+        if ("pull_request" in issue or issue.get("state") not in ("open", "closed")
+                or issue.get("number") != int(path.rsplit("/", 1)[1])
+                or not isinstance(issue.get("html_url"), str) or issue["html_url"].lower() != url.lower()):
+            raise ValueError("Expected metadata for this exact issue")
+        metadata = {key: issue[key] for key in ("number", "state", "updated_at", "comments", "html_url")}
+        metadata["title"] = str(issue["title"])[:256]
+        return 0, json.dumps(metadata, ensure_ascii=False, sort_keys=True).encode()
+    finally:
+        connection.close()
+
+
+if __name__ == "__main__":
+    # Keep the absolute bound even if the Gateway parent dies mid-read.
+    signal.alarm(12)
+    try:
+        code, data = fetch_issue(sys.argv[2]) if sys.argv[1:2] == ["--issue"] else fetch(sys.argv[1])
+    except (OSError, KeyError, IndexError, TypeError, ValueError, HTTPException, etree.ParserError):
         code, data = 1, b"HTTPS endpoint unavailable"
     sys.stdout.buffer.write(data)
     sys.exit(code)

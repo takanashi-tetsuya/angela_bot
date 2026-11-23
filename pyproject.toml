@@ -33,6 +33,7 @@ adapters = [
 angela-bot = "services.core.chatbot.__main__:main"
 angela-console = "services.core.chatbot.console:main"
 angela-tool-gateway = "services.tool_gateway.server:serve_stdio"
+angela-agent = "services.orchestrator.__main__:main"
 angela-core = "services.core.agent:main"
 angela-desktop = "apps.desktop.launcher:main"
 sennmem = "packages.plugins.memory.__main__:main"
@@ -57,6 +58,7 @@ namespaces = false
 ]
 "packages.protocol" = ["*.schema.json"]
 "services.tool_gateway" = ["policies/*.yaml"]
+"services.orchestrator" = ["*.service.in"]
 "services.desktop_bridge" = ["kwin/*.js"]
 "packages.plugins.memory" = [
     "README.md", "config/*.example.toml", "config/answer_growth.toml", "config/l1_seed_terms_v3.toml",

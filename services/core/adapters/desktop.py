@@ -39,6 +39,11 @@ class DesktopChat:
         self._lock = asyncio.Lock()
         self._identity = PlatformIdentity("desktop", "local")
 
+    async def task_presentation_context(self) -> dict:
+        from services.orchestrator.context_builder import presentation_context
+
+        return await presentation_context(self._runtime, self._identity, self._identity.key + ":session:default")
+
     async def handle(self, text: str, bus: EventBus, state: StateManager) -> None:
         async def send(reply: str) -> None:
             if state.speaking:
