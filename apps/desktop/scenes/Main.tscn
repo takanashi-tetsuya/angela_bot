@@ -36,10 +36,10 @@ anchor_right = 0.8
 anchor_bottom = 1.0
 offset_bottom = -212.0
 mouse_default_cursor_shape = 6
-tooltip_text = "拖曳移動 Angela"
 script = ExtResource("6")
 
 [node name="ChatBubble" parent="." instance=ExtResource("3")]
+visible = false
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0

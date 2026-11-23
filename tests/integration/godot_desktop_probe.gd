@@ -29,6 +29,41 @@ func _initialize() -> void:
 	deadline = Time.get_ticks_msec() + 10000
 
 
+func _button(pos: Vector2, down: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.position = pos
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+	event.pressed = down
+	root.push_input(event, true)
+
+
+func _pointer_controls() -> void:
+	var bubble: Control = main.get_node("ChatBubble")
+	var handle: Control = main.get_node("DragHandle")
+	var pos := handle.get_global_rect().get_center()
+	assert(not bubble.visible)
+	_button(pos, true)
+	var motion := InputEventMouseMotion.new()
+	motion.position = pos + Vector2(14, 0)
+	motion.relative = Vector2(14, 0)
+	motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+	root.push_input(motion, true)
+	_button(pos, false)
+	assert(not bubble.visible)
+	_button(pos, true)
+	_button(pos, false)
+	assert(bubble.visible)
+	var escape := InputEventKey.new()
+	escape.keycode = KEY_ESCAPE
+	escape.pressed = true
+	root.push_input(escape, true)
+	assert(not bubble.visible)
+	_button(pos, true)
+	_button(pos, false)
+	assert(bubble.visible)
+
+
 func _process(_delta: float) -> bool:
 	if Time.get_ticks_msec() > deadline:
 		push_error("Timed out in desktop probe phase %d" % phase)
@@ -40,6 +75,7 @@ func _process(_delta: float) -> bool:
 	match phase:
 		0:
 			if layout.get_node("Composer/Input").editable:
+				_pointer_controls()
 				layout.get_node("Composer/Input").text_submitted.emit("你好 Angela")
 				phase = 1
 		1:

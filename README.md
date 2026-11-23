@@ -12,7 +12,7 @@ Angela 可透過 Godot 桌寵、本機 console 或聊天平台交談。三種入
 .venv/bin/angela-bot
 ```
 
-在 KDE Wayland 桌面，按住角色以滑鼠拖曳，在下方對話框輸入訊息。工具選單可讀取授權檔案、執行沙盒測試及預覽寫檔操作，也可輸入 `/dev 執行測試 test_math.py`。工作副本預設載入 `local_assets/Angela-Balzac.vrm`，其他安裝使用內建的 3D 佔位角色。可用 `--avatar /path/to/model.vrm` 指定自帶資源的人形 VRM 1.0 或 GLB。私人模型只在本機載入。
+在 KDE Wayland 桌面，Angela 預設只顯示角色。單擊角色即可打開下方對話框，再點一次或按 Esc 可收起。按住角色並移動滑鼠可拖曳桌寵。工具選單可讀取授權檔案、執行沙盒測試及預覽寫檔操作，也可輸入 `/dev 執行測試 test_math.py`。工作副本預設載入 `local_assets/Angela-Balzac.vrm`，其他安裝使用內建的 3D 佔位角色。可用 `--avatar /path/to/model.vrm` 指定自帶資源的人形 VRM 1.0 或 GLB。私人模型只在本機載入。
 
 ```bash
 .venv/bin/angela-desktop --standalone --action walk --emotion happy

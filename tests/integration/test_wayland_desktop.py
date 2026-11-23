@@ -41,6 +41,22 @@ OBSERVER = """workspace.windowAdded.connect(w => {
 });"""
 
 
+def wayland_environment(work):
+    env = {
+        "PATH": os.defpath,
+        "LANG": "C.UTF-8",
+        "PYTHON": sys.executable,
+        "QT_QUICK_BACKEND": "software",
+        "XDG_SESSION_TYPE": "wayland",
+        "QT_LOGGING_RULES": "js.debug=true",
+    }
+    for key, name in (("HOME", "home"), ("XDG_RUNTIME_DIR", "runtime"), ("XDG_CONFIG_HOME", "config"),
+                      ("XDG_CACHE_HOME", "cache"), ("XDG_DATA_HOME", "data"), ("XDG_STATE_HOME", "state")):
+        (work / name).mkdir(mode=0o700)
+        env[key] = str(work / name)
+    return env
+
+
 @pytest.mark.skipif(os.getenv("ANGELA_TEST_KWIN") != "1", reason="Set ANGELA_TEST_KWIN=1 to run virtual KWin")
 def test_native_wayland_desktop():
     engine = find_godot(os.getenv("GODOT_BIN"))
@@ -50,19 +66,8 @@ def test_native_wayland_desktop():
 
     with TemporaryDirectory(prefix="angela-wayland-") as directory:
         work = Path(directory)
-        env = {
-            "PATH": os.defpath,
-            "LANG": "C.UTF-8",
-            "PYTHON": sys.executable,
-            "GODOT": str(materialize_wayland_engine(engine, work)),
-            "QT_QUICK_BACKEND": "software",
-            "XDG_SESSION_TYPE": "wayland",
-            "QT_LOGGING_RULES": "js.debug=true",
-        }
-        for key, name in (("HOME", "home"), ("XDG_RUNTIME_DIR", "runtime"), ("XDG_CONFIG_HOME", "config"),
-                          ("XDG_CACHE_HOME", "cache"), ("XDG_DATA_HOME", "data"), ("XDG_STATE_HOME", "state")):
-            (work / name).mkdir(mode=0o700)
-            env[key] = str(work / name)
+        env = wayland_environment(work)
+        env["GODOT"] = str(materialize_wayland_engine(engine, work))
 
         version = subprocess.check_output([env["GODOT"], "--version"], env=env, text=True)
         assert version.startswith("4.7.2."), version
@@ -110,3 +115,54 @@ def test_native_wayland_desktop():
         assert sample["borderless"] and sample["transparent"], sample
         assert sample["avatar_corner_alpha"] == sample["window_corner_alpha"] == 0, sample
         assert sample["placeholder"].endswith("/placeholder/observatory.glb") and sample["opaque_samples"] > 50, sample
+
+
+@pytest.mark.skipif(os.getenv("ANGELA_TEST_KWIN") != "1", reason="Set ANGELA_TEST_KWIN=1 to run virtual KWin")
+def test_launcher_window_has_no_compositor_frame_without_user_rules(tmp_path):
+    engine = find_godot(os.getenv("GODOT_BIN"))
+    assert engine, "Set GODOT_BIN to the Godot 4.7.2 executable"
+    env = wayland_environment(tmp_path)
+    env.update(PYTHONPATH=str(ROOT), ANGELA_HOME=env["HOME"], GODOT_BIN=engine, LIBGL_ALWAYS_SOFTWARE="1")
+    (tmp_path / "observe.js").write_text("""
+const timer = new QTimer();
+timer.interval = 100;
+let last = "", repeats = 0;
+function rect(r) { return [r.x, r.y, r.width, r.height]; }
+timer.timeout.connect(() => {
+    const w = workspace.windowList().find(w => w.normalWindow && w.managed && !w.hidden && !w.minimized &&
+        String(w.resourceClass) === "org.angela.Desktop" && String(w.resourceName) === "org.angela.Desktop");
+    if (!w || w.clientGeometry.width <= 0 || w.clientGeometry.height <= 0) return;
+    const sample = JSON.stringify({borderless: w.noBorder, frame: rect(w.frameGeometry), client: rect(w.clientGeometry)});
+    repeats = sample === last ? repeats + 1 : 1;
+    last = sample;
+    if (repeats === 3) {
+        print("ANGELA_LAUNCHER_FRAME " + sample);
+        timer.stop();
+    }
+});
+timer.start();
+""")
+    session = tmp_path / "session.sh"
+    session.write_text("""#!/bin/sh
+set -eu
+test -z "${DISPLAY-}"
+test "$WAYLAND_DISPLAY" = wayland-angela-test
+script_id=$(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$PWD/observe.js" angela-border-check)
+qdbus6 org.kde.KWin "/Scripting/Script$script_id" org.kde.kwin.Script.run
+"$PYTHON" -m apps.desktop.launcher --standalone --quit-after 30
+touch finished
+""")
+    session.chmod(0o700)
+    run = subprocess.run(
+        ["timeout", "--kill-after=3", "40", "dbus-run-session", "--", "kwin_wayland", "--virtual",
+         "--no-global-shortcuts", "--no-lockscreen", "--no-kactivities", "--socket", "wayland-angela-test",
+         "--exit-with-session", session], cwd=tmp_path, env=env, capture_output=True, text=True,
+    )
+    log = run.stdout + run.stderr
+    assert run.returncode == 0 and (tmp_path / "finished").exists(), log[-4000:]
+    event = re.search(r"ANGELA_LAUNCHER_FRAME (\{[^\n}]*\})", log)
+    assert event, log[-4000:]
+    window = json.loads(event[1])
+    # noBorder tracks a KWin decoration override. A client-decorated surface
+    # can have no decoration while that flag is false.
+    assert window["frame"] == pytest.approx(window["client"], abs=0.01), window

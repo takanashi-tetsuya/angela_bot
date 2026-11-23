@@ -27,9 +27,12 @@ func _process(_delta: float) -> bool:
 	var input: LineEdit = main.get_node("ChatBubble/Layout/Composer/Input")
 	var dialog: ConfirmationDialog = main.get_node("ApprovalDialog")
 	if not submitted and input.editable:
+		main.get_node("DragHandle").clicked.emit()
 		submitted = true
 		input.text_submitted.emit("/task create 更新便條 --write note.md hello")
+		main.get_node("DragHandle").clicked.emit()
 	elif not approved and dialog.visible:
+		assert(not main.get_node("ChatBubble").visible)
 		var text: String = dialog.get_node("Details").text
 		if not ("自主任務" in text and "note.md" in text and "hello" in text):
 			push_error("Missing task-bound approval details")

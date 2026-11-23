@@ -6,7 +6,7 @@ const RESULT_LABELS := {"ok": "已完成", "denied": "已拒絕", "error": "操�
 const MAX_HISTORY_ENTRIES := 32
 
 @onready var _client = $EventClient
-@onready var _input: LineEdit = $ChatBubble/Layout/Composer/Input
+@onready var _composer: LineEdit = $ChatBubble/Layout/Composer/Input
 @onready var _send: Button = $ChatBubble/Layout/Composer/Send
 @onready var _tools: MenuButton = $ChatBubble/Layout/Header/Tools
 @onready var _message: RichTextLabel = $ChatBubble/Layout/Message
@@ -22,6 +22,7 @@ var _chat_state := "idle"
 
 
 func _ready() -> void:
+	$DragHandle.clicked.connect(func(): $ChatBubble.visible = not $ChatBubble.visible)
 	var voice = $ChatBubble/Layout/VoiceControls
 	voice.setup(_client, $Avatar)
 	voice.transcribed.connect(func(text: String):
@@ -35,13 +36,13 @@ func _ready() -> void:
 	get_viewport().transparent_bg = true
 	$DesktopMotion.walking_changed.connect($Avatar.set_window_walking)
 	$Avatar.speaking_changed.connect(_refresh_motion)
-	_input.text_changed.connect(func(_text): _refresh_motion())
-	_input.focus_entered.connect(_refresh_motion)
-	_input.focus_exited.connect(_refresh_motion)
+	_composer.text_changed.connect(func(_text): _refresh_motion())
+	_composer.focus_entered.connect(_refresh_motion)
+	_composer.focus_exited.connect(_refresh_motion)
 	_client.received.connect(_on_event)
 	_client.availability_changed.connect(_on_availability)
-	_send.pressed.connect(func(): _send_chat(_input.text))
-	_input.text_submitted.connect(_send_chat)
+	_send.pressed.connect(func(): _send_chat(_composer.text))
+	_composer.text_submitted.connect(_send_chat)
 	for label: String in TOOL_LABELS:
 		_tools.get_popup().add_item(label)
 	_tools.get_popup().id_pressed.connect(_request_tool)
@@ -50,12 +51,20 @@ func _ready() -> void:
 	_approval.canceled.connect(_resolve_approval.bind(false))
 
 
+func _input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel") and $ChatBubble.visible:
+		if _approval.visible or $ToolArguments.visible or _tools.get_popup().visible:
+			return
+		$ChatBubble.hide()
+		get_viewport().set_input_as_handled()
+
+
 func _send_chat(text: String) -> void:
 	var trimmed := text.strip_edges()
 	if trimmed.is_empty():
 		return
 	if _client.send_event("chat.send", {"text": trimmed}):
-		_input.clear()
+		_composer.clear()
 		_add_message("你　" + trimmed)
 		_append_to_reply = false
 
@@ -92,7 +101,7 @@ func _request_tool(index: int) -> void:
 
 func _on_availability(available: bool) -> void:
 	$ChatBubble/Layout/Header/Status.text = "已連線" if available else "離線"
-	_input.editable = available
+	_composer.editable = available
 	_send.disabled = not available
 	_tools.disabled = not available
 	if not available:
@@ -226,7 +235,7 @@ func _apply_agent_activity() -> void:
 
 
 func _refresh_motion() -> void:
-	var editing := _input.has_focus() and not _input.text.is_empty()
+	var editing := _composer.has_focus() and not _composer.text.is_empty()
 	var available: bool = _approvals.is_empty() and not editing and not $ToolArguments.visible
 	var idle: bool = $Avatar.state == "idle" and not $Avatar.face.speaking
 	$DesktopMotion.autonomous_enabled = idle

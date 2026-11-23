@@ -10,6 +10,14 @@ func _measure() -> void:
 	root.add_child(main)
 	for frame in 24:
 		await RenderingServer.frame_post_draw
+	var window_image := root.get_texture().get_image()
+	# Probe where the composer and voice controls would be painted if the panel were open.
+	for y in range(3 * window_image.get_height() / 4, window_image.get_height(), 4):
+		for x in range(0, window_image.get_width(), 4):
+			if window_image.get_pixel(x, y).a > 0:
+				push_error("The closed chat panel still paints into the transparent window.")
+				quit(1)
+				return
 	var view: SubViewport = main.get_node("Avatar/World")
 	var avatar := view.get_texture().get_image()
 	var opaque := 0
@@ -26,7 +34,7 @@ func _measure() -> void:
 		"placeholder": main.get_node("Avatar").model_path,
 		"transparent": root.transparent,
 		"borderless": root.borderless,
-		"window_corner_alpha": root.get_texture().get_image().get_pixel(0, 0).a,
+		"window_corner_alpha": window_image.get_pixel(0, 0).a,
 		"avatar_corner_alpha": avatar.get_pixel(0, 0).a,
 		"opaque_samples": opaque,
 	}))

@@ -19,6 +19,7 @@ func _listen() -> void:
 	var client = main.get_node("EventClient")
 	if not client.authenticated:
 		await client.availability_changed
+	main.get_node("DragHandle").clicked.emit()
 	var input: LineEdit = main.get_node("ChatBubble/Layout/Composer/Input")
 	input.text = "/action walk"
 	input.text_submitted.emit(input.text)

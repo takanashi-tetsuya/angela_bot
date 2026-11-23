@@ -92,6 +92,8 @@ async def launch(executable: str, options: argparse.Namespace) -> int:
             args.append("--headless")
         elif sys.platform.startswith("linux"):
             env.pop("DISPLAY", None)
+            # Negotiate the borderless surface directly with KWin from the first frame.
+            env["GODOT_WAYLAND_DISABLE_LIBDECOR"] = "1"
             args.extend(["--display-driver", "wayland"])
             executable = str(materialize_wayland_engine(executable, project))
         if options.quit_after:

@@ -10,9 +10,11 @@
 
 ## 視窗與拖曳
 
-在 KDE「系統設定 → 視窗管理 → 視窗規則」匯入專案的 `infra/kwin/angela.kwinrule`，按「套用」，再開啟桌寵。wheel 安裝的規則位於 Python 安裝前綴下的 `share/angela/kwin/`。規則將 Angela 放在邏輯座標 (48, 64)，設為置頂並從工作列隱藏。初始位置可按桌面配置修改。手動拖曳時按住角色區中央，移到目標位置再放開。輸入、傳送和核准各有自己的點擊區。
+桌寵以透明、無系統標題列的視窗啟動，聊天區預設收起。單擊角色可開關聊天，按 Esc 也可收起。需要批准的操作仍會顯示獨立的核准對話框。啟動器對 Godot 設定 `GODOT_WAYLAND_DISABLE_LIBDECOR=1`，讓它直接與 KWin 協商視窗裝飾。這項設定只作用於本次啟動的 Godot 程序。[Godot Wayland 的 libdecor 行為](https://github.com/godotengine/godot/issues/125570)
 
-Godot 將按鍵事件交給 `Window.start_drag()`，KWin 依該次按鍵的 Wayland serial 接手移動。頂層視窗無法透過 Godot 的 Wayland 座標 setter 自行選擇全域位置。視窗規則的匯入由使用者在自己的桌面上執行。[Godot 4.7.2 Wayland 實作](https://github.com/godotengine/godot/blob/4.7.2-stable/platform/linuxbsd/wayland/display_server_wayland.cpp#L1057)
+若要設定初始位置、置頂與工作列行為，可在 KDE「系統設定 → 視窗管理 → 視窗規則」匯入專案的 `infra/kwin/angela.kwinrule`，按「套用」，再開啟桌寵。wheel 安裝的規則位於 Python 安裝前綴下的 `share/angela/kwin/`。規則將 Angela 放在邏輯座標 (48, 64)，設為置頂並從工作列隱藏。初始位置可按桌面配置修改。手動拖曳時按住角色區中央，移到目標位置再放開。輸入、傳送和核准各有自己的點擊區。
+
+按住左鍵移動超過拖曳門檻時，Godot 呼叫 `Window.start_drag()`，KWin 依該次按鍵的 Wayland serial 接手移動。頂層視窗無法透過 Godot 的 Wayland 座標 setter 自行選擇全域位置。視窗規則的匯入由使用者在自己的桌面上執行。[Godot 4.7.2 Wayland 實作](https://github.com/godotengine/godot/blob/4.7.2-stable/platform/linuxbsd/wayland/display_server_wayland.cpp#L1057)
 
 Godot 會先提交空白的 Wayland surface，再發佈 app_id。啟動器在私人暫存目錄為引擎建立固定名稱 `org.angela.Desktop`，讓 KWin 首次設定視窗時便能辨識它。規則比對完整的程式名稱與 app_id 組合，並限定普通視窗。直接以系統的 `godot` 執行專案時，仍可預覽角色，完整的視窗規則需透過 `angela-desktop` 啟動。[KWin 的初始規則處理](https://github.com/KDE/kwin/blob/v6.7.5/src/xdgshellwindow.cpp#L1335) · [Godot 的原生 app_id](https://github.com/godotengine/godot/blob/4.7.2-stable/platform/linuxbsd/wayland/display_server_wayland.cpp#L83)
 

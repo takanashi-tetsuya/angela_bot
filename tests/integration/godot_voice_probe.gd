@@ -18,6 +18,7 @@ func _initialize() -> void:
 
 
 func _wire() -> void:
+	main.get_node("DragHandle").clicked.emit()
 	controls = main.find_child("VoiceControls", true, false)
 	controls.transcribed.connect(func(text): transcripts += 1; print("VOICE TRANSCRIPT ", text))
 	controls.feedback.connect(func(message): print("VOICE FEEDBACK ", message))
