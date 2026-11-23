@@ -54,7 +54,7 @@ namespaces = false
 [tool.setuptools.package-data]
 "services.core.chatbot" = ["config/*.toml", "prompts/*.toml"]
 "apps.desktop" = [
-    "project.godot", "scenes/**/*", "scripts/**/*", "shaders/**/*", "addons/**/*", "assets/**/*",
+    "project.godot", "scenes/**/*", "scripts/**/*", "shaders/**/*", "addons/**/*", "assets/**/*", "native/*",
 ]
 "packages.protocol" = ["*.schema.json"]
 "services.tool_gateway" = ["policies/*.yaml"]

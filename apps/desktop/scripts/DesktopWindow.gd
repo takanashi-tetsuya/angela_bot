@@ -46,7 +46,7 @@ func _ready() -> void:
 	for label: String in TOOL_LABELS:
 		_tools.get_popup().add_item(label)
 	_tools.get_popup().id_pressed.connect(_request_tool)
-	$ChatBubble/Layout/Header/Close.pressed.connect(get_tree().quit)
+	$ChatBubble/Layout/Header/Close.pressed.connect($ChatBubble.hide)
 	_approval.confirmed.connect(_resolve_approval.bind(true))
 	_approval.canceled.connect(_resolve_approval.bind(false))
 

@@ -76,8 +76,18 @@ func _process(_delta: float) -> bool:
 		0:
 			if layout.get_node("Composer/Input").editable:
 				_pointer_controls()
-				layout.get_node("Composer/Input").text_submitted.emit("你好 Angela")
-				phase = 1
+				phase = 8 # Let the newly visible container lay out its buttons.
+		8:
+			var close_at: Vector2 = layout.get_node("Header/Close").get_global_rect().get_center()
+			_button(close_at, true)
+			_button(close_at, false)
+			assert(not main.get_node("ChatBubble").visible and avatar.is_visible_in_tree())
+			var reopen_at: Vector2 = main.get_node("DragHandle").get_global_rect().get_center()
+			_button(reopen_at, true)
+			_button(reopen_at, false)
+			assert(main.get_node("ChatBubble").visible)
+			layout.get_node("Composer/Input").text_submitted.emit("你好 Angela")
+			phase = 1
 		1:
 			if layout.get_node("Message").text == "你　你好 Angela\n\nAngela　你好，我們去散步。" and avatar.face.emotion == "happy":
 				if not avatar.face.speaking or avatar.motion.action != "speak":

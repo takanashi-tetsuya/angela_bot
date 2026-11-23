@@ -83,6 +83,9 @@ async def launch(executable: str, options: argparse.Namespace) -> int:
         for name in ("scenes", "scripts", "shaders", "addons", "assets"):
             if (source / name).is_dir():
                 shutil.copytree(source / name, project / name)
+        if sys.platform.startswith("linux") and not options.headless:
+            from .wayland_input import prepare_input_region
+            prepare_input_region(executable, project)
         base = ["--path", str(project)]
         result = await _run_godot(executable, [*base, "--headless", "--import"], env)
         if result:
@@ -94,6 +97,7 @@ async def launch(executable: str, options: argparse.Namespace) -> int:
             env.pop("DISPLAY", None)
             # Negotiate the borderless surface directly with KWin from the first frame.
             env["GODOT_WAYLAND_DISABLE_LIBDECOR"] = "1"
+            env["ANGELA_WAYLAND_INPUT_REQUIRED"] = "1"
             args.extend(["--display-driver", "wayland"])
             executable = str(materialize_wayland_engine(executable, project))
         if options.quit_after:
@@ -174,7 +178,7 @@ def main(argv=None) -> int:
         if version.split(".")[:4] != ["4", "7", "2", "stable"]:
             parser.exit(1, f"Angela requires Godot 4.7.2 stable, found {version}.\n")
         return asyncio.run(run())
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         parser.exit(1, f"{error}\n")
     except KeyboardInterrupt:
         return 130

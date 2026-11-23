@@ -122,7 +122,8 @@ def test_launcher_window_has_no_compositor_frame_without_user_rules(tmp_path):
     engine = find_godot(os.getenv("GODOT_BIN"))
     assert engine, "Set GODOT_BIN to the Godot 4.7.2 executable"
     env = wayland_environment(tmp_path)
-    env.update(PYTHONPATH=str(ROOT), ANGELA_HOME=env["HOME"], GODOT_BIN=engine, LIBGL_ALWAYS_SOFTWARE="1")
+    env.update(PYTHONPATH=str(ROOT), ANGELA_HOME=env["HOME"], GODOT_BIN=engine, LIBGL_ALWAYS_SOFTWARE="1",
+               ALPHA_PROBE=str(Path(__file__).with_name("godot_compositor_alpha.gd")))
     (tmp_path / "observe.js").write_text("""
 const timer = new QTimer();
 timer.interval = 100;
@@ -147,18 +148,34 @@ timer.start();
 set -eu
 test -z "${DISPLAY-}"
 test "$WAYLAND_DISPLAY" = wayland-angela-test
+screen=$(kscreen-doctor -j | "$PYTHON" -c 'import json,sys; print(json.load(sys.stdin)["outputs"][0]["name"])')
+kscreen-doctor "output.$screen.scale.1.25"
 script_id=$(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$PWD/observe.js" angela-border-check)
 qdbus6 org.kde.KWin "/Scripting/Script$script_id" org.kde.kwin.Script.run
-"$PYTHON" -m apps.desktop.launcher --standalone --quit-after 30
-touch finished
+"$PYTHON" -m apps.desktop.launcher --standalone &
+pet=$!
+trap 'kill "$pet" 2>/dev/null || true; wait "$pet" || true' EXIT
+until grep -q 'ANGELA_LAUNCHER_FRAME ' kwin.log; do kill -0 "$pet"; sleep 0.1; done
+# The mapped window may still show the engine's splash. Inspect the private
+# compositor's capture after the first avatar frame has actually appeared.
+for attempt in 1 2 3 4 5; do
+    spectacle -b -n -a -o "$PWD/pet.png"
+    if "$GODOT_BIN" --headless --path "$PWD" --script "$ALPHA_PROBE" -- "$PWD/pet.png"; then
+        touch finished
+        exit 0
+    fi
+    sleep 0.2
+done
+exit 1
 """)
     session.chmod(0o700)
-    run = subprocess.run(
-        ["timeout", "--kill-after=3", "40", "dbus-run-session", "--", "kwin_wayland", "--virtual",
-         "--no-global-shortcuts", "--no-lockscreen", "--no-kactivities", "--socket", "wayland-angela-test",
-         "--exit-with-session", session], cwd=tmp_path, env=env, capture_output=True, text=True,
-    )
-    log = run.stdout + run.stderr
+    with (tmp_path / "kwin.log").open("w") as output:
+        run = subprocess.run(
+            ["timeout", "--kill-after=3", "40", "dbus-run-session", "--", "kwin_wayland", "--virtual",
+             "--no-global-shortcuts", "--no-lockscreen", "--no-kactivities", "--socket", "wayland-angela-test",
+             "--exit-with-session", session], cwd=tmp_path, env=env, stdout=output, stderr=subprocess.STDOUT,
+        )
+    log = (tmp_path / "kwin.log").read_text(errors="replace")
     assert run.returncode == 0 and (tmp_path / "finished").exists(), log[-4000:]
     event = re.search(r"ANGELA_LAUNCHER_FRAME (\{[^\n}]*\})", log)
     assert event, log[-4000:]
@@ -166,3 +183,4 @@ touch finished
     # noBorder tracks a KWin decoration override. A client-decorated surface
     # can have no decoration while that flag is false.
     assert window["frame"] == pytest.approx(window["client"], abs=0.01), window
+    assert "ANGELA_ALPHA_OK" in log

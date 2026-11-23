@@ -10,7 +10,7 @@
 
 ## 視窗與拖曳
 
-桌寵以透明、無系統標題列的視窗啟動，聊天區預設收起。單擊角色可開關聊天，按 Esc 也可收起。需要批准的操作仍會顯示獨立的核准對話框。啟動器對 Godot 設定 `GODOT_WAYLAND_DISABLE_LIBDECOR=1`，讓它直接與 KWin 協商視窗裝飾。這項設定只作用於本次啟動的 Godot 程序。[Godot Wayland 的 libdecor 行為](https://github.com/godotengine/godot/issues/125570)
+桌寵以透明、無系統標題列的視窗啟動，聊天區預設收起。單擊角色可開關聊天，聊天框的 × 或 Esc 會收起對話並讓角色留在桌面。要結束桌寵，可在 Angela 視窗有焦點時按 KDE 的關閉視窗快捷鍵（預設 Alt+F4）。需要批准的操作仍會顯示獨立的核准對話框。啟動器對 Godot 設定 `GODOT_WAYLAND_DISABLE_LIBDECOR=1`，讓它直接與 KWin 協商視窗裝飾。這項設定只作用於本次啟動的 Godot 程序。[Godot Wayland 的 libdecor 行為](https://github.com/godotengine/godot/issues/125570)
 
 若要設定初始位置、置頂與工作列行為，可在 KDE「系統設定 → 視窗管理 → 視窗規則」匯入專案的 `infra/kwin/angela.kwinrule`，按「套用」，再開啟桌寵。wheel 安裝的規則位於 Python 安裝前綴下的 `share/angela/kwin/`。規則將 Angela 放在邏輯座標 (48, 64)，設為置頂並從工作列隱藏。初始位置可按桌面配置修改。手動拖曳時按住角色區中央，移到目標位置再放開。輸入、傳送和核准各有自己的點擊區。
 
@@ -38,20 +38,24 @@ Godot 會先提交空白的 Wayland surface，再發佈 app_id。啟動器在私
 
 ## 透明區滑鼠穿透
 
-Godot 4.7.2 的原生 Wayland 後端已可呈現透明像素。該版本的多邊形 `window_set_mouse_passthrough()` 仍是空實作，透明角落仍屬於矩形輸入區。現階段保留完整視窗的點擊、拖曳及對話操作。[Godot 4.7.2 對應原始碼](https://github.com/godotengine/godot/blob/4.7.2-stable/platform/linuxbsd/wayland/display_server_wayland.cpp#L996)
+每次繪製完成後，桌寵會讀取包含角色、聊天和嵌入式核准視窗的最終畫面。原生擴充依 alpha 找出可見區域，把各區段登記到 Angela 自己的 Wayland surface。KWin 會把其餘位置的點擊送給後方視窗；對話收起時，原本顯示輸入框的位置也可點穿。[輸入區擴充](../apps/desktop/native/wayland_region.cpp) · [Wayland 輸入區協定](https://wayland.freedesktop.org/docs/html/apa.html#protocol-spec-wl_surface-request-set_input_region)
 
-若後續需精確穿透，原生實作可在自己的 `wl_surface` 設定 `set_input_region`。區域應包含角色、聊天及核准元件，換算成 surface-local 邏輯座標，並與引擎的下一次 surface commit 同步。空區域會讓整個視窗穿透；傳入 null 會恢復整面接收輸入。Godot 已提供 Wayland display 和 surface handle，GDExtension 的同步與跨 DPI 更新仍需專門驗證。[Wayland 輸入區協定](https://wayland.freedesktop.org/docs/html/apa.html#protocol-spec-wl_surface-request-set_input_region) · [Godot 原生 handle](https://github.com/godotengine/godot/blob/4.7.2-stable/platform/linuxbsd/wayland/display_server_wayland.cpp#L923)
+Wayland 的輸入區採整數邏輯像素。分數縮放時，只有覆蓋範圍內所有畫素的 alpha 都大於零，該邏輯像素才會接收點擊。這會把角色最細、可見與透明混合的邊緣留給下方視窗。Godot 的內容延展至整張緩衝區，避免 125% 縮放時因寬度四捨五入畫出一條黑線。[畫面與縮放換算](../apps/desktop/scripts/WaylandInputRegion.gd)
+
+使用 `angela-desktop` 啟動 Linux 圖形版時，啟動器會在私人暫存目錄用 Godot 4.7.2 產生對應的 GDExtension 標頭，並使用本機 C++17 編譯器與 libwayland-client 建置擴充。Ubuntu 的建置依賴為 `g++` 與 `libwayland-dev`。[本機建置入口](../apps/desktop/wayland_input.py)
 
 ## 重跑驗收
 
 ```bash
 GODOT_BIN="$PWD/.venv/bin/godot" .venv/bin/python -m pytest tests/integration/test_godot_desktop.py tests/integration/test_desktop_websocket.py
-ANGELA_TEST_KWIN=1 GODOT_BIN="$PWD/.venv/bin/godot" .venv/bin/python -m pytest tests/integration/test_wayland_desktop.py tests/integration/test_kwin_motion.py
+ANGELA_TEST_KWIN=1 GODOT_BIN="$PWD/.venv/bin/godot" .venv/bin/python -m pytest tests/integration/test_wayland_desktop.py tests/integration/test_wayland_input_region.py tests/integration/test_kwin_motion.py
 ```
+
+穿透驗收在桌寵後方開啟另一個 Wayland 客戶程式，讓它記錄實際收到的點擊。測試於 100%、125% 與 200% 縮放點擊角色、輪廓內洞、聊天輸入欄，以及收起對話後原本的面板位置。125% 的合成截圖另逐邊檢查透明度。[點擊投遞測試](../tests/integration/test_wayland_input_region.py) · [合成截圖測試](../tests/integration/test_wayland_desktop.py)
 
 本機 KDE Wayland 工作階段有一個 2560 × 1600 的啟用輸出，縮放 125%。正式啟動器已在這個桌面以 Radeon 780M 顯示附件角色並正常結束。
 
-第二組測試需要 KWin、D-Bus、kscreen-doctor、qdbus6、軟體 OpenGL 及建立本機 socket 的權限，會建立獨立的虛擬顯示器和工作階段。在 KWin 6.7.5 的兩個虛擬輸出另外實測了附件模型的跨螢幕拖曳。測試滑鼠在角色上按下，Godot 發出帶該按鍵 serial 的 xdg_toplevel.move。移至第二個輸出後，KWin 回報縮放由 100% 改成 200%，同一視窗的渲染尺寸從 350 × 500 變為 700 × 1000，兩側透明角落的 alpha 均為 0。此項測試使用虛擬輸出和軟體渲染。實體顯示器的佈局、面板保留區及顯示卡驅動仍以本機桌面為準。
+第二組測試需要 KWin、D-Bus、kscreen-doctor、qdbus6、Spectacle、wayland-scanner、KDE Plasma 協定檔與 OpenGL 及建立本機 socket 的權限，會建立獨立的虛擬顯示器和工作階段。在 KWin 6.7.5 的兩個虛擬輸出另外實測了附件模型的跨螢幕拖曳。測試滑鼠在角色上按下，Godot 發出帶該按鍵 serial 的 xdg_toplevel.move。移至第二個輸出後，KWin 回報縮放由 100% 改成 200%，同一視窗的渲染尺寸從 350 × 500 變為 700 × 1000，兩側透明角落的 alpha 均為 0。此項測試使用虛擬輸出和軟體渲染。實體顯示器的佈局、面板保留區及顯示卡驅動仍以本機桌面為準。
 
 移動測試同時建立兩個有相同固定識別的原生 Angela 視窗。兩者初始皆在 (48, 64)，KWin 回報置頂、隱藏工作列與無邊框三項均生效。第一個視窗實際從聊天框送出 `/action walk` 給本機 Mock，分八步走到 (144, 64)，閒置 30 秒後自行走回。兩次行走均觸發角色的 walk 與 idle 動畫，第二個視窗維持原位。[可重跑的整合測試](../tests/integration/test_kwin_motion.py)
 

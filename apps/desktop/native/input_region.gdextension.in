@@ -1,0 +1,7 @@
+[configuration]
+entry_symbol = "angela_input_init"
+compatibility_minimum = "4.7.2"
+reloadable = false
+
+[libraries]
+linux = "res://addons/angela_input/input_region.so"

@@ -36,7 +36,7 @@ disabled = true
 
 [node name="Close" type="Button" parent="Layout/Header"]
 text = "×"
-tooltip_text = "關閉桌寵"
+tooltip_text = "收起對話框"
 
 [node name="Message" type="RichTextLabel" parent="Layout"]
 size_flags_vertical = 3

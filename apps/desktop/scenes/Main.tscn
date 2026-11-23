@@ -1,4 +1,4 @@
-[gd_scene load_steps=11 format=3]
+[gd_scene load_steps=12 format=3]
 
 [ext_resource type="Script" path="res://scripts/DesktopWindow.gd" id="1"]
 [ext_resource type="PackedScene" path="res://scenes/Avatar.tscn" id="2"]
@@ -10,6 +10,7 @@
 [ext_resource type="Script" path="res://scripts/DesktopMotion.gd" id="7"]
 
 [ext_resource type="Script" path="res://scripts/ToolArguments.gd" id="ToolArgs"]
+[ext_resource type="Script" path="res://scripts/WaylandInputRegion.gd" id="InputRegion"]
 
 [sub_resource type="SystemFont" id="DesktopFont"]
 font_names = PackedStringArray("Noto Sans CJK TC", "PingFang TC", "Microsoft JhengHei", "Noto Sans TC")
@@ -31,8 +32,7 @@ anchor_bottom = 1.0
 offset_bottom = -212.0
 
 [node name="DragHandle" type="Control" parent="."]
-anchor_left = 0.2
-anchor_right = 0.8
+anchor_right = 1.0
 anchor_bottom = 1.0
 offset_bottom = -212.0
 mouse_default_cursor_shape = 6
@@ -55,6 +55,9 @@ script = ExtResource("5")
 
 [node name="DesktopMotion" type="Node" parent="."]
 script = ExtResource("7")
+
+[node name="WaylandInputRegion" type="Node" parent="."]
+script = ExtResource("InputRegion")
 
 [node name="ToolArguments" type="ConfirmationDialog" parent="."]
 script = ExtResource("ToolArgs")

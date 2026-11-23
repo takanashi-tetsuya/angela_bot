@@ -11,6 +11,8 @@ import subprocess
 import tempfile
 from threading import Timer
 
+from apps.desktop.wayland_input import prepare_input_region
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -72,7 +74,10 @@ def main():
         env["ANGELA_PROFILE_SECONDS"] = str(options.seconds)
         if options.avatar:
             env["ANGELA_AVATAR_PATH"] = str(options.avatar.resolve(strict=True))
-        command = [str(options.godot.resolve(strict=True)), "--path", str(project)]
+        engine = options.godot.resolve(strict=True)
+        prepare_input_region(engine, project)
+        env["GODOT_WAYLAND_DISABLE_LIBDECOR"] = "1"
+        command = [str(engine), "--path", str(project)]
         subprocess.run([*command, "--headless", "--import"], env=env, check=True, stdout=subprocess.DEVNULL)
         samples = []
         device = None
