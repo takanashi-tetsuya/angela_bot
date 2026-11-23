@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, model_validator
 
@@ -30,6 +31,11 @@ class PlanPayload(BaseModel):
         return self
 
 
+class DesktopPlanPayload(PlanPayload):
+    emotion: Literal["neutral", "happy", "sad", "angry", "surprised", "confused"] | None = None
+    action: Literal["idle", "walk", "think", "speak", "work", "remind", "confused"] | None = None
+
+
 @dataclass(frozen=True)
 class SocialPlan:
     status: str
@@ -41,7 +47,8 @@ class SocialPlan:
     def metadata(self) -> dict:
         # Counts distinguish valid abstention from applied guidance. Never put
         # free model text or source identifiers in durable reply metadata.
-        return {"method": METHOD, "status": self.status,
+        cue = self.payload.model_dump(include={"emotion", "action"}, exclude_none=True) if self.payload else {}
+        return {"method": METHOD, "status": self.status, **({"presentation": cue} if cue else {}),
                 "has_guidance": bool(self.payload and (self.payload.hint or self.payload.relationship_update)),
                 "source_count": len(self.payload.refs) if self.payload else 0,
                 "omitted_sources": self.omitted_sources,

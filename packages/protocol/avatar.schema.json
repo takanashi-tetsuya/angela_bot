@@ -1,13 +1,32 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:angela:avatar",
-  "title": "Avatar state update",
-  "type": "object",
-  "minProperties": 1,
-  "additionalProperties": false,
-  "properties": {
-    "expression": {"enum": ["neutral", "happy", "thinking", "sad"]},
-    "animation": {"enum": ["idle", "talk", "wave"]},
-    "mouth_open": {"type": "number", "minimum": 0, "maximum": 1}
+  "title": "Desktop avatar state",
+  "oneOf": [
+    {"$ref": "#/$defs/activity"},
+    {"$ref": "#/$defs/legacy"}
+  ],
+  "$defs": {
+    "activity": {
+      "type": "object", "additionalProperties": false, "required": ["state"],
+      "properties": {"state": {"enum": ["idle", "thinking", "speaking", "working"]}}
+    },
+    "emotion": {
+      "type": "object", "additionalProperties": false, "required": ["emotion"],
+      "properties": {"emotion": {"enum": ["neutral", "happy", "sad", "angry", "surprised", "confused"]}}
+    },
+    "action": {
+      "type": "object", "additionalProperties": false, "required": ["action"],
+      "properties": {"action": {"enum": ["idle", "walk", "think", "speak", "work", "remind", "confused"]}}
+    },
+    "legacy": {
+      "description": "0.0.1 JSON Lines clients and the independent PCM lipsync interface.",
+      "type": "object", "minProperties": 1, "additionalProperties": false,
+      "properties": {
+        "expression": {"enum": ["neutral", "happy", "thinking", "sad"]},
+        "animation": {"enum": ["idle", "talk", "wave"]},
+        "mouth_open": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    }
   }
 }

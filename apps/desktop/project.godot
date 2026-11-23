@@ -1,20 +1,22 @@
 config_version=5
 
 [application]
-config/name="Angela"
+config/name="org.angela.Desktop"
 run/main_scene="res://scenes/Main.tscn"
-config/features=PackedStringArray("4.3", "GL Compatibility")
+config/features=PackedStringArray("4.7", "GL Compatibility")
 run/max_fps=30
-config/icon="res://assets/characters/placeholder/neutral.png"
+config/icon="res://assets/characters/placeholder/icon.png"
 
 [display]
+display_server/driver.linuxbsd="wayland"
 window/size/viewport_width=350
-window/size/viewport_height=355
+window/size/viewport_height=500
 window/size/resizable=false
 window/size/borderless=true
-window/size/always_on_top=true
 window/size/transparent=true
 window/per_pixel_transparency/allowed=true
+window/subwindows/embed_subwindows=true
+window/stretch/mode="canvas_items"
 
 [rendering]
 renderer/rendering_method="gl_compatibility"

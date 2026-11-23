@@ -1,56 +1,52 @@
-extends Node2D
-## Pixel features drawn on the original neutral sprite.
+extends Node
+## Combine expression, blink and speech on the model's own morph targets.
 
-const INK := Color("#463a44")
-const FACE := Color("#f9ddb0")
-const TONGUE := Color("#d78184")
-const TINTS := {"neutral": Color.WHITE, "happy": Color("#ffe4bd"), "thinking": Color("#d5eaf9"), "sad": Color("#bec9e5")}
-
-var expression := "neutral"
-var mouth_open := 0.0
-var speech_motion := 0.0:
-	set(value):
-		speech_motion = value
-		queue_redraw()
-var _custom_sprite: Sprite2D
+var emotion := "neutral"
+var speaking := false
+var model
+var _weights := {}
+var _clock := 0.0
+var _next_blink := 2.7
+var _blink_time := 1.0
 
 
-func use_custom_sprite(sprite: Sprite2D) -> void:
-	_custom_sprite = sprite
-	queue_redraw()
+func set_emotion(value: String) -> void:
+	if value in ["neutral", "happy", "sad", "angry", "surprised", "confused"]:
+		emotion = value
 
 
-func change_expression(value: String) -> void:
-	if value in ["neutral", "happy", "thinking", "sad"]:
-		expression = value
-		if _custom_sprite:
-			_custom_sprite.modulate = TINTS[value]
-		queue_redraw()
-
-
-func set_mouth_open(amount: float) -> void:
-	mouth_open = amount
-	queue_redraw()
-
-
-func _draw() -> void:
-	if _custom_sprite:
+func _process(delta: float) -> void:
+	if model == null:
 		return
-	# Coordinates are in the sprite's source pixels, from its top-left corner.
-	if expression == "happy":
-		for x: int in [9, 19]:
-			draw_rect(Rect2(x, 12, 3, 3), FACE)
-			draw_rect(Rect2(x, 13, 3, 1), INK)
-			draw_rect(Rect2(x + 1, 12, 1, 1), INK)
-	elif expression == "thinking":
-		draw_rect(Rect2(9, 10, 3, 1), INK)
-		draw_rect(Rect2(20, 9, 2, 1), INK)
-	elif expression == "sad":
-		draw_line(Vector2(8, 12), Vector2(12, 10), INK, 1)
-		draw_line(Vector2(19, 10), Vector2(23, 12), INK, 1)
-	var openness := maxf(mouth_open, speech_motion)
-	if openness > 0.0:
-		var height := ceilf(3 * openness)
-		draw_rect(Rect2(14, 15, 3, height), INK)
-		if height >= 2:
-			draw_rect(Rect2(15, 14 + height, 1, 1), TONGUE)
+	_clock += delta
+	_blink_time += delta
+	if _clock >= _next_blink:
+		_blink_time = 0
+		_next_blink = _clock + randf_range(2.5, 5.0)
+	var blink := sin(PI * clampf(_blink_time / 0.18, 0, 1))
+	var chosen := emotion
+	if chosen == "confused" and not model.expressions.has(chosen):
+		chosen = "surprised"
+	var by_mesh := {}
+	var blend := 1.0 - exp(-delta * 12.0)
+	for key in model.expressions:
+		var target := 0.0
+		if key == chosen:
+			target = 0.58 if emotion == "confused" else 0.88
+		elif key == "blink":
+			target = blink
+			if chosen == "happy" and model.block_blink.has(chosen):
+				target *= 1.0 - float(_weights.get(chosen, 0))
+		elif key == "aa" and speaking:
+			target = 0.18 + 0.59 * absf(sin(_clock * 11.0))
+		var value := lerpf(float(_weights.get(key, 0)), target, blend) if key != "blink" else target
+		_weights[key] = value
+		for binding in model.expressions[key]:
+			var mesh: MeshInstance3D = binding[0]
+			if not by_mesh.has(mesh):
+				by_mesh[mesh] = {}
+			var index: int = binding[1]
+			by_mesh[mesh][index] = maxf(by_mesh[mesh].get(index, 0), value * binding[2])
+	for mesh: MeshInstance3D in by_mesh:
+		for index in by_mesh[mesh]:
+			mesh.set_blend_shape_value(index, by_mesh[mesh][index])

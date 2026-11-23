@@ -1,59 +1,115 @@
-extends Node2D
+extends SubViewportContainer
 
-var _talk_started := 0
-var _pending_idle: Dictionary = {}
+signal speaking_changed
+
+const Model = preload("res://scripts/AvatarModel.gd")
+const LocalPose = preload("res://scripts/LocalPose.gd")
+const PLACEHOLDER := "res://assets/characters/placeholder/observatory.glb"
+const STATE_ACTION := {"idle": "idle", "thinking": "think", "working": "work", "speaking": "speak"}
+
+@onready var motion = $World/Stage/Motion
+@onready var face = $Expression
+var local_pose
+var model
+var model_path := ""
+var state := "idle"
+var _speech_until := 0
+var _pending_end := false
+var _speech_active := false
+var _target_action := "idle"
+var _window_walking := false
 
 
 func _ready() -> void:
 	var path := OS.get_environment("ANGELA_AVATAR_PATH")
 	if path.is_empty():
-		return
-	if not path.is_absolute_path() or path.get_extension().to_lower() != "png" or not FileAccess.file_exists(path):
-		push_warning("The custom avatar requires an existing local PNG.")
-		return
-	var image := Image.new()
-	if image.load(path) != OK:
-		push_warning("Could not read the custom avatar PNG.")
-		return
-	var sprite: Sprite2D = $Art/Sprite
-	sprite.texture = ImageTexture.create_from_image(image)
-	var fit := minf(36.0 / image.get_width(), 31.0 / image.get_height())
-	sprite.scale = Vector2(fit, fit)
-	sprite.position = -Vector2(image.get_size()) * fit / 2.0
-	$Art/Expression.use_custom_sprite(sprite)
-
-
-func apply_state(state: Dictionary) -> void:
-	# A short answer can arrive with its following idle event in the same frame.
-	# Let the user see one speaking cycle before returning to the resting pose.
-	var animation: Variant = state.get("animation")
-	if animation != null:
-		_pending_idle = {}
-	elif not _pending_idle.is_empty():
-		_pending_idle.merge(state, true)
-	if animation == "talk":
-		_talk_started = Time.get_ticks_msec()
-	elif animation == "idle" and $Motion.current_animation == &"talk":
-		var cycle_msec := int($Motion.get_animation("talk").length * 1000)
-		var remaining := cycle_msec - (Time.get_ticks_msec() - _talk_started)
-		if remaining > 0:
-			_pending_idle = state
-			get_tree().create_timer(remaining / 1000.0).timeout.connect(_finish_speaking.bind(_talk_started))
+		path = PLACEHOLDER
+	model = Model.new()
+	if not model.load_file(path):
+		push_warning("Could not load the selected rigged GLB or VRM. Using the public avatar.")
+		model = Model.new()
+		if not model.load_file(PLACEHOLDER):
+			push_error("Could not load the bundled avatar.")
 			return
-	_show_state(state)
+		path = PLACEHOLDER
+	model_path = path
+	var stage: Node3D = $World/Stage
+	stage.add_child(model.scene)
+	var box: AABB = model.bounds(stage)
+	var camera: Camera3D = $World/Camera
+	camera.size = maxf(box.size.y, box.size.x / maxf(size.aspect(), 0.1)) * 1.12
+	camera.position = box.get_center() + Vector3(0, 0, maxf(box.size.length() * 1.2, 1.0))
+	motion.setup(model, $World/Stage/Tree)
+	face.model = model
+	local_pose = LocalPose.new()
+	local_pose.model = model
+	model.skeleton.add_child(local_pose)
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--action="):
+			set_action(argument.trim_prefix("--action="))
+		elif argument.begins_with("--emotion="):
+			face.set_emotion(argument.trim_prefix("--emotion="))
 
 
-func _finish_speaking(started: int) -> void:
-	if started == _talk_started and not _pending_idle.is_empty():
-		_show_state(_pending_idle)
-		_pending_idle = {}
+func _process(_delta: float) -> void:
+	if local_pose:
+		var direction := 2.0 * get_local_mouse_position() / size.max(Vector2.ONE) - Vector2.ONE
+		local_pose.target_gaze = direction.clamp(-Vector2.ONE, Vector2.ONE)
+	if _pending_end and Time.get_ticks_msec() >= _speech_until:
+		_pending_end = false
+		_speech_active = false
+		_apply_motion()
 
 
-func _show_state(state: Dictionary) -> void:
-	if state.get("animation") is String:
-		$Motion.change_animation(state.animation)
-	if state.get("expression") is String:
-		$Art/Expression.change_expression(state.expression)
-	var mouth: Variant = state.get("mouth_open")
-	if mouth is float or mouth is int:
-		$Art/Expression.set_mouth_open(clampf(float(mouth), 0.0, 1.0))
+func set_action(action: String) -> void:
+	if action in motion.ACTIONS:
+		_target_action = action
+		_apply_motion()
+
+
+func set_window_walking(active: bool) -> void:
+	_window_walking = active
+	_apply_motion()
+
+
+func _apply_motion() -> void:
+	var speaking := _speech_active or _target_action == "speak"
+	if face.speaking != speaking:
+		face.speaking = speaking
+		speaking_changed.emit()
+	if _window_walking:
+		motion.set_action("walk")
+	elif _speech_active and _target_action in ["idle", "think", "speak"]:
+		motion.set_action("speak")
+	else:
+		motion.set_action(_target_action)
+
+
+func reset_activity() -> void:
+	_speech_active = false
+	_pending_end = false
+	state = "idle"
+	face.set_emotion("neutral")
+	set_action("idle")
+
+
+func handle_event(kind: String, data: Dictionary) -> void:
+	match kind:
+		"avatar.emotion":
+			face.set_emotion(data.get("emotion", "neutral"))
+		"avatar.state":
+			state = data.get("state", "idle")
+			# Speaking can accompany a gesture or a walk.
+			if state in STATE_ACTION and (state != "speaking" or _target_action in ["idle", "think", "speak"]):
+				set_action(STATE_ACTION[state])
+		"avatar.action":
+			set_action(data.get("action", "idle"))
+		"speech.start":
+			_pending_end = false
+			_speech_until = Time.get_ticks_msec() + 420
+			_speech_active = true
+			_apply_motion()
+		"speech.end":
+			_pending_end = true
+			if _target_action == "speak":
+				_target_action = "idle"

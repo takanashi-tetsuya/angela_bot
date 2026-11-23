@@ -5,9 +5,26 @@ var main
 var phase := 0
 var deadline := 0
 
+class MotionProbe extends "res://scripts/DesktopMotion.gd":
+	var requests := 0
+
+	func _ready() -> void:
+		set_process(false)
+
+	func is_enabled() -> bool:
+		return true
+
+	func request_walk() -> bool:
+		requests += 1
+		return true
+
 
 func _initialize() -> void:
 	main = load("res://scenes/Main.tscn").instantiate()
+	main.get_node("DesktopMotion").free()
+	var motion := MotionProbe.new()
+	motion.name = "DesktopMotion"
+	main.add_child(motion)
 	root.add_child(main)
 	deadline = Time.get_ticks_msec() + 10000
 
@@ -18,23 +35,20 @@ func _process(_delta: float) -> bool:
 		quit(1)
 		return false
 	var layout = main.get_node("ChatBubble/Layout")
-	var expression = main.get_node("Avatar/Art/Expression")
+	var avatar = main.get_node("Avatar")
 	var dialog: ConfirmationDialog = main.get_node("ApprovalDialog")
 	match phase:
 		0:
 			if layout.get_node("Composer/Input").editable:
-				if not main.get_node("Avatar/Art/Sprite").texture is ImageTexture:
-					push_error("The external PNG did not load.")
-					quit(1)
-					return false
 				layout.get_node("Composer/Input").text_submitted.emit("你好 Angela")
 				phase = 1
 		1:
-			if layout.get_node("Message").text == "你　你好 Angela\n\nAngela　你好，我們去散步。" and expression.expression == "happy":
-				if expression.mouth_open != 0.5 or main.get_node("Avatar/Motion").current_animation != "talk":
+			if layout.get_node("Message").text == "你　你好 Angela\n\nAngela　你好，我們去散步。" and avatar.face.emotion == "happy":
+				if not avatar.face.speaking or avatar.motion.action != "speak":
 					push_error("Avatar state did not reach facial and animation controls.")
 					quit(1)
 					return false
+				assert(main.get_node("DesktopMotion").requests == 0)
 				layout.get_node("Header/Tools").get_popup().id_pressed.emit(0)
 				layout.get_node("Header/Tools").get_popup().id_pressed.emit(1)
 				phase = 2
@@ -47,7 +61,15 @@ func _process(_delta: float) -> bool:
 				dialog.get_cancel_button().pressed.emit()
 				phase = 4
 		4:
-			if layout.get_node("Feedback").text == "已拒絕　declined" and expression.expression == "neutral":
+			if layout.get_node("Feedback").text == "已拒絕　declined" and not avatar.face.speaking:
+				var motion = main.get_node("DesktopMotion")
+				assert(motion.requests == 1 and avatar.motion.action == "idle")
+				motion.walking_changed.emit(true)
+				assert(avatar.motion.action == "walk")
+				main._on_event("avatar.action", {"action": "remind"})
+				assert(avatar.motion.action == "walk")
+				motion.walking_changed.emit(false)
+				assert(avatar.motion.action == "remind")
 				if "你好，我們去散步。" not in layout.get_node("Message").text:
 					push_error("The tool result displaced chat history.")
 					quit(1)

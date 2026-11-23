@@ -1,15 +1,18 @@
-"""Launch the Godot desktop pet with a private connection to Angela's AI core."""
+"""Start the Godot Wayland desktop pet with the real, mock or standalone presentation."""
 
 import argparse
 import asyncio
+from contextlib import AsyncExitStack
 import os
+from pathlib import Path
 import secrets
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
-from pathlib import Path
 
+from packages.protocol.contracts.paths import application_home
 from services.core.agent import DesktopAgent
 
 
@@ -21,9 +24,36 @@ def find_godot(configured: str | None = None) -> str | None:
     return None
 
 
-async def _run_godot(executable: str, arguments: list[str], env: dict[str, str]) -> int:
+def materialize_wayland_engine(executable: str | Path, directory: Path) -> Path:
+    """Give KWin Angela's identity before Godot commits its first Wayland surface."""
+    source = Path(executable).resolve(strict=True)
+    target = directory / "org.angela.Desktop"
+    # KWin obtains the native process name from /proc. A symlink resolves to "godot".
+    try:
+        os.link(source, target)
+    except FileExistsError:
+        raise
+    except OSError:
+        # /tmp and the editor installation may live on different filesystems.
+        shutil.copy2(source, target)
+    return target
+
+
+def avatar_path(configured: str | None) -> Path | None:
+    if configured:
+        path = Path(configured).expanduser().resolve(strict=True)
+        if not path.is_file() or path.suffix.lower() not in {".glb", ".vrm"}:
+            raise ValueError("Select a self-contained GLB or VRM character file")
+        return path
+    private = application_home() / "local_assets" / "Angela-Balzac.vrm"
+    return private if private.is_file() else None
+
+
+async def _run_godot(executable, arguments, env, on_started=None) -> int:
     process = await asyncio.create_subprocess_exec(executable, *arguments, env=env)
     try:
+        if on_started is not None:
+            await on_started(process.pid)
         return await process.wait()
     finally:
         if process.returncode is None:
@@ -37,14 +67,18 @@ async def _run_godot(executable: str, arguments: list[str], env: dict[str, str])
                 await process.wait()
 
 
-async def launch(executable: str, port: int, godot_args: list[str]) -> int:
-    source = Path(__file__).resolve().parent
+async def launch(executable: str, options: argparse.Namespace) -> int:
     env = os.environ.copy()
-    if avatar := env.get("ANGELA_AVATAR_PATH"):
-        env["ANGELA_AVATAR_PATH"] = str(Path(avatar).expanduser().resolve(strict=True))
+    # Standalone and mock sessions must not attach to another core or movement bridge.
+    for key in tuple(env):
+        if key.startswith("ANGELA_DESKTOP_") or key == "ANGELA_MOTION_DIR":
+            del env[key]
+    if avatar := avatar_path(options.avatar):
+        env["ANGELA_AVATAR_PATH"] = str(avatar)
+    source = Path(__file__).resolve().parent
     with tempfile.TemporaryDirectory(prefix="angela-godot-") as work:
         project = Path(work)
-        # Godot writes an import cache beside project.godot. An installed wheel may be read-only.
+        # Godot imports into a writable project, including after installation from a wheel.
         shutil.copy2(source / "project.godot", project)
         for name in ("scenes", "scripts", "shaders", "addons", "assets"):
             if (source / name).is_dir():
@@ -53,21 +87,61 @@ async def launch(executable: str, port: int, godot_args: list[str]) -> int:
         result = await _run_godot(executable, [*base, "--headless", "--import"], env)
         if result:
             return result
-        token = secrets.token_urlsafe(32)
-        agent = DesktopAgent(token)
-        try:
-            bound_port = await agent.start(port)
-            env.update(ANGELA_DESKTOP_TOKEN=token, ANGELA_DESKTOP_PORT=str(bound_port))
-            return await _run_godot(executable, [*base, *godot_args], env)
-        finally:
-            await agent.close()
+        args = [*base, "--single-window"]
+        if options.headless:
+            args.append("--headless")
+        elif sys.platform.startswith("linux"):
+            env.pop("DISPLAY", None)
+            args.extend(["--display-driver", "wayland"])
+            executable = str(materialize_wayland_engine(executable, project))
+        if options.quit_after:
+            args.extend(["--quit-after", str(options.quit_after)])
+        preview = [f"--{key}={value}" for key, value in
+                   (("action", options.action), ("emotion", options.emotion)) if value]
+        if preview:
+            args.extend(["--", *preview])
+
+        async with AsyncExitStack() as stack:
+            if not options.standalone:
+                token = secrets.token_urlsafe(32)
+                agent = DesktopAgent(token, mock=options.mock)
+                stack.push_async_callback(agent.close)
+                port = await agent.start(options.port)
+                env.update(ANGELA_DESKTOP_TOKEN=token, ANGELA_DESKTOP_PORT=str(port))
+
+            bind_window = None
+            if options.kwin_movement:
+                from services.desktop_bridge import BridgeUnavailable, KWinBridge
+
+                try:
+                    bridge = await stack.enter_async_context(KWinBridge())
+                except BridgeUnavailable as error:
+                    print(f"Angela movement unavailable: {error}", file=sys.stderr)
+                else:
+                    env.update(bridge.environment)
+
+                    async def bind_window(pid):
+                        try:
+                            await bridge.bind_process(pid)
+                        except BridgeUnavailable as error:
+                            print(f"Angela movement unavailable: {error}", file=sys.stderr)
+            return await _run_godot(executable, args, env, bind_window)
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--godot", default=os.environ.get("GODOT_BIN"), help="path to the Godot 4 editor binary")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--mock", action="store_true", help="use the local deterministic WebSocket mock")
+    mode.add_argument("--standalone", action="store_true", help="run without a chat server")
+    parser.add_argument("--avatar", default=os.environ.get("ANGELA_AVATAR_PATH"), help="private VRM 1.0 or GLB file")
+    parser.add_argument("--action", choices=("idle", "walk", "think", "speak", "work", "remind", "confused"),
+                        help="initial standalone character action")
+    parser.add_argument("--emotion", choices=("neutral", "happy", "sad", "angry", "surprised", "confused"),
+                        help="initial standalone character expression")
+    parser.add_argument("--kwin-movement", action="store_true", help="enable Angela-only movement on KDE Wayland")
+    parser.add_argument("--godot", default=os.environ.get("GODOT_BIN"), help="path to the Godot 4.7.2 editor")
     parser.add_argument("--port", type=int, default=os.environ.get("ANGELA_DESKTOP_PORT", 0),
-                        help="loopback port (default: choose an available port)")
+                        help="core loopback port (default: choose an available port)")
     parser.add_argument("--headless", action="store_true", help="run without a graphical display")
     parser.add_argument("--quit-after", type=int, metavar="FRAMES", help="exit after this many Godot frames")
     options = parser.parse_args(argv)
@@ -75,27 +149,30 @@ def main(argv=None) -> int:
         parser.error("--port must be in 0..65535")
     if options.quit_after is not None and options.quit_after < 1:
         parser.error("--quit-after must be positive")
+    if (options.action or options.emotion) and not options.standalone:
+        parser.error("use --standalone with --action or --emotion")
     executable = find_godot(options.godot)
     if not executable:
-        parser.exit(1, "Install the Godot 4 editor or specify its executable with --godot.\n")
-    arguments = ["--headless"] if options.headless else []
-    if options.quit_after:
-        arguments.extend(["--quit-after", str(options.quit_after)])
+        parser.exit(1, "Install Godot 4.7.2 or specify its executable with --godot.\n")
+
     async def run() -> int:
         loop = asyncio.get_running_loop()
         task = asyncio.current_task()
         try:
             loop.add_signal_handler(signal.SIGTERM, task.cancel)
         except NotImplementedError:
-            return await launch(executable, options.port, arguments)
+            return await launch(executable, options)
         try:
-            return await launch(executable, options.port, arguments)
+            return await launch(executable, options)
         finally:
             loop.remove_signal_handler(signal.SIGTERM)
 
     try:
+        version = subprocess.check_output([executable, "--version"], timeout=10, text=True).strip()
+        if version.split(".")[:4] != ["4", "7", "2", "stable"]:
+            parser.exit(1, f"Angela requires Godot 4.7.2 stable, found {version}.\n")
         return asyncio.run(run())
-    except OSError as error:
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"{error}\n")
     except KeyboardInterrupt:
         return 130

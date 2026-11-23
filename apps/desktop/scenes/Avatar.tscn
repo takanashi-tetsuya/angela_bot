@@ -1,32 +1,46 @@
-[gd_scene load_steps=9 format=3]
+[gd_scene load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://scripts/AvatarController.gd" id="1"]
 [ext_resource type="Script" path="res://scripts/AnimationController.gd" id="2"]
 [ext_resource type="Script" path="res://scripts/ExpressionController.gd" id="3"]
-[ext_resource type="Texture2D" path="res://assets/characters/placeholder/neutral.png" id="4"]
-[ext_resource type="Animation" path="res://assets/animations/idle.tres" id="5"]
-[ext_resource type="Animation" path="res://assets/animations/talk.tres" id="6"]
-[ext_resource type="Animation" path="res://assets/animations/wave.tres" id="7"]
 
-[sub_resource type="AnimationLibrary" id="Library"]
-_data = {&"idle": ExtResource("5"), &"talk": ExtResource("6"), &"wave": ExtResource("7")}
+[sub_resource type="Environment" id="Studio"]
+background_mode = 1
+background_color = Color(0, 0, 0, 0)
+ambient_light_source = 2
+ambient_light_color = Color(0.93, 0.95, 1, 1)
+ambient_light_energy = 0.85
 
-[node name="Avatar" type="Node2D"]
+[node name="Avatar" type="SubViewportContainer"]
+mouse_filter = 2
+stretch = true
 script = ExtResource("1")
 
-[node name="Art" type="Node2D" parent="."]
-texture_filter = 1
-scale = Vector2(4, 4)
+[node name="World" type="SubViewport" parent="."]
+transparent_bg = true
+own_world_3d = true
+size = Vector2i(350, 288)
+render_target_update_mode = 4
 
-[node name="Sprite" type="Sprite2D" parent="Art"]
-position = Vector2(-18, -15.5)
-texture = ExtResource("4")
-centered = false
+[node name="Environment" type="WorldEnvironment" parent="World"]
+environment = SubResource("Studio")
 
-[node name="Expression" type="Node2D" parent="Art"]
-position = Vector2(-18, -15.5)
-script = ExtResource("3")
+[node name="KeyLight" type="DirectionalLight3D" parent="World"]
+rotation_degrees = Vector3(-28, 28, 0)
+light_energy = 1.35
 
-[node name="Motion" type="AnimationPlayer" parent="."]
-libraries = {&"": SubResource("Library")}
+[node name="Camera" type="Camera3D" parent="World"]
+projection = 1
+current = true
+size = 2.0
+
+[node name="Stage" type="Node3D" parent="World"]
+
+[node name="Motion" type="AnimationPlayer" parent="World/Stage"]
 script = ExtResource("2")
+
+[node name="Tree" type="AnimationTree" parent="World/Stage"]
+anim_player = NodePath("../Motion")
+
+[node name="Expression" type="Node" parent="."]
+script = ExtResource("3")

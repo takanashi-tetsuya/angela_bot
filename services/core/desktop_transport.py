@@ -1,0 +1,113 @@
+"""Loopback WebSocket transport and the explicit 0.0.1 JSON Lines compatibility mode."""
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from contextlib import suppress
+from http import HTTPStatus
+from typing import Literal
+
+from websockets.asyncio.server import Server, ServerConnection, serve
+
+from .event_bus import Event, MAX_FRAME_BYTES, decode_event, decode_message, encode_event, encode_message
+
+HOST = "127.0.0.1"
+DEFAULT_PORT = 41321
+Transport = Literal["websocket", "jsonl"]
+Receive = Callable[[], Awaitable[Event]]
+Send = Callable[[Event], Awaitable[None]]
+Handler = Callable[[Receive, Send], Awaitable[None]]
+
+
+class DesktopListener:
+    def __init__(self, handler: Handler, transport: Transport):
+        if transport not in ("websocket", "jsonl"):
+            raise ValueError("Unknown desktop transport")
+        self._handler = handler
+        self._transport = transport
+        self._server: asyncio.Server | Server | None = None
+        self._clients: set[asyncio.Task] = set()
+
+    async def start(self, port: int) -> int:
+        if self._server is not None:
+            raise RuntimeError("Desktop server is already running")
+        if self._transport == "websocket":
+            self._server = await serve(
+                self._websocket, HOST, port, origins=[None], process_request=_local_endpoint,
+                compression=None, open_timeout=5, close_timeout=1, max_size=MAX_FRAME_BYTES,
+                max_queue=16, server_header=None,
+            )
+        else:
+            self._server = await asyncio.start_server(self._json_lines, HOST, port, limit=MAX_FRAME_BYTES)
+        return self._server.sockets[0].getsockname()[1]
+
+    async def _session(self, receive: Receive, send: Send) -> None:
+        if self._server is None:
+            return
+        task = asyncio.current_task()
+        self._clients.add(task)
+        try:
+            await self._handler(receive, send)
+        finally:
+            self._clients.discard(task)
+
+    async def _websocket(self, peer: ServerConnection) -> None:
+        async def receive() -> Event:
+            return decode_message(await peer.recv())
+
+        async def send(event: Event) -> None:
+            await peer.send(encode_message(event))
+
+        await self._session(receive, send)
+
+    async def _json_lines(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        async def receive() -> Event:
+            return decode_event(await reader.readuntil(b"\n"))
+
+        # The previous client expects one avatar snapshot per chat phase.
+        last_snapshot = None
+
+        async def send(event: Event) -> None:
+            nonlocal last_snapshot
+            kind = event["type"]
+            if kind == "avatar.state":
+                phase = event["payload"]["state"]
+                if phase == "working" or (phase == "idle" and last_snapshot is None):
+                    return
+                if phase == last_snapshot:
+                    return
+                last_snapshot = phase
+                face, clip = {"thinking": ("thinking", "idle"), "speaking": ("happy", "talk"),
+                              "idle": ("neutral", "idle")}[phase]
+                event = {"type": kind, "payload": {"expression": face, "animation": clip, "mouth_open": 0.0}}
+            elif kind in {"avatar.action", "avatar.emotion", "speech.start", "speech.end", "tool.request"}:
+                return
+            writer.write(encode_event(event))
+            await writer.drain()
+
+        try:
+            await self._session(receive, send)
+        finally:
+            writer.close()
+            with suppress(ConnectionError):
+                await writer.wait_closed()
+
+    async def close(self) -> None:
+        server, self._server = self._server, None
+        if server is None:
+            return
+        server.close()
+        clients = tuple(self._clients)
+        for task in clients:
+            task.cancel()
+        await asyncio.gather(*clients, return_exceptions=True)
+        await server.wait_closed()
+
+
+def _local_endpoint(peer, request):
+    if request.path != "/":
+        return peer.respond(HTTPStatus.NOT_FOUND, "Unknown endpoint\n")
+    host, port = peer.local_address[:2]
+    if request.headers.get_all("Host") != [f"{host}:{port}"]:
+        return peer.respond(HTTPStatus.BAD_REQUEST, "Local endpoint required\n")
+    return None

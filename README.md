@@ -12,7 +12,15 @@ Angela 可透過 Godot 桌寵、本機 console 或聊天平台交談。三種入
 .venv/bin/angela-bot
 ```
 
-桌寵可拖動、對話及顯示表情。工具選單提供系統名稱和 UTC 時間，核准視窗會顯示即將執行的參數。使用私人角色圖時，將 PNG 放進 `local_assets/`，並以 `ANGELA_AVATAR_PATH=local_assets/角色.png .venv/bin/angela-desktop` 啟動。
+在 KDE Wayland 桌面，按住角色以滑鼠拖曳，在下方對話框輸入訊息。工具選單提供系統名稱和 UTC 時間，核准對話框會列出執行參數。工作副本預設載入 `local_assets/Angela-Balzac.vrm`，其他安裝使用內建的 3D 佔位角色。可用 `--avatar /path/to/model.vrm` 指定自帶資源的人形 VRM 1.0 或 GLB。私人模型只在本機載入。
+
+```bash
+.venv/bin/angela-desktop --standalone --action walk --emotion happy
+.venv/bin/angela-desktop --mock
+.venv/bin/angela-desktop --kwin-movement
+```
+
+第一個指令可單獨預覽角色。第二個可在對話框測試 `/action remind`、`/emotion happy` 或一般訊息。第三個連接既有 Chatbot，並開啟限於本次桌寵視窗的自主移動；也可搭配 `--mock`。初始位置、置頂與工作列顯示由 KDE 的視窗規則管理。[桌面設定與驗收](docs/desktop-wayland.md)
 
 Console 可以用 `/identity` 確認身分，用 `/memory_status` 查看可用知識庫。平台啟動器依 `ENABLE_TELEGRAM`、`ENABLE_QQ` 等設定啟用適配器。聊天模型預設使用 `services/core/chatbot/config/openai_tiered.toml`，也可用 `MODEL_CONFIG_PATH` 指定設定檔。
 
@@ -22,6 +30,7 @@ Console 可以用 `/identity` 確認身分，用 `/memory_status` 查看可用�
 | --- | --- |
 | `apps/desktop/` | Godot 場景、角色控制、聊天氣泡與工具核准介面。 |
 | `services/core/` | `agent.py` 服務桌面連線，`adapters/` 連接各平台，`chatbot/` 處理對話、回覆與送達。 |
+| `services/desktop_bridge/`、`infra/kwin/` | KDE Wayland 自主移動、KWin 腳本及可匯入的視窗規則。 |
 | `packages/plugins/` | `memory/` 負責雙層記憶，`psychology/` 負責角色反應與心理狀態。兩者由核心的 `plugin_manager.py` 載入。 |
 | `services/tool_gateway/` | 白名單、逐次核准、執行與審計。可依本機政策選用 Podman 容器。 |
 | `services/voice/` | 本機 WAV 語音辨識、合成與嘴型時間序列。 |
@@ -50,7 +59,7 @@ python3.12 -m venv .venv
 cp .env.example .env
 ```
 
-桌面入口需要 Godot 4 編輯器（已用 4.4.1 驗證）。可將 `godot` 放入 PATH 或 `.venv/bin/`，或使用 `angela-desktop --godot /path/to/godot`。目前工作副本已備妥可執行檔。
+桌面入口使用 Godot 4.7.2 stable。可將 `godot` 放入 PATH 或 `.venv/bin/`，或使用 `angela-desktop --godot /path/to/godot`。目前工作副本已備妥 Linux 執行檔。[Godot 4.7.2 官方下載](https://godotengine.org/download/archive/4.7.2-stable/)
 
 Telegram 和 QQ 包含在基本安裝中。其他平台可安裝 `.[adapters]`。在 `.env` 填入啟用平台和回覆模型所需的憑證。程序環境的優先級最高，其次為 `services/core/chatbot/.env`，最後是根目錄的 `.env`。
 

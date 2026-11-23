@@ -8,8 +8,8 @@ import json
 from pydantic import ValidationError
 
 from .contracts import PlannerEngine, PlannerMessage, Recall, Turn
-from .plan import PlanPayload, SocialPlan
-from .prompt import PROMPT
+from .plan import DesktopPlanPayload, PlanPayload, SocialPlan
+from .prompt import DESKTOP_PRESENTATION, PROMPT
 from .sources import SocialPacketError, build_packet
 
 
@@ -28,7 +28,7 @@ class SocialReasoner:
         self._message_factory = message_factory
 
     async def plan(self, *, messages: Sequence[Turn], memory: Recall, persona: str = "",
-                   previous_role_state: dict | None = None) -> SocialPlan:
+                   previous_role_state: dict | None = None, present_avatar: bool = False) -> SocialPlan:
         omitted = 0
         try:
             packet, source_map, omitted = build_packet(messages, memory, persona, previous_role_state)
@@ -36,7 +36,8 @@ class SocialReasoner:
             # is deliberately no total deadline while new text keeps arriving.
             raw = await self.engine.generate_response(
                 messages=[self._message_factory(role="user", content=json.dumps(packet, ensure_ascii=False))],
-                system_prompt=PROMPT, task_context="social:roleplay-state",
+                system_prompt=(PROMPT + DESKTOP_PRESENTATION if present_avatar else PROMPT),
+                task_context="social:roleplay-state",
                 # Explicit None removes the transport cap instead of inheriting
                 # the configured fast writer's token limit.
                 request_options={"temperature": 0.2, "max_tokens": None,
@@ -49,7 +50,8 @@ class SocialReasoner:
                 return SocialPlan("invalid_or_unavailable", omitted_sources=omitted,
                                   failure_reason="incomplete_output")
             # Strict parse: no code-fence repair, semantic retries or silent edits.
-            payload = PlanPayload.model_validate_json(str(raw))
+            schema = DesktopPlanPayload if present_avatar else PlanPayload
+            payload = schema.model_validate_json(str(raw))
             if not set(payload.refs) <= source_map.keys():
                 return SocialPlan("invalid_or_unavailable", omitted_sources=omitted,
                                   failure_reason="unknown_source_reference")

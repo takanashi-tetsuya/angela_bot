@@ -10,11 +10,12 @@ import os
 import signal
 
 from .adapters.desktop import DesktopChat, create_desktop_runtime
-from .event_bus import EventBus, MAX_FRAME_BYTES, decode_event, encode_event
+from websockets.exceptions import ConnectionClosed
+
+from .desktop_transport import DEFAULT_PORT, HOST, DesktopListener, Receive, Send, Transport
+from .event_bus import EventBus
 from .state_manager import StateManager
 
-HOST = "127.0.0.1"
-DEFAULT_PORT = 41321
 logger = logging.getLogger(__name__)
 
 
@@ -47,8 +48,10 @@ class DesktopSession:
         try:
             if kind == "tool.request":
                 response = self.gateway.request(payload["name"])
+                await self.bus.publish("tool.request", name=payload["name"])
             elif kind == "tool.approval":
-                response = await asyncio.to_thread(self.gateway.decide, payload["request_id"], payload["approved"])
+                async with self.state.running_tool(payload["approved"]):
+                    response = await asyncio.to_thread(self.gateway.decide, payload["request_id"], payload["approved"])
             else:
                 await self.bus.publish("error", message="此事件無法由客戶端發送。")
                 return
@@ -65,7 +68,7 @@ class DesktopSession:
             await self.chat.handle(text, self.bus, self.state)
         except Exception:
             # Provider exception text can include request metadata or credentials.
-            with suppress(ConnectionError, asyncio.TimeoutError):
+            with suppress(ConnectionError, ConnectionClosed, asyncio.TimeoutError):
                 await self.bus.publish("error", message="對話服務暫時無法回應，請檢查模型設定。")
 
     async def close(self) -> None:
@@ -78,42 +81,31 @@ class DesktopSession:
 
 
 class DesktopAgent:
-    def __init__(self, token: str, *, runtime_factory=create_desktop_runtime, gateway_factory=create_gateway) -> None:
+    def __init__(self, token: str, *, runtime_factory=create_desktop_runtime, gateway_factory=create_gateway,
+                 mock: bool = False, transport: Transport = "websocket") -> None:
         if not token.strip() or len(token) > 512:
             raise ValueError("ANGELA_DESKTOP_TOKEN must be a non-empty token of at most 512 characters")
+        if mock:
+            from .adapters.desktop_mock import create_mock_runtime
+            runtime_factory = create_mock_runtime
         self._token = token.encode("utf-8")
         self._chat = DesktopChat(runtime_factory)
         self._gateway_factory = gateway_factory
-        self._server: asyncio.Server | None = None
-        self._clients: dict[asyncio.Task, asyncio.StreamWriter] = {}
-        self._closing = False
+        self._listener = DesktopListener(self._serve_client, transport)
 
     async def start(self, port: int = DEFAULT_PORT) -> int:
-        if self._server is not None:
-            raise RuntimeError("Desktop server is already running")
-        self._closing = False
-        self._server = await asyncio.start_server(self._connected, HOST, port, limit=MAX_FRAME_BYTES)
-        return self._server.sockets[0].getsockname()[1]
+        return await self._listener.start(port)
 
-    def _connected(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        if self._closing:
-            writer.close()
-            return
-        task = asyncio.create_task(self._serve_client(reader, writer))
-        self._clients[task] = writer
-        task.add_done_callback(self._clients.pop)
-
-    async def _serve_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    async def _serve_client(self, receive: Receive, send: Send) -> None:
         session = None
         bus = EventBus()
 
-        async def send(event: dict) -> None:
-            writer.write(encode_event(event))
-            await asyncio.wait_for(writer.drain(), timeout=10)
+        async def deliver(event: dict) -> None:
+            await asyncio.wait_for(send(event), timeout=10)
 
-        bus.subscribe(send)
+        bus.subscribe(deliver)
         try:
-            first = decode_event(await asyncio.wait_for(reader.readuntil(b"\n"), timeout=5))
+            first = await asyncio.wait_for(receive(), timeout=5)
             if first["type"] != "session.hello" or not hmac.compare_digest(
                 first["payload"]["token"].encode("utf-8"), self._token
             ):
@@ -122,44 +114,31 @@ class DesktopAgent:
             session = DesktopSession(self._chat, self._gateway_factory(), bus)
             await bus.publish("session.ready")
             while True:
-                event = decode_event(await reader.readuntil(b"\n"))
+                event = await receive()
                 await session.handle(event)
-        except (asyncio.IncompleteReadError, ConnectionError, asyncio.TimeoutError):
+        except (asyncio.IncompleteReadError, ConnectionError, ConnectionClosed, asyncio.TimeoutError):
             pass
         except (asyncio.LimitOverrunError, ValueError, RecursionError):
-            with suppress(ConnectionError, asyncio.TimeoutError):
+            with suppress(ConnectionError, ConnectionClosed, asyncio.TimeoutError):
                 await bus.publish("error", message="無效的桌面事件。")
         except Exception as error:
             logger.error("Desktop session failed (%s)", type(error).__name__)
-            with suppress(ConnectionError, asyncio.TimeoutError):
+            with suppress(ConnectionError, ConnectionClosed, asyncio.TimeoutError):
                 await bus.publish("error", message="桌面服務暫時無法使用。")
         finally:
-            writer.close()
             if session is not None:
                 try:
                     await session.close()
                 except Exception as error:
                     logger.error("Desktop session cleanup failed (%s)", type(error).__name__)
-            with suppress(ConnectionError):
-                await writer.wait_closed()
 
     async def close(self) -> None:
-        self._closing = True
-        if self._server is not None:
-            self._server.close()
-        clients = dict(self._clients)
-        for client, writer in clients.items():
-            writer.close()
-            client.cancel()
-        await asyncio.gather(*clients, return_exceptions=True)
-        if self._server is not None:
-            await self._server.wait_closed()
-            self._server = None
+        await self._listener.close()
         await self._chat.close()
 
 
-async def serve(token: str, port: int) -> None:
-    agent = DesktopAgent(token)
+async def serve(token: str, port: int, *, mock: bool = False, transport: Transport = "websocket") -> None:
+    agent = DesktopAgent(token, mock=mock, transport=transport)
     stopped = asyncio.Event()
     loop = asyncio.get_running_loop()
     installed = False
@@ -181,11 +160,14 @@ async def serve(token: str, port: int) -> None:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", default=os.environ.get("ANGELA_DESKTOP_PORT", DEFAULT_PORT), type=int)
+    parser.add_argument("--mock", action="store_true", help="use the local demonstration chatbot")
+    parser.add_argument("--transport", choices=("websocket", "jsonl"), default="websocket")
     options = parser.parse_args(argv)
     if not 0 <= options.port <= 65535:
         parser.error("port must be in 0..65535")
     try:
-        asyncio.run(serve(os.environ.get("ANGELA_DESKTOP_TOKEN", ""), options.port))
+        asyncio.run(serve(os.environ.get("ANGELA_DESKTOP_TOKEN", ""), options.port,
+                          mock=options.mock, transport=options.transport))
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     except KeyboardInterrupt:

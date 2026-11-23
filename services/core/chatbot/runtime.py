@@ -260,6 +260,7 @@ class AdapterRuntime:
         images: list[tuple[bytes, str]] | None = None,
         event_claims: list[EventClaim] | None = None,
         public_group_context: str = "",
+        on_presentation: Callable[..., Awaitable[None]] | None = None,
     ) -> bool:
         if not hasattr(self, "_delivery_locks"):
             self._delivery_locks = {}
@@ -293,6 +294,7 @@ class AdapterRuntime:
                 identity=identity, text=text, send_text=send_text,
                 conversation_key=conversation_key, set_typing=set_typing,
                 images=images, event_claims=claims,
+                **({"on_presentation": on_presentation} if on_presentation else {}),
                 **({"public_group_context": public_group_context} if public_group_context else {}),
             )
 
@@ -316,6 +318,7 @@ class AdapterRuntime:
         images: list[tuple[bytes, str]] | None = None,
         event_claims: list[EventClaim] | None = None,
         public_group_context: str = "",
+        on_presentation: Callable[..., Awaitable[None]] | None = None,
     ) -> bool:
         clean_text = text.strip()
         source_user_text = clean_text
@@ -456,6 +459,14 @@ class AdapterRuntime:
                     answer_send_started = True
                     await local_send(SENSITIVE_TOPIC_REPLY)
                     return True
+                if on_presentation is not None:
+                    metadata = getattr(reply, "generation_metadata", None) or {}
+                    appraisal = metadata.get("social_reasoning", {})
+                    cue = appraisal.get("presentation")
+                    if (cue and appraisal.get("status") == "ready"
+                            and metadata.get("producer_stage", "").startswith("writer_")
+                            and metadata.get("final_gate_state", "approved") == "approved"):
+                        await on_presentation(emotion=cue.get("emotion"), action=cue.get("action"))
                 emit(
                     "transport", "傳送最終回答", status="started",
                     data={"text": reply.text,

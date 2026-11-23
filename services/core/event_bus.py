@@ -12,9 +12,26 @@ Event = dict
 Subscriber = Callable[[Event], Awaitable[None]]
 
 
-def encode_event(event: Event) -> bytes:
+def encode_message(event: Event) -> str:
     validate_event(event)
-    frame = json.dumps(event, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8") + b"\n"
+    text = json.dumps(event, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    if len(text.encode("utf-8")) > MAX_FRAME_BYTES:
+        raise ValueError("Desktop event exceeds the message limit")
+    return text
+
+
+def decode_message(text: str) -> Event:
+    if not isinstance(text, str) or len(text.encode("utf-8")) > MAX_FRAME_BYTES:
+        raise ValueError("Expected a bounded UTF-8 text message")
+    event = json.loads(text, object_pairs_hook=_unique_fields,
+                       parse_float=_finite_number, parse_constant=_finite_number)
+    validate_event(event)
+    return event
+
+
+def encode_event(event: Event) -> bytes:
+    """Encode a frame for the original JSON Lines transport."""
+    frame = encode_message(event).encode("utf-8") + b"\n"
     if len(frame) > MAX_FRAME_BYTES:
         raise ValueError("Desktop event exceeds the frame limit")
     return frame
@@ -23,10 +40,7 @@ def encode_event(event: Event) -> bytes:
 def decode_event(frame: bytes) -> Event:
     if not frame.endswith(b"\n") or len(frame) > MAX_FRAME_BYTES:
         raise ValueError("Invalid JSON Lines frame")
-    event = json.loads(frame.decode("utf-8"), object_pairs_hook=_unique_fields,
-                       parse_float=_finite_number, parse_constant=_finite_number)
-    validate_event(event)
-    return event
+    return decode_message(frame.decode("utf-8"))
 
 
 def _unique_fields(pairs: list) -> dict:

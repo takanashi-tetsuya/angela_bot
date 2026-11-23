@@ -5,7 +5,9 @@ from pathlib import Path
 import platform
 import sys
 
-from services.core.event_bus import decode_event, encode_event
+from websockets.asyncio.client import connect
+
+from services.core.event_bus import decode_message, encode_message
 
 
 def test_real_runtime_identity_and_approved_command_in_isolated_home(tmp_path):
@@ -31,14 +33,13 @@ def test_real_runtime_identity_and_approved_command_in_isolated_home(tmp_path):
             line = await asyncio.wait_for(child.stdout.readline(), timeout=10)
             assert line.startswith(b"Angela desktop service listening on 127.0.0.1:"), line
             port = int(line.rsplit(b":", 1)[-1])
-            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            peer = await connect(f"ws://127.0.0.1:{port}/", proxy=None)
 
             async def send(kind, **payload):
-                writer.write(encode_event({"type": kind, "payload": payload}))
-                await writer.drain()
+                await peer.send(encode_message({"type": kind, "payload": payload}))
 
             async def receive(kind):
-                event = decode_event(await asyncio.wait_for(reader.readline(), timeout=15))
+                event = decode_message(await asyncio.wait_for(peer.recv(), timeout=15))
                 assert event["type"] == kind, event
                 return event["payload"]
 
@@ -47,26 +48,35 @@ def test_real_runtime_identity_and_approved_command_in_isolated_home(tmp_path):
                 await receive("session.ready")
                 assert not (tmp_path / "data/desktop").exists()
                 await send("chat.send", text="/identity")
-                assert (await receive("avatar.state"))["expression"] == "thinking"
-                assert (await receive("avatar.state"))["animation"] == "talk"
+                assert (await receive("avatar.state"))["state"] == "thinking"
+                assert (await receive("avatar.action"))["action"] == "think"
+                assert (await receive("avatar.emotion"))["emotion"] == "neutral"
+                assert (await receive("avatar.state"))["state"] == "speaking"
+                assert (await receive("avatar.action"))["action"] == "speak"
+                await receive("speech.start")
                 replies = []
                 while True:
-                    event = decode_event(await asyncio.wait_for(reader.readline(), timeout=5))
-                    if event["type"] == "avatar.state":
-                        assert event["payload"]["expression"] == "neutral"
+                    event = decode_message(await asyncio.wait_for(peer.recv(), timeout=5))
+                    if event["type"] == "speech.end":
                         break
                     assert event["type"] == "chat.reply", event
                     replies.append(event["payload"]["text"])
+                assert (await receive("avatar.state"))["state"] == "idle"
+                assert (await receive("avatar.action"))["action"] == "idle"
                 text = "\n".join(replies)
                 assert "平台：desktop" in text and "ID：local" in text
                 await send("tool.request", name="system_name")
+                assert (await receive("tool.request"))["name"] == "system_name"
                 preview = await receive("tool.approval_requested")
                 await send("tool.approval", request_id=preview["request_id"], approved=True)
+                assert (await receive("avatar.state"))["state"] == "working"
+                assert (await receive("avatar.action"))["action"] == "work"
+                assert (await receive("avatar.state"))["state"] == "idle"
+                assert (await receive("avatar.action"))["action"] == "idle"
                 result = await receive("tool.result")
                 assert result["status"] == "ok" and result["output"].strip() == platform.system()
             finally:
-                writer.close()
-                await writer.wait_closed()
+                await peer.close()
         finally:
             if child.returncode is None:
                 child.terminate()

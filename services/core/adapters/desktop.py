@@ -5,6 +5,7 @@ import asyncio
 from pathlib import Path
 
 from packages.protocol.contracts.identity import PlatformIdentity
+from services.core.chatbot.call_options import accepts_keyword
 from services.core.event_bus import EventBus
 from services.core.state_manager import StateManager
 
@@ -30,24 +31,30 @@ class DesktopChat:
 
     async def handle(self, text: str, bus: EventBus, state: StateManager) -> None:
         async def send(reply: str) -> None:
-            await state.set_avatar("happy", "talk")
+            if state.speaking:
+                # The runtime delivers each paragraph independently.
+                reply = "\n\n" + reply
+            await state.begin_speech()
             # Even six-byte JSON control escapes fit inside a single 64 KiB frame.
             for offset in range(0, len(reply), 10000):
                 await bus.publish("chat.reply", text=reply[offset:offset + 10000])
 
-        await state.set_avatar("thinking")
+        await state.thinking()
         try:
             async with self._lock:
                 if self._runtime is None:
                     self._runtime = await self._factory()
+            options = {}
+            if accepts_keyword(self._runtime.process_message, "on_presentation"):
+                options["on_presentation"] = state.reaction
             delivered = await self._runtime.process_message(
                 identity=self._identity, text=text, conversation_key=self._identity.key + ":session:default",
-                send_text=send,
+                send_text=send, **options,
             )
             if not delivered:
                 await bus.publish("error", message="無法完成這次對話。")
         finally:
-            await state.set_avatar("neutral")
+            await state.finish_turn()
 
     async def close(self) -> None:
         if self._runtime is not None:

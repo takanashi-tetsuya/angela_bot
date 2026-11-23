@@ -41,6 +41,8 @@ async def plan_reaction(host: ConversationCoordinator, turn: RecalledTurn) -> Ro
         try:
             persona = host.persona_prompt_factory() if host.persona_prompt_factory is not None else ""
             state_options = {}
+            if identity.platform == "desktop" and accepts_keyword(host.social_reasoner.plan, "present_avatar"):
+                state_options["present_avatar"] = True
             if host.role_state_store is not None:
                 role_snapshot = host.role_state_store.read(identity, persona)
                 previous_role_state = role_snapshot.to_prompt()

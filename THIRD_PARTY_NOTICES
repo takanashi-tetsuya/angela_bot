@@ -15,6 +15,11 @@ Its original AGPL-3.0 license is retained in licenses/RootMem-AGPL-3.0.txt.
 The desktop client runs in a separately installed Godot Engine (MIT).
 https://godotengine.org/license/
 
+The bundled observatory.glb is a project-created placeholder. Private VRM
+characters selected by the user, including Angela-Balzac.vrm in the local
+workspace, are not distributed as part of this project. Their original
+character and model terms continue to apply.
+
 Local speech support invokes the separately installed whisper.cpp (MIT) and
 eSpeak NG (GPL-3.0-or-later). The local multilingual quantized Whisper model
 is distributed separately by ggerganov/whisper.cpp under the model card's MIT

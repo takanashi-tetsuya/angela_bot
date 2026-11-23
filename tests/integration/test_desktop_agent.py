@@ -58,7 +58,7 @@ def test_chat_and_tools_share_transport_and_have_separate_authority(tmp_path):
 
         gateway = lambda: GatewaySession(audit_path=tmp_path / "audit.jsonl")
         for run in range(2):
-            agent = DesktopAgent("test-token", runtime_factory=create_runtime, gateway_factory=gateway)
+            agent = DesktopAgent("test-token", transport="jsonl", runtime_factory=create_runtime, gateway_factory=gateway)
             port = await agent.start(0)
             try:
                 async with connect(port) as first, connect(port) as second:
@@ -99,7 +99,7 @@ def test_authentication_frame_limits_and_gateway_io_errors():
         async def unexpected_model():
             pytest.fail("The model should only start when a user sends a chat message")
 
-        agent = DesktopAgent("test-token", gateway_factory=UnavailableGateway, runtime_factory=unexpected_model)
+        agent = DesktopAgent("test-token", transport="jsonl", gateway_factory=UnavailableGateway, runtime_factory=unexpected_model)
         port = await agent.start(0)
         try:
             async with connect(port, token="wrong") as client:
@@ -148,7 +148,7 @@ def test_shutdown_disconnects_idle_client_and_releases_pending_turn():
         async def create_runtime():
             return Runtime()
 
-        agent = DesktopAgent("test-token", runtime_factory=create_runtime)
+        agent = DesktopAgent("test-token", transport="jsonl", runtime_factory=create_runtime)
         port = await agent.start(0)
         async with connect(port) as idle, connect(port) as busy:
             await idle.receive("session.ready")

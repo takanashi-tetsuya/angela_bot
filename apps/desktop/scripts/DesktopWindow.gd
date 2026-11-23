@@ -16,10 +16,17 @@ const MAX_HISTORY_ENTRIES := 32
 var _approvals: Array[Dictionary] = []
 var _history := PackedStringArray()
 var _append_to_reply := false
+var _walk_requested := false
 
 
 func _ready() -> void:
+	get_window().title = "Angela"
 	get_viewport().transparent_bg = true
+	$DesktopMotion.walking_changed.connect($Avatar.set_window_walking)
+	$Avatar.speaking_changed.connect(_refresh_motion)
+	_input.text_changed.connect(func(_text): _refresh_motion())
+	_input.focus_entered.connect(_refresh_motion)
+	_input.focus_exited.connect(_refresh_motion)
 	_client.received.connect(_on_event)
 	_client.availability_changed.connect(_on_availability)
 	_send.pressed.connect(func(): _send_chat(_input.text))
@@ -77,6 +84,9 @@ func _on_availability(available: bool) -> void:
 		_approvals.clear()
 		_approval.hide()
 		_append_to_reply = false
+		_walk_requested = false
+		$Avatar.reset_activity()
+		_refresh_motion()
 
 
 func _on_event(kind: String, data: Dictionary) -> void:
@@ -84,8 +94,16 @@ func _on_event(kind: String, data: Dictionary) -> void:
 		"chat.reply":
 			if data.get("text") is String:
 				_add_reply(data.text)
-		"avatar.state":
-			$Avatar.apply_state(data)
+		"avatar.action":
+			var action: String = data.get("action", "")
+			if action == "walk" and $DesktopMotion.is_enabled():
+				_walk_requested = true
+				_refresh_motion()
+				return
+			$Avatar.handle_event(kind, data)
+		"avatar.state", "avatar.emotion", "speech.start", "speech.end":
+			$Avatar.handle_event(kind, data)
+			_refresh_motion()
 		"tool.approval_requested":
 			_queue_approval(data)
 		"tool.result":
@@ -108,6 +126,7 @@ func _queue_approval(data: Dictionary) -> void:
 		if pending.request_id == data.request_id:
 			return
 	_approvals.append(data)
+	_refresh_motion()
 	if _approvals.size() == 1:
 		_show_approval()
 
@@ -126,3 +145,16 @@ func _resolve_approval(approved: bool) -> void:
 	var request: Dictionary = _approvals.pop_front()
 	_client.send_event("tool.approval", {"request_id": request.request_id, "approved": approved})
 	call_deferred("_show_approval")
+	_refresh_motion()
+
+
+func _refresh_motion() -> void:
+	var editing := _input.has_focus() and not _input.text.is_empty()
+	var available := _approvals.is_empty() and not editing
+	var idle: bool = $Avatar.state == "idle" and not $Avatar.face.speaking
+	$DesktopMotion.autonomous_enabled = idle
+	$DesktopMotion.set_available(available)
+	if _walk_requested and idle and available:
+		_walk_requested = false
+		if not $DesktopMotion.request_walk():
+			$Avatar.set_action("walk")

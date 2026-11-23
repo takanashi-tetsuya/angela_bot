@@ -12,17 +12,19 @@
 
 分開開發兩個程序時，在同一個終端機設定 `ANGELA_DESKTOP_TOKEN` 後啟動 `.venv/bin/angela-core`，並讓 Godot 繼承相同權杖。獨立服務預設使用 `127.0.0.1:41321`，可用 `ANGELA_DESKTOP_PORT` 指定埠。整合啟動器預設請作業系統分配可用埠。
 
-每行是一個 UTF-8 JSON 物件，含 `type` 和 `payload`，連同換行最多 64 KiB。流程依序如下。
+Godot 使用原生 WebSocket。每個文字訊息是一個 UTF-8 JSON 物件，含 `type` 和 `payload`，上限 64 KiB。權杖在第一個訊息驗證，連線成功後才能交談或要求工具。開發可用 `angela-core --mock` 切換示範回覆。既有 JSON Lines 客戶端可使用 `--transport jsonl` 啟動相容服務。
 
 | 用途 | 客戶端發送 | 核心回傳 |
 | --- | --- | --- |
 | 登入 | `session.hello` | `session.ready` |
-| 對話 | `chat.send` | `avatar.state`、`chat.reply` |
-| 工具 | `tool.request` | `tool.approval_requested`，附請求 ID 與固定參數 |
+| 對話 | `chat.send` | `avatar.state`、`avatar.action`、`avatar.emotion`。`speech.start` 和 `speech.end` 標示 `chat.reply` 文字開始送達與結束。 |
+| 工具 | `tool.request` | 通知 `tool.request`，再傳送 `tool.approval_requested`，附請求 ID 與固定參數 |
 | 決定 | `tool.approval` | `tool.result` |
 | 錯誤 | | `error` |
 
 事件結構見 [events.schema.json](../packages/protocol/events.schema.json)、[avatar.schema.json](../packages/protocol/avatar.schema.json) 和 [tools.schema.json](../packages/protocol/tools.schema.json)。
+
+桌面適配器從既有聊天執行器訂閱回覆與心理插件產生的角色提示。`StateManager` 將生命週期轉為事件。Godot 在本機選擇骨架動作、混合表情並控制嘴型。桌面目前以文字呈現回覆，這組說話事件標示文字呈現週期。KWin Bridge 由桌面啟動器按需建立，只有它和 KWin 腳本負責自主移動。[角色與 Wayland 平台實作](desktop-wayland.md)
 
 ## 工具執行
 
