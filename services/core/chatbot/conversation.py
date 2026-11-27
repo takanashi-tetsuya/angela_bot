@@ -22,6 +22,7 @@ class ChatTurn:
     # actual human text before image captions or other generated augmentation.
     # None is legacy/unspecified; "" explicitly means no human text was sent.
     source_user_text: str | None = None
+    reply_to: str | None = None
 
     def __post_init__(self) -> None:
         if self.source_user_text is not None and (
@@ -39,7 +40,7 @@ class ConversationSessionBuffer:
         self._messages: OrderedDict[str, deque[ChatTurn]] = OrderedDict()
 
     def add(self, identity_key: str, role: str, content: str, *, message_id: str | None = None,
-            source_user_text: str | None = None) -> None:
+            source_user_text: str | None = None, reply_to: str | None = None) -> None:
         if source_user_text is not None and (
             role != "user" or not isinstance(source_user_text, str)
         ):
@@ -54,7 +55,7 @@ class ConversationSessionBuffer:
                         if (turn.role, turn.content, turn.source_user_text) != (role, content, source_user_text):
                             raise ValueError('A conversation message ID cannot change role, content or source text')
                         return
-            turns.append(ChatTurn(role, content, message_id or uuid4().hex, source_user_text))
+            turns.append(ChatTurn(role, content, message_id or uuid4().hex, source_user_text, reply_to))
             while len(self._messages) > self.max_sessions:
                 self._messages.popitem(last=False)
 
@@ -63,6 +64,14 @@ class ConversationSessionBuffer:
         if key in self._messages:
             self._messages.move_to_end(key)
         return list(self._messages.get(key, ()))
+
+    def forget_exchange(self, session_key: str, user_source: str) -> None:
+        turns = self._messages.get(session_key)
+        if turns:
+            self._messages[session_key] = deque(
+                (t for t in turns if t.message_id != user_source and t.reply_to != user_source),
+                maxlen=self.max_messages,
+            )
 
     def clear(self, identity_key: str) -> int:
         return len(self._messages.pop(str(identity_key), ()))

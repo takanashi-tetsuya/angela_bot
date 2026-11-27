@@ -1,18 +1,15 @@
-"""Exercise coordinated reach and explicit contacts at three time steps on both actual rigs."""
+"""Exercise coordinated reach and explicit contacts at three time steps on the installed rigs."""
 from pathlib import Path
 import subprocess
 
 import pytest
 
-from test_godot_desktop import ROOT, desktop_project
+from test_godot_desktop import ROOT, avatar_project, desktop_project
 
 
-@pytest.mark.parametrize("private", [False, True], ids=["public-glb", "private-vrm"])
-def test_target_reach_and_contact_locks(desktop_project, private):
-    command, env = desktop_project
-    rig = ROOT / ("local_assets/Angela-Balzac.vrm" if private else "assets/characters/placeholder/observatory.glb")
-    if not rig.exists():
-        pytest.skip("Optional private humanoid VRM not installed")
+def test_target_reach_and_contact_locks(avatar_project):
+    command, env = avatar_project
+    rig = env["ANGELA_AVATAR_PATH"] or ROOT / "assets/characters/placeholder/observatory.glb"
     result = subprocess.run(
         [*command, "--fixed-fps", "60", "--script", str(Path(__file__).with_name("godot_body_coordination_probe.gd")), "--quit-after", "480"],
         env={**env, "ANGELA_BODY_RIG": str(rig), "ANGELA_AVATAR_PATH": str(rig)}, capture_output=True, text=True, timeout=20,

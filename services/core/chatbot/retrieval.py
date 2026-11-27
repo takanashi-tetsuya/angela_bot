@@ -107,7 +107,14 @@ async def prepare_turn(host: ConversationCoordinator, request: IncomingTurn) -> 
     if request.web is not None or (request.needs is not None and not request.needs.recall):
         memory = RetrievedMemory("", {})
     else:
-        memory = await recall(request.identity, query, **recall_kwargs)
+        try:
+            memory = await recall(request.identity, query, **recall_kwargs)
+        except (FileNotFoundError, ConnectionError, TimeoutError) as exc:
+            if not request.voice_turn:
+                raise
+            # The spoken exchange can still use its own delivered session history.
+            # Authorization failures and cancellation retain their usual semantics.
+            memory = RetrievedMemory("", {}, error=type(exc).__name__)
     require_live_task()
     if active():
         domains_trace: dict[str, Any] = {}

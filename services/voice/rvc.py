@@ -1,12 +1,14 @@
 """Offline LunaJP RVC-v2 timbre conversion using the upstream RVC inference CLI."""
 import argparse
 import asyncio
+from contextlib import suppress
 from functools import lru_cache
 import hashlib
 import io
 import os
 from pathlib import Path
 import shutil
+import signal
 import tempfile
 import wave
 import zipfile
@@ -80,13 +82,7 @@ def _check_wav(wav: bytes, *, output: bool = False) -> None:
             raise ValueError("Incomplete WAV audio")
 
 
-async def convert(wav: bytes, *, index_rate: float = INDEX_RATE, seed: int = 42) -> bytes:
-    """Convert a Qwen speech segment with the private Luna model, preserving its prosody."""
-    if not 0 <= index_rate <= 1:
-        raise ValueError("RVC index_rate must be between 0 and 1")
-    if type(seed) is not int or not 0 <= seed < 2**32:
-        raise ValueError("RVC seed must be an unsigned 32-bit integer")
-    _check_wav(wav)
+async def _runtime(seed):
     home = application_home()
     cache = home / ".cache/rvc"
     root = Path(os.getenv("ANGELA_RVC_ROOT", cache / "upstream")).expanduser().resolve()
@@ -100,6 +96,17 @@ async def convert(wav: bytes, *, index_rate: float = INDEX_RATE, seed: int = 42)
     env.update(TORCH_FORCE_WEIGHTS_ONLY_LOAD="1", HF_HUB_OFFLINE="1", RVC_CUDA_GRAPH="0",
                OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="4", ANGELA_RVC_SEED=str(seed),
                rmvpe_root=str(root / "assets/rmvpe"))
+    return python, root, model, env
+
+
+async def convert(wav: bytes, *, index_rate: float = INDEX_RATE, seed: int = 42) -> bytes:
+    """Convert a Qwen speech segment with the private Luna model, preserving its prosody."""
+    if not 0 <= index_rate <= 1:
+        raise ValueError("RVC index_rate must be between 0 and 1")
+    if type(seed) is not int or not 0 <= seed < 2**32:
+        raise ValueError("RVC seed must be an unsigned 32-bit integer")
+    _check_wav(wav)
+    python, root, model, env = await _runtime(seed)
     with tempfile.TemporaryDirectory(prefix="angela-luna-") as name:
         source, target = Path(name) / "qwen.wav", Path(name) / "luna.wav"
         source.write_bytes(wav)
@@ -116,6 +123,101 @@ async def convert(wav: bytes, *, index_rate: float = INDEX_RATE, seed: int = 42)
         result = target.read_bytes()
     _check_wav(result, output=True)
     return result
+
+
+class LunaSession:
+    """A single authenticated voice session's offline converter, reachable only over its pipes."""
+
+    def __init__(self):
+        self._process = self._startup = self._spawn = self._folder = None
+        self._lock = asyncio.Lock()
+        self._closed = False
+
+    def warm(self):
+        if self._closed:
+            return
+        if self._startup and not self._startup.done():
+            return
+        if self._process and self._process.returncode is None:
+            return
+        self._startup = asyncio.create_task(self._start())
+        # Preloading can fail before a spoken response is requested. convert()
+        # observes the actual failure; don't log an unhandled background exception.
+        self._startup.add_done_callback(lambda job: None if job.cancelled() else job.exception())
+
+    async def _start(self):
+        await self._release()
+        python, root, model, env = await _runtime(42)
+        self._folder = tempfile.TemporaryDirectory(prefix="angela-luna-live-")
+        command = [python, Path(__file__).with_name("rvc_worker.py").resolve(), "--conversation",
+                   model, self._folder.name, str(INDEX_RATE), str(RMS_MIX)]
+        try:
+            self._spawn = asyncio.create_task(asyncio.create_subprocess_exec(
+                *command, cwd=root, env=env, start_new_session=True,
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL))
+            self._process = await asyncio.shield(self._spawn)
+            self._spawn = None
+            async with asyncio.timeout(90):
+                if await self._process.stdout.readline() != b"ready\n":
+                    raise OSError("Could not prepare the local Luna conversation voice")
+        except BaseException:
+            await self._release()
+            raise
+
+    async def _release(self):
+        if self._spawn:
+            with suppress(OSError):
+                self._process = await self._spawn
+            self._spawn = None
+        child, self._process = self._process, None
+        if child is not None and child.returncode is None:
+            with suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGKILL)
+            await child.wait()
+        if self._folder:
+            self._folder.cleanup()
+            self._folder = None
+
+    async def convert(self, wav):
+        _check_wav(wav)
+        async with self._lock:
+            if self._closed:
+                raise RuntimeError("Luna conversation has ended")
+            self.warm()
+            await asyncio.shield(self._startup)
+            if self._closed:
+                raise RuntimeError("Luna conversation has ended")
+            child = self._process
+            folder = Path(self._folder.name)
+            source, target = folder / "qwen.wav", folder / "luna.wav"
+            try:
+                source.write_bytes(wav)
+                async with asyncio.timeout(120):
+                    child.stdin.write(b"C\n")
+                    await child.stdin.drain()
+                    if await child.stdout.readline() != b"done\n":
+                        raise OSError("Luna conversation conversion failed")
+                if target.stat().st_size > 120 * 40000 * 2 + 4096:
+                    raise ValueError("Luna output exceeds segment limit")
+                result = target.read_bytes()
+                _check_wav(result, output=True)
+                return result
+            except BaseException:
+                # An interrupted conversion must not emit a stale completion for
+                # the next turn. Reap upstream ffmpeg subprocesses along with RVC.
+                await self._release()
+                raise
+            finally:
+                source.unlink(missing_ok=True)
+                target.unlink(missing_ok=True)
+
+    async def close(self):
+        self._closed = True
+        job, self._startup = self._startup, None
+        if job and not job.done():
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
+        await self._release()
 
 
 if __name__ == "__main__":

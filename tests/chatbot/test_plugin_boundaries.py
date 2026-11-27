@@ -9,6 +9,7 @@ def test_only_plugin_manager_selects_concrete_plugins():
         "services/core": ("packages.plugins",),
         "packages/protocol/contracts": ("services", "packages.plugins"),
         "packages/plugins/memory": ("services", "packages.plugins.psychology"),
+        "packages/plugins/voice": ("services", "packages.plugins.memory", "packages.plugins.psychology"),
         "packages/plugins/psychology": ("services", "packages.plugins.memory"),
     }
     for component, forbidden in boundaries.items():

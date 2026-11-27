@@ -6,8 +6,9 @@ build-backend = "setuptools.build_meta"
 name = "angela-chatbot"
 version = "0.0.1"
 readme = "README.md"
-license-files = ["THIRD_PARTY_NOTICES", "licenses/*.txt", "third_party/codex/LICENSE", "third_party/codex/NOTICE"]
-description = "Angela chatbot with a Godot desktop client and memory and psychology plugins"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES", "licenses/*.txt", "third_party/codex/LICENSE", "third_party/codex/NOTICE"]
+description = "Angela chatbot with a Godot desktop client and memory, psychology and voice plugins"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "colorlog>=6.8", "google-genai>=0.1", "httpx>=0.28,<1", "jsonschema>=4.23",
@@ -54,7 +55,7 @@ namespaces = false
 [tool.setuptools.package-data]
 "services.core.chatbot" = ["config/*.toml", "prompts/*.toml"]
 "apps.desktop" = [
-    "project.godot", "playground/**/*", "scenes/**/*", "scripts/**/*", "shaders/**/*", "addons/**/*", "assets/**/*", "native/*",
+    "project.godot", "playground/**/*", "scenes/**/*", "scripts/**/*", "shaders/**/*", "addons/**/*", "assets/animations/*", "assets/audio/**/*", "assets/characters/placeholder/*", "native/*",
 ]
 "packages.protocol" = ["*.schema.json"]
 "services.tool_gateway" = ["policies/*.yaml"]

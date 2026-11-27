@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 from zoneinfo import ZoneInfo
 
-from packages.protocol.contracts.memory import RetrievedMemory
+from packages.protocol.contracts.memory import RetrievedMemory, is_personal_viewing_recall
 from packages.protocol.contracts.identity import PlatformIdentity
 from .dialog_continuity import previous_exchange
 
@@ -142,6 +142,7 @@ class DialogBackend:
         if window.basis == "ambiguous":
             return RetrievedMemory("", raw)
         cutoff = datetime.combine(datetime.fromisoformat(window.end).date(), time.max, self.zone) if window.end else None
+        viewing = is_personal_viewing_recall(question)
         owner_state, interest_topic = caller_interest_query(question)
         method = None
         if (window.basis == "unrestricted" and not owner_state
@@ -161,6 +162,9 @@ class DialogBackend:
                        for event in store.events()
                        if event.role == "user" and event.speaker == identity.platform_user_id
                        and (not (state_at_date or owner_state) or datetime.fromisoformat(event.recorded_at) <= claim_cutoff)]
+            if viewing:
+                from .src.sennmem.dialog_viewing import as_viewing_report
+                reports = [matched for report in reports if (matched := as_viewing_report(report, window))]
             reports, source_scores, raw["graph"] = self._graph_sources(question, reports,
                                                        controller=self._controller)
             if not reports:
@@ -172,7 +176,11 @@ class DialogBackend:
                                       until=observed_at, zone=self.zone, raw=raw, source_ids=source_ids)
             evidence = CallerPreferences(reports, interest_topic)
             calendar_details = {}
-            if window.precision == "month":
+            if viewing:
+                # Eligible L2 sources already match the person, action and civil date.
+                # A second lexical-overlap gate would discard Japanese originals for Chinese questions.
+                events = sorted(reports, key=lambda event: (event.event_on or "", event.recorded_at), reverse=True)[:8]
+            elif window.precision == "month":
                 raw["calendar_window"] = {"basis": window.basis, "start": window.start, "end": window.end}
                 events, calendar_details = month_events(expanded, window, reports, reference_date)
             else:
@@ -329,6 +337,19 @@ class DialogBackend:
     def retire_room_appointment(self, room, source_id, topic, now):
         with self._store(PlatformIdentity("telegram", str(room.user_id)), room.session) as store:
             return store.retire_appointment(source_id, topic, now)
+
+    def source_was_forgotten(self, identity, session_id, source_id):
+        with self._store(identity, session_id) as store:
+            return store.source_was_forgotten(source_id)
+
+    def has_withdrawn_sources(self, identity, session_id):
+        with self._store(identity, session_id) as store:
+            return store.has_withdrawn_sources()
+
+    def delivered_source_text(self, identity, session_id, source_id):
+        """Read the live human source, scoped to this owner and original audience."""
+        with self._store(identity, session_id) as store:
+            return store.source_text(source_id, identity.platform_user_id)
 
     def forget_source(self, identity, session_id, source_id):
         with self._store(identity, session_id) as store:

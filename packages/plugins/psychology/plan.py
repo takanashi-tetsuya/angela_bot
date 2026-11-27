@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, model_validator
 
+from packages.protocol.contracts.presentation import AvatarEmotion
 from .role_state import RoleStateSnapshot, RoleStateStore
 
 
@@ -32,7 +33,7 @@ class PlanPayload(BaseModel):
 
 
 class DesktopPlanPayload(PlanPayload):
-    emotion: Literal["neutral", "happy", "sad", "angry", "surprised", "confused"] | None = None
+    emotion: AvatarEmotion | None = None
     action: Literal["idle", "walk", "think", "speak", "work", "remind", "confused"] | None = None
 
 
@@ -76,6 +77,7 @@ class SocialPlan:
         *,
         user_text: str,
         reply_text: str,
+        dialogue_sources: tuple[str, ...] = (),
     ) -> dict | None:
         """Bind a grounded change to the real reply; delivery commits it later."""
         if self.status != "ready" or not isinstance(self.payload, PlanPayload):
@@ -89,4 +91,5 @@ class SocialPlan:
             source_refs=[self.source_map[ref] for ref in self.payload.refs],
             user_text=user_text,
             reply_text=reply_text,
+            dialogue_sources=dialogue_sources,
         )

@@ -38,8 +38,17 @@ func _run() -> void:
 		total += mesh.get_blend_shape_count()
 	assert(shape.item_count == total and total > 0)
 	assert(not mood.is_item_disabled(_mood_index(mood, "neutral")))
-	assert(face.expression_binding("curious") == "surprised")
-	assert("借用" in mood.get_item_text(_mood_index(mood, "curious")))
+	assert(panel.get_node("%Materials").visible == (model.pmx_materials != null))
+	if expected.get_extension() == "pmx":
+		assert(face.expression_binding("curious") == "curious")
+		assert(total == 41 and model.finger_bones.size() == 30 and model.spring_chains.size() == 8)
+		assert(model.skeleton.get_bone_count() == 235)
+		for key in ["blink", "aa", "ih", "ou", "ee", "oh"]:
+			assert(model.expressions[key][0][1] >= 0)
+		_check_materials(panel, model.pmx_materials)
+	else:
+		assert(face.expression_binding("curious") == "surprised")
+		assert("借用" in mood.get_item_text(_mood_index(mood, "curious")))
 	if expected.is_empty():
 		assert(face.expression_binding("confused") == "confused")
 		assert(mood.is_item_disabled(_mood_index(mood, "relaxed")))
@@ -109,3 +118,25 @@ func _run() -> void:
 	model.expressions = authored
 	print("Playground expression controls passed")
 	quit()
+
+
+func _check_materials(panel, appearance) -> void:
+	var picker: OptionButton = panel.get_node("%MaterialControl")
+	var lock: CheckBox = panel.get_node("%MaterialOverride")
+	var slider: HSlider = panel.get_node("%MaterialWeight")
+	assert(picker.item_count == 3)
+	for i in picker.item_count:
+		_pick(picker, i)
+		var name := picker.get_item_text(i)
+		lock.button_pressed = true
+		slider.value = 0.65
+		assert(is_equal_approx(appearance.weight(name), 0.65))
+		if name == appearance.LIGHT:
+			assert(appearance.controls[name].size() == 2)
+			appearance.set_automatic_light(0.32)
+			for binding in appearance.controls[name]:
+				assert(is_equal_approx(binding.mat.get_shader_parameter("lamp"), 0.65))
+		lock.button_pressed = false
+		assert(not appearance.has_override(name))
+		if name == appearance.LIGHT:
+			assert(is_equal_approx(appearance.weight(name), 0.32))

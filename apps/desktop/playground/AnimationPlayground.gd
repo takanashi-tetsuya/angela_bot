@@ -1,6 +1,7 @@
 extends Control
 
 const MotionPanel = preload("res://playground/panels/MotionPanel.gd")
+const ScreenAgentPanel = preload("res://playground/panels/ScreenAgentPanel.gd")
 const QualityPanel = preload("res://playground/panels/QualityPanel.gd")
 const ExpressionPanel = preload("res://playground/panels/ExpressionPanel.tscn")
 const VIEWS := {"front": "正面・全身", "side": "側面", "back": "背面", "portrait": "上半身", "desktop": "桌寵視角"}
@@ -68,6 +69,11 @@ func _ready() -> void:
 			quality.replay(config)
 	)
 	%Inspector.set_tab_title(2, "品質")
+	var screen_agent := ScreenAgentPanel.new()
+	screen_agent.name = "ScreenAgent"
+	%Inspector.add_child(screen_agent)
+	screen_agent.bind(avatar, %StageView)
+	%Inspector.set_tab_title(3, "螢幕代理")
 	if not _replay_after_reload.is_empty():
 		%Inspector.current_tab = 2
 		quality.replay.call_deferred(_replay_after_reload)

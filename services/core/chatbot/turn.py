@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Awaitable
 
+from services.core.chatbot.character_life import CharacterLife
 from services.core.chatbot.conversation import ChatTurn
 from services.core.chatbot.request_planning import PlannedChatRequest
 from services.core.chatbot.web_answer import WebEvidence
@@ -24,6 +25,8 @@ class IncomingTurn:
     web: WebEvidence | None
     mentioned_web: Awaitable[WebEvidence | None] | None
     needs: TurnNeeds | None
+    voice_turn: bool = False
+    character_life: CharacterLife | None = None
 
 
 @dataclass(slots=True)

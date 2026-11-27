@@ -8,6 +8,7 @@ import logging
 import re
 import unicodedata
 
+from packages.protocol.contracts.memory import is_personal_viewing_recall
 from services.core.chatbot.llm.engine import Message
 
 logger = logging.getLogger(__name__)
@@ -62,7 +63,9 @@ _CHAT_ONLY = re.compile(
     r"謝謝(?:你|妳)?|谢谢(?:你)?|嗯+|好(?:的|呀|啊)?|哈哈+|再見|再见|我(?:今天|現在|现在)?(?:好|很|有點|有点)?"
     r"(?:累|困|累了|想睡覺|想睡觉)|今天好累|"
     r"hi|hello|hey|how are you|good (?:morning|night|evening)|thanks?(?: you)?|thank you|"
-    r"こんにちは|こんばんは|おはよう(?:ございます)?|ありがとう(?:ございます)?|おやすみ(?:なさい)?)", re.I)
+    r"こんにちは|こんばんは|おはよう(?:ございます)?|ありがとう(?:ございます)?|おやすみ(?:なさい)?|もしもし|"
+    r"(?:マイクで)?(?:(?:わたし|私|僕)の)?(?:声[がは])?聞こえ(?:る|ます|ています|てる)(?:か)?|"
+    r"(?:你|妳)?[聽听](?:得到|得[見见]|到)(?:我(?:的[聲声]音|[說说][話话])?)?[嗎吗]|can you hear me)", re.I)
 # The remainder must consist entirely of ordinary conversational framing; an
 # unknown second name prevents the shortcut and stays visible to the classifier.
 _FRAME = re.compile(
@@ -248,7 +251,7 @@ async def _classify(text, engine, persona_names, *, route_turn):
     if not any(c.isalpha() for c in core) or _CHAT_ONLY.fullmatch(core):
         return TurnNeeds(memory_scope="none", social_plan=False)
     if route_turn:
-        if _PRIVATE_ONLY.fullmatch(core):
+        if _PRIVATE_ONLY.fullmatch(core) or is_personal_viewing_recall(core):
             return TurnNeeds(memory_scope="private", social_plan=False)
         if _DOCUMENT_ONLY.fullmatch(core):
             return TurnNeeds(memory_scope="knowledge", social_plan=False)

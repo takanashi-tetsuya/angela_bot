@@ -47,6 +47,52 @@ async def turn(peer, text):
             return events
 
 
+@pytest.mark.parametrize("advertise", [False, True])
+def test_autonomy_settings_status_is_negotiated_per_connection(advertise):
+    async def exercise():
+        features = "autonomy.v1, autonomy.speech-status.v1" if advertise else "autonomy.v1"
+        async with running(mock=True) as url:
+            async with connect(url, proxy=None, additional_headers={"X-Angela-Features":features}) as peer:
+                assert await hello(peer) == "session.ready"
+                supported = await receive(peer)
+                assert supported == {"type":"autonomy.supported","payload":{"speech_status":True} if advertise else {}}
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("enabled,advertise", [(False, False), (False, True), (True, False), (True, True)])
+def test_live_capture_requires_server_opt_in_and_capability_is_negotiated(enabled, advertise):
+    async def exercise():
+        headers = {"X-Angela-Features": "voice.live.v2"} if advertise else {}
+        async with running(mock=True, experimental_microphone=enabled) as url:
+            async with connect(url, proxy=None, additional_headers=headers) as peer:
+                assert await hello(peer) == "session.ready"
+                if enabled and advertise:
+                    assert (await receive(peer))["type"] == "voice.live.supported"
+                if not enabled:
+                    # Old, authenticated clients may still try capture without waiting for a handshake.
+                    await peer.send(message("voice.capture.begin", epoch=10, language="ja", stream=True))
+                    await peer.send(message("voice.capture.chunk", epoch=10, offset=0, data="AQA="))
+                    await peer.send(message("voice.capture.end", epoch=10))
+                    await peer.send(message("voice.interrupt", epoch=11))
+                events = await turn(peer, "/emotion happy")
+                assert all(not e["type"].startswith("voice.") for e in events)
+                assert any(e["type"] == "chat.reply" for e in events)
+    asyncio.run(exercise())
+
+
+def test_standalone_core_only_enables_microphone_via_command_line(monkeypatch):
+    from unittest.mock import AsyncMock
+    from services.core import agent
+
+    serve = AsyncMock()
+    monkeypatch.setattr(agent, "serve", serve)
+    monkeypatch.setenv("ANGELA_EXPERIMENTAL_MICROPHONE", "1")
+    assert agent.main([]) == 0
+    assert serve.await_args.kwargs["experimental_microphone"] is False
+    assert agent.main(["--experimental-microphone"]) == 0
+    assert serve.await_args.kwargs["experimental_microphone"] is True
+
+
 def test_mock_uses_application_protocol_and_never_needs_model_credentials():
     async def exercise():
         async with running(mock=True) as url, connect(url, proxy=None) as peer:
@@ -95,14 +141,18 @@ def test_websocket_requires_native_local_endpoint_authentication_and_text():
     asyncio.run(exercise())
 
 
-def test_approved_chatbot_reaction_reaches_desktop_without_private_planner_text(tmp_path):
+@pytest.mark.parametrize("emotion", ["surprised", "soft", "excited"])
+def test_approved_chatbot_reaction_reaches_desktop_without_private_planner_text(tmp_path, emotion):
     from packages.plugins.psychology import SocialReasoner
     from tests.psychology.test_role_state_integration import make_runtime
     from tests.psychology.test_social_reasoning import FakeEngine
 
     async def exercise():
         runtime, _, _, _, _ = make_runtime(tmp_path)
-        plan = {"hint": "private planning", "refs": ["T1"], "emotion": "surprised", "action": "remind"}
+        async def answer(**kwargs):
+            return "また会えてうれしいわ。"
+        runtime.coordinator.chat_engine.generate_response = answer
+        plan = {"hint": "private planning", "refs": ["T1"], "emotion": emotion, "action": "remind"}
         engine = FakeEngine(plan)
         runtime.coordinator.social_reasoner = SocialReasoner(engine)
 
@@ -112,7 +162,7 @@ def test_approved_chatbot_reaction_reaches_desktop_without_private_planner_text(
         async with running(runtime_factory=factory) as url, connect(url, proxy=None) as peer:
             assert await hello(peer) == "session.ready"
             rows = await turn(peer, "你好")
-            assert {"type": "avatar.emotion", "payload": {"emotion": "surprised"}} in rows
+            assert {"type": "avatar.emotion", "payload": {"emotion": emotion}} in rows
             assert {"type": "avatar.action", "payload": {"action": "remind"}} in rows
             assert any(e["type"] == "chat.reply" for e in rows)
             assert "private planning" not in repr(rows)

@@ -11,7 +11,7 @@ from referencing import Registry, Resource
 @cache
 def _validator() -> Draft202012Validator:
     resources = {}
-    for name in ("avatar", "tools", "voice", "agent", "events"):
+    for name in ("avatar", "tools", "voice", "agent", "autonomy", "mind", "events"):
         path = files(__package__).joinpath(f"{name}.schema.json")
         schema = json.loads(path.read_text(encoding="utf-8"))
         resources[schema["$id"]] = Resource.from_contents(schema)

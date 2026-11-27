@@ -6,6 +6,7 @@ post-delivery commit records the actual exchange and a disposable interpretation
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -16,6 +17,8 @@ import sqlite3
 import stat
 import threading
 from uuid import UUID, uuid4
+
+from packages.protocol.contracts.delivery import exchange_turn_id
 
 from .contracts import Identity
 
@@ -61,6 +64,14 @@ def _refs(values):
     if len(set(values)) != len(values):
         raise ValueError("duplicate role state references")
     return list(values)
+
+
+def _delivery_source(delivery_id: str) -> str | None:
+    try:
+        return exchange_turn_id(delivery_id, "user")
+    except ValueError:
+        # Standalone plugin callers may use opaque delivery IDs.
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,7 +170,9 @@ someone who can modify the database or pending outbox on disk.
             self._db.execute("BEGIN IMMEDIATE")
             tables = {row[0] for row in self._db.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
-            if tables and tables != {"role_store_metadata", "role_state", "role_state_event"}:
+            original = {"role_store_metadata", "role_state", "role_state_event"}
+            current = original | {"role_source", "role_erasure"}
+            if tables and tables not in (original, current):
                 raise ValueError("not a role state database")
             self._db.execute("""CREATE TABLE IF NOT EXISTS role_store_metadata (
                 key TEXT PRIMARY KEY, value TEXT NOT NULL)""")
@@ -174,6 +187,11 @@ someone who can modify the database or pending outbox on disk.
                 identity_key TEXT NOT NULL, base_revision INTEGER NOT NULL,
                 result_revision INTEGER NOT NULL, outcome TEXT NOT NULL,
                 user_sha256 TEXT NOT NULL, reply_sha256 TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+            self._db.execute("""CREATE TABLE IF NOT EXISTS role_source (
+                identity_key TEXT NOT NULL, source_id TEXT NOT NULL, scope_key TEXT NOT NULL,
+                PRIMARY KEY(identity_key,source_id,scope_key))""")
+            self._db.execute("""CREATE TABLE IF NOT EXISTS role_erasure (
+                identity_key TEXT NOT NULL, source_id TEXT NOT NULL, PRIMARY KEY(identity_key,source_id))""")
             if not tables:
                 self._db.executemany("INSERT INTO role_store_metadata(key,value) VALUES (?,?)",
                     [("schema_version", str(_VERSION)), ("storage_identity", str(uuid4()))])
@@ -181,6 +199,12 @@ someone who can modify the database or pending outbox on disk.
             if metadata.get("schema_version") != str(_VERSION):
                 raise ValueError("unsupported role state schema version")
             self._storage_identity = _uuid(metadata.get("storage_identity"))
+            if tables == original:
+                # Earlier databases did not record the history or recall used to
+                # form an appraisal. A known withdrawal invalidates that legacy
+                # appraisal, including any later state that incorporated it.
+                self._db.execute("""INSERT INTO role_source
+                    SELECT identity_key,'*',scope_key FROM role_state WHERE hint<>''""")
             self._db.execute("COMMIT")
         except BaseException:
             if self._db.in_transaction:
@@ -203,6 +227,16 @@ someone who can modify the database or pending outbox on disk.
             raise ValueError("role state requires a platform identity")
         return identity.key
 
+    @classmethod
+    def existing_revision(cls, path: Path, identity: Identity, persona: str) -> int:
+        """Read the version of an existing relationship without opening a chat or loading its text."""
+        if path.is_symlink() or not path.is_file():
+            return 0
+        scope_key = _scope(cls._identity(identity), _hash(_text(persona)))
+        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as db:
+            row = db.execute("SELECT revision FROM role_state WHERE scope_key=?", (scope_key,)).fetchone()
+        return row[0] if row else 0
+
     def read(self, identity: Identity, persona: str) -> RoleStateSnapshot:
         identity_key = self._identity(identity)
         persona_sha256 = _hash(_text(persona))
@@ -218,7 +252,7 @@ someone who can modify the database or pending outbox on disk.
         return RoleStateSnapshot(self.storage_identity, **dict(row), last_reply_was_failure=last_reply_was_failure)
 
     def propose(self, snapshot: RoleStateSnapshot, *, hint: str, source_refs: list[str],
-                user_text: str, reply_text: str) -> dict:
+                user_text: str, reply_text: str, dialogue_sources: tuple[str, ...] = ()) -> dict:
         with self._lock:
             self._open()
         if not isinstance(snapshot, RoleStateSnapshot):
@@ -234,13 +268,15 @@ someone who can modify the database or pending outbox on disk.
             "user_text": user_text, "reply_text": reply_text,
             "user_sha256": _hash(_text(user_text)), "reply_sha256": _hash(_text(reply_text)),
         }
+        if dialogue_sources:
+            proposal["dialogue_sources"] = sorted(set(dialogue_sources))
         return self._validated(proposal)
 
     # Compatibility with the original proposed public interface.
     proposal = propose
 
     def _validated(self, proposal) -> dict:
-        if type(proposal) is not dict or set(proposal) != _FIELDS:
+        if type(proposal) is not dict or set(proposal) not in (_FIELDS, _FIELDS | {"dialogue_sources"}):
             raise ValueError("invalid role state proposal fields")
         if type(proposal["version"]) is not int or proposal["version"] != _VERSION:
             raise ValueError("unsupported role state proposal version")
@@ -255,10 +291,48 @@ someone who can modify the database or pending outbox on disk.
             raise ValueError("invalid role state revision")
         _text(proposal["hint"], nonempty=True)
         refs = _refs(proposal["source_refs"])
+        if "dialogue_sources" in proposal:
+            for ref in _refs(proposal["dialogue_sources"]):
+                if len(ref) != 32 or UUID(ref).hex != ref:
+                    raise ValueError("invalid dialogue source identifier")
         for field in ("user", "reply"):
             if _digest(proposal[field + "_sha256"]) != _hash(_text(proposal[field + "_text"])):
                 raise ValueError("role state text digest mismatch")
         return dict(proposal, source_refs=refs)
+
+    def _clear_states(self, affected) -> None:
+        # Keep a new revision, so a pending proposal based on the erased state
+        # cannot pass the optimistic concurrency check and restore its text.
+        updated_at = datetime.now(timezone.utc).isoformat()
+        for (scope,) in affected:
+            self._db.execute("""UPDATE role_state SET revision=revision+1,hint='',last_user_text='',
+                last_reply_text='',updated_at=? WHERE scope_key=?""", (updated_at, scope))
+            self._db.execute("DELETE FROM role_source WHERE scope_key=?", (scope,))
+
+    def reconcile_legacy(self, identity: Identity, has_withdrawals: Callable[[], bool]) -> None:
+        """Earlier releases accepted deletions without clearing untraceable role summaries."""
+        owner = self._identity(identity)
+        sql = "SELECT scope_key FROM role_source WHERE identity_key=? AND source_id='*'"
+        with self._lock, self._db:
+            self._open()
+            if self._db.execute(sql, (owner,)).fetchone() is None or not has_withdrawals():
+                return
+            self._db.execute("BEGIN IMMEDIATE")
+            self._clear_states(self._db.execute(sql, (owner,)).fetchall())
+
+    def forget_source(self, identity: Identity, source_id: str, *, known_source: bool) -> None:
+        """Withdraw a source, its current relationship projections and pending uses."""
+        owner = self._identity(identity)
+        if len(source_id) != 32 or UUID(source_id).hex != source_id:
+            raise ValueError("invalid dialogue source identifier")
+        with self._lock, self._db:
+            self._open()
+            self._db.execute("BEGIN IMMEDIATE")
+            self._db.execute("INSERT OR IGNORE INTO role_erasure VALUES(?,?)", (owner, source_id))
+            affected = self._db.execute("""SELECT DISTINCT scope_key FROM role_source
+                WHERE identity_key=? AND (source_id=? OR (source_id='*' AND ?))""",
+                (owner, source_id, known_source)).fetchall()
+            self._clear_states(affected)
 
     def commit(self, proposal: dict, *, identity: Identity, user_text: str,
                reply_text: str, delivery_id: str) -> str:
@@ -289,10 +363,22 @@ someone who can modify the database or pending outbox on disk.
                 revision = current[0] if current else 0
                 if value["base_revision"] > revision:
                     raise ValueError("role state proposal revision is ahead of stored state")
-                outcome = "applied" if value["base_revision"] == revision else "stale"
+                sources = set(value.get("dialogue_sources", ()))
+                own_source = _delivery_source(delivery_id)
+                if own_source:
+                    sources.add(own_source)
+                withdrawn = any(self._db.execute(
+                    "SELECT 1 FROM role_erasure WHERE identity_key=? AND source_id=?",
+                    (value["identity_key"], source)).fetchone() for source in sources)
+                outcome = "applied" if value["base_revision"] == revision and not withdrawn else "stale"
                 updated_at = datetime.now(timezone.utc).isoformat()
                 if outcome == "applied":
                     revision += 1
+                    if own_source and "dialogue_sources" not in value:
+                        # A pending legacy proposal may not have recorded its inputs either.
+                        sources.add("*")
+                    self._db.executemany("INSERT OR IGNORE INTO role_source VALUES(?,?,?)",
+                        ((value["identity_key"], source, value["scope_key"]) for source in sources))
                     self._db.execute("""INSERT INTO role_state
                         (scope_key,identity_key,persona_sha256,revision,hint,last_user_text,last_reply_text,updated_at)
                         VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(scope_key) DO UPDATE SET

@@ -1,5 +1,5 @@
 extends SceneTree
-## The first fixture is a valid VRM. Every following fixture must select the public model.
+## The first fixture is a valid character. Every following fixture must select the public model.
 
 func _initialize() -> void:
 	call_deferred("_exercise")

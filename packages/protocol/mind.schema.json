@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:angela:mind",
+  "$defs": {
+    "card": {"enum":["moon","sea","forest"]},
+    "order": {"type":"array","minItems":3,"maxItems":3,"uniqueItems":true,"items":{"$ref":"#/$defs/card"}},
+    "version": {"type":"integer","minimum":0,"maximum":2147483647},
+    "entry": {
+      "type":"object","additionalProperties":false,"required":["version","order","editor"],
+      "properties":{
+        "version":{"$ref":"#/$defs/version"},"order":{"$ref":"#/$defs/order"},
+        "editor":{"enum":["seed","angela","user"]}
+      }
+    },
+    "edit": {
+      "type":"object","additionalProperties":false,"required":["request_id","version","order"],
+      "properties":{
+        "request_id":{"type":"string","pattern":"^[a-f0-9]{32}$"},
+        "version":{"$ref":"#/$defs/version"},"order":{"$ref":"#/$defs/order"}
+      }
+    },
+    "state": {
+      "type":"object","additionalProperties":false,"required":["current","history","colors","conflict"],
+      "properties":{
+        "current":{"$ref":"#/$defs/entry"},
+        "history":{"type":"array","maxItems":6,"items":{"$ref":"#/$defs/entry"}},
+        "colors":{"type":"object","propertyNames":{"$ref":"#/$defs/card"},"required":["moon","sea","forest"],
+                  "additionalProperties":{"type":"string","pattern":"^#[0-9a-f]{6}$"}},
+        "conflict":{"type":"boolean"}
+      }
+    }
+  }
+}

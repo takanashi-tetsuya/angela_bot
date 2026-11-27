@@ -46,6 +46,10 @@ class DeliveryLedger:
                     updated REAL NOT NULL,
                     answer_status TEXT
                 );
+                CREATE TABLE IF NOT EXISTS mind_handoff (
+                    delivery_id TEXT PRIMARY KEY REFERENCES delivery(id),
+                    mode TEXT NOT NULL CHECK(mode IN ('active', 'shadow'))
+                );
                 CREATE TABLE IF NOT EXISTS delivery_event (
                     platform TEXT NOT NULL, scope TEXT NOT NULL, event TEXT NOT NULL,
                     delivery_id TEXT NOT NULL REFERENCES delivery(id),
@@ -128,6 +132,47 @@ class DeliveryLedger:
         )
         if cursor.rowcount != 1:
             raise RuntimeError('delivery state changed')
+
+    def commit_with_handoff(self, delivery_id: str, mode: str | None) -> None:
+        """Commit the exchange and durable local handoff together; a retry never sends it again."""
+        if mode is None:
+            self.transition(delivery_id, "delivered", "committed")
+            return
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            self.transition(delivery_id, "delivered", "committed")
+            self.db.execute("INSERT INTO mind_handoff VALUES (?,?)", (delivery_id, mode))
+            self.db.execute("COMMIT")
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+
+    @staticmethod
+    def needs_character_recovery(path: Path, mode: str) -> bool:
+        """Probe without creating or migrating the desktop's ledger or initializing its models."""
+        if not path.is_file():
+            return False
+        from contextlib import closing
+
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            tables = {row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('delivery','mind_handoff')")}
+            if "mind_handoff" in tables and db.execute(
+                "SELECT 1 FROM mind_handoff WHERE mode=? LIMIT 1", (mode,)
+            ).fetchone():
+                return True
+            if "delivery" in tables:
+                return db.execute("SELECT 1 FROM delivery WHERE state='delivered' LIMIT 1").fetchone() is not None
+        return False
+
+    def pending_mind(self, mode: str):
+        return self.db.execute(
+            """SELECT d.id,d.payload FROM mind_handoff h JOIN delivery d ON h.delivery_id=d.id
+               WHERE h.mode=? AND d.state='committed' ORDER BY d.updated,d.id""", (mode,),
+        ).fetchall()
+
+    def finish_handoff(self, delivery_id: str) -> None:
+        self.db.execute("DELETE FROM mind_handoff WHERE delivery_id=?", (delivery_id,))
 
     def replace_prepared_payload(self, delivery_id: str, payload: dict) -> None:
         """Preserve event claims when an unsent reply must become a local notice."""

@@ -5,6 +5,8 @@ from functools import partial
 from time import perf_counter
 from typing import Any, Awaitable, Callable
 
+from services.core.chatbot.call_options import accepts_keyword
+from services.core.chatbot.character_life import private_desktop
 from services.core.chatbot.commit import commit_turn
 from services.core.chatbot.conversation import ConversationIngestionWorker, ConversationJournal, ConversationSessionBuffer
 from services.core.chatbot.final_answer_gate import FinalAnswerGate
@@ -14,7 +16,8 @@ from services.core.chatbot.reply import ChatReply
 from services.core.chatbot.request_planning import ChatRequestPlanner, fallback_retrieval_question
 from services.core.chatbot.retrieval import prepare_turn
 from services.core.chatbot.review import review_reply
-from services.core.chatbot.role_guidance import plan_reaction
+from services.core.chatbot.role_guidance import plan_reaction, relationship_dialogue_sources
+from services.core.chatbot.trace.live import protect_character_request
 from services.core.chatbot.turn import IncomingTurn
 from services.core.chatbot.web_answer import WebEvidence
 from services.core.chatbot.web_terms import TurnNeeds
@@ -43,6 +46,7 @@ class ConversationCoordinator:
         *,
         chat_engine: Any,
         fast_chat_engine: Any | None = None,
+        voice_chat_engine: Any | None = None,
         memory_system: MemoryPlugin,
         system_prompt_factory: Callable[[str], str],
         persona_prompt_factory: Callable[[], str] | None = None,
@@ -62,6 +66,7 @@ class ConversationCoordinator:
     ):
         self.chat_engine = chat_engine
         self.fast_chat_engine = fast_chat_engine
+        self.voice_chat_engine = voice_chat_engine
         self.memory_system = memory_system
         self.system_prompt_factory = system_prompt_factory
         self.persona_prompt_factory = persona_prompt_factory
@@ -117,7 +122,11 @@ class ConversationCoordinator:
 
 
     def _persona_fallback_reply(self, text: str) -> str:
-        """Apply only the configured form of address to local safe replies."""
+        """Localize reserved notices before they enter review and delivery."""
+        from services.core.chatbot.persona import get_reply_language
+        from services.core.chatbot.reply_notices import localize_notice
+
+        text = localize_notice(text, get_reply_language())
         if self.persona_fallback_address_factory is None:
             return text
         address = self.persona_fallback_address_factory().strip()
@@ -150,6 +159,8 @@ class ConversationCoordinator:
         web_evidence: WebEvidence | None = None,
         mentioned_web_lookup: Awaitable[WebEvidence | None] | None = None,
         turn_needs: TurnNeeds | None = None,
+        voice_turn: bool = False,
+        character_life=None,
     ) -> ChatReply:
         started = perf_counter()
         request = IncomingTurn(
@@ -158,16 +169,21 @@ class ConversationCoordinator:
             session_key=conversation_key or identity.key,
             allowed_scopes=allowed_scopes, knowledge_bases=knowledge_bases,
             public_group_context=public_group_context, web=web_evidence,
-            mentioned_web=mentioned_web_lookup, needs=turn_needs,
+            mentioned_web=mentioned_web_lookup, needs=turn_needs, voice_turn=voice_turn, character_life=character_life,
         )
         turn = await prepare_turn(self, request)
         role = await plan_reaction(self, turn)
         writing_started = perf_counter()
         writer = await prepare_writer(self, turn, role)
-        draft, metadata = await generate_reply(self, turn, writer, role)
-        turn.timings["chat_generation_seconds"] = round(
-            perf_counter() - writing_started - turn.timings["web_lookup_wait_seconds"], 6)
-        reviewed = await review_reply(self, turn, writer, draft, metadata)
+        with protect_character_request(writer.includes_character_notes):
+            draft, metadata = await generate_reply(self, turn, writer, role)
+            turn.timings["chat_generation_seconds"] = round(
+                perf_counter() - writing_started - turn.timings["web_lookup_wait_seconds"], 6)
+            reviewed = await review_reply(self, turn, writer, draft, metadata)
+        if writer.includes_character_notes:
+            for attempt in metadata.get("attempts", ()):
+                for key in ("request", "response", "messages", "system_prompt"):
+                    attempt.pop(key, None)
         for guidance in (role.current, role.previous):
             if guidance:
                 metadata = _omit_social_guidance(metadata, guidance)
@@ -175,8 +191,13 @@ class ConversationCoordinator:
         if (role.snapshot is not None and hasattr(role.plan, "propose_relationship")
                 and reviewed.completed_writer_reply and not reviewed.guard.get("emergency_fallback")
                 and metadata.get("final_gate_state", "approved") == "approved"):
+            options = {}
+            if (private_desktop(identity, request.session_key)
+                    and getattr(self.memory_system, "backend_name", None) == "sennmem-dialog"
+                    and accepts_keyword(role.plan.propose_relationship, "dialogue_sources")):
+                options["dialogue_sources"] = relationship_dialogue_sources(turn)
             proposal = role.plan.propose_relationship(
-                self.role_state_store, role.snapshot, user_text=request.source_text, reply_text=reviewed.text)
+                self.role_state_store, role.snapshot, user_text=request.source_text, reply_text=reviewed.text, **options)
         timings = {
             **turn.timings,
             "total_seconds": round(perf_counter() - started, 6),

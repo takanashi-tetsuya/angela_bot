@@ -3,6 +3,8 @@ import hashlib
 import io
 import os
 import struct
+import sys
+from pathlib import Path
 import wave
 import zipfile
 
@@ -74,6 +76,65 @@ def test_reject_incomplete_audio():
         asyncio.run(rvc.convert(pcm(24000)[:-2]))
 
 
+def test_conversation_reuses_one_worker_and_reaps_interrupted_audio(tmp_path, monkeypatch):
+    # Exercise the real subprocess transport without requiring CUDA or private weights.
+    executable = tmp_path / "worker"
+    executable.write_text(f"#!{sys.executable}\n" + """
+import sys, time, wave
+from pathlib import Path
+folder = Path(sys.argv[4])
+print('ready', flush=True)
+for i, command in enumerate(sys.stdin):
+    assert command == 'C\\n'
+    if i == 2:
+        (folder / 'converting').touch()
+        time.sleep(30)
+    with wave.open(str(folder/'qwen.wav')) as source:
+        samples = source.readframes(source.getnframes())
+    with wave.open(str(folder / 'luna.wav'),'wb') as out:
+        out.setparams((1,2,40000,0,'NONE',''))
+        out.writeframes(samples)
+    print('done', flush=True)
+""")
+    executable.chmod(0o700)
+
+    async def runtime(_seed):
+        return executable, tmp_path, tmp_path, os.environ.copy()
+    monkeypatch.setattr(rvc, "_runtime", runtime)
+
+    async def exercise():
+        session = rvc.LunaSession()
+        try:
+            session.warm()
+            job = session._startup
+            session.warm()
+            assert job is session._startup
+            assert await session.convert(pcm(24000)) == pcm(40000)
+            child = session._process
+            workspace = Path(session._folder.name)
+            assert await session.convert(pcm(24000)) == pcm(40000)
+            assert child is session._process and not list(workspace.iterdir())
+            pending = asyncio.create_task(session.convert(pcm(24000)))
+            async with asyncio.timeout(3):
+                while not (workspace / "converting").is_file():
+                    await asyncio.sleep(.01)
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+            assert child.returncode is not None and not workspace.exists()
+            assert await session.convert(pcm(24000)) == pcm(40000)
+            second = session._process
+        finally:
+            await session.close()
+        assert second.returncode is not None and session._process is None
+        session.warm()
+        with pytest.raises(RuntimeError, match="ended"):
+            await session.convert(pcm(24000))
+        assert session._startup is None
+
+    asyncio.run(exercise())
+
+
 @pytest.mark.parametrize("value", [-0.01, 1.01, float("nan")])
 def test_reject_invalid_index_rate(value):
     with pytest.raises(ValueError, match="index_rate"):
@@ -88,12 +149,21 @@ def test_real_luna_model_and_retrieval_mix():
     source = synthesize("Hello, Angela.", voice="en+f2")
 
     async def compare():
-        return [await rvc.convert(source, index_rate=ratio, seed=42) for ratio in (0.0, 0.65)]
+        single_shots = [await rvc.convert(source, index_rate=ratio, seed=42) for ratio in (0.0, 0.65)]
+        conversation = rvc.LunaSession()
+        try:
+            return *single_shots, await conversation.convert(source)
+        finally:
+            await conversation.close()
 
-    without_index, with_index = asyncio.run(compare())
+    without_index, with_index, warm = asyncio.run(compare())
     with wave.open(io.BytesIO(without_index)) as first, wave.open(io.BytesIO(with_index)) as second:
         assert first.getparams() == second.getparams() and second.getframerate() == 40000
         a = array("h", first.readframes(first.getnframes()))
         b = array("h", second.readframes(second.getnframes()))
         assert max(b) - min(b) > 1000
         assert sum(abs(left - right) for left, right in zip(a, b)) / len(a) > 10
+        with wave.open(io.BytesIO(warm)) as warm_output:
+            assert warm_output.getparams() == second.getparams()
+            live = array("h", warm_output.readframes(warm_output.getnframes()))
+            assert sum(abs(left - right) for left, right in zip(live, b)) / len(b) < 2

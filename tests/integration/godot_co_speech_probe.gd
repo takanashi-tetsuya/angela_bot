@@ -16,6 +16,8 @@ func _exercise() -> void:
 	var duration: float = data.duration
 	var performance: Dictionary = data.performance
 	assert(CueTrack.valid(performance, duration))
+	for emotion in ["soft", "excited"]:
+		assert(CueTrack.valid({"text":"聞こえたわ。", "emotion":emotion, "intensity":0.75}, duration))
 	assert(not CueTrack.valid({"text":"bad", "intensity":1, "emotion":"happy", "marks":[42]}, duration))
 	var expected_intent := String(data.intent)
 	var planned := CueTrack.plan(performance, audio, duration)

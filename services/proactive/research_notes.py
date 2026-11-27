@@ -102,6 +102,13 @@ class ResearchNotes:
                 return dict(json.loads(row["result"]), **self._disposition(row))
         return None
 
+    def receipts_after(self, owner: str, sequence: int) -> list[dict]:
+        """Opaque references for projecting verifier-owned results into local desktop state."""
+        with self._db() as db:
+            rows = db.execute("""SELECT rowid AS seq,task,execution,digest FROM observations
+                                 WHERE owner=? AND rowid>? ORDER BY rowid LIMIT 16""", (owner, sequence))
+            return [dict(row) for row in rows]
+
     def list(self, owner: str, task_id: str, limit: int = 20) -> list[dict]:
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("Note count must be between 1 and 100")

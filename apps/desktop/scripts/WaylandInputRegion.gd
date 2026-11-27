@@ -3,6 +3,7 @@ extends Node
 
 const NATIVE := &"AngelaWaylandInput"
 var _window: Window
+@onready var caption = $"../SpeechCaption"
 
 
 func _enter_tree() -> void:
@@ -36,6 +37,7 @@ func _after_draw() -> void:
 		return
 	if image.get_format() != Image.FORMAT_RGBA8:
 		image.convert(Image.FORMAT_RGBA8)
+	caption.restore_input_pixels(image)
 	if not _publish(image.get_data(), image.get_size()):
 		RenderingServer.frame_post_draw.disconnect(_after_draw)
 

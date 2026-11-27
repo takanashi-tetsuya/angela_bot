@@ -2,6 +2,45 @@
   "version": 1,
   "motions": [
     {
+      "id": "examine_crouch", "layer": "base", "duration": 4.0, "fade": 0.32,
+      "contacts": ["leftFoot", "rightFoot"], "hips_height": [[0, -0.16], [2, -0.17], [4, -0.16]],
+      "tracks": {
+        "spine": [[0, 12, 0, 0], [2, 14, 0, 0], [4, 12, 0, 0]],
+        "leftUpperLeg": [[0, -42, 0, 2], [4, -42, 0, 2]],
+        "rightUpperLeg": [[0, -42, 0, -2], [4, -42, 0, -2]],
+        "leftLowerLeg": [[0, 69, 0, 0], [4, 69, 0, 0]],
+        "rightLowerLeg": [[0, 69, 0, 0], [4, 69, 0, 0]],
+        "leftLowerArm": [[0, -32, 0, 0], [4, -32, 0, 0]],
+        "rightLowerArm": [[0, -28, 0, 0], [4, -28, 0, 0]]
+      }
+    },
+    {
+      "id": "lean_examine", "layer": "base", "duration": 3.0, "fade": 0.22,
+      "contacts": ["leftFoot", "rightFoot"],
+      "tracks": {
+        "spine": [[0, 11, 0, 0], [1.5, 14, 0, 0], [3, 11, 0, 0]],
+        "head": [[0, -4, 0, 0], [3, -4, 0, 0]],
+        "leftLowerArm": [[0, -13, 0, 0], [3, -13, 0, 0]]
+      }
+    },
+    {
+      "id": "stretch",
+      "layer": "base",
+      "duration": 6.0,
+      "fade": 0.32,
+      "priority": 18,
+      "cooldown": 12,
+      "semantics": ["stretch"],
+      "contacts": ["leftFoot", "rightFoot"],
+      "tracks": {
+        "spine": [[0, 0, 0, 0], [1.6, -5, 0, -2], [3.1, -5, 0, 1], [5, 0, 0, 0], [6, 0, 0, 0]],
+        "leftUpperArm": [[0, 0, 0, 0], [1.6, -14, 0, 28], [3.1, -15, 0, 29], [5, 0, 0, 0], [6, 0, 0, 0]],
+        "rightUpperArm": [[0, 0, 0, 0], [1.6, -14, 0, -28], [3.1, -13, 0, -27], [5, 0, 0, 0], [6, 0, 0, 0]],
+        "leftLowerArm": [[0, -12, 0, 0], [1.6, -5, 0, 0], [3.1, -5, 0, 0], [5, -12, 0, 0], [6, -12, 0, 0]],
+        "rightLowerArm": [[0, -12, 0, 0], [1.6, -5, 0, 0], [3.1, -5, 0, 0], [5, -12, 0, 0], [6, -12, 0, 0]]
+      }
+    },
+    {
       "id": "rest",
       "layer": "base",
       "duration": 4,

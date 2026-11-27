@@ -1,38 +1,46 @@
 # Angela
 
-Angela 可透過 Godot 桌寵、本機 console 或聊天平台交談。三種入口共用 AI 核心，以及 SENNMEM 的 L2–L1 聯想記憶插件和角色心理插件。
+Angela 是以 Godot 製作的 Linux 桌面角色，也提供本機文字介面與獨立的聊天平台適配器。桌面與平台共用 Python 對話核心、SENNMEM 聯想記憶及角色心理插件。
 
-## 啟動
+## 快速啟動
 
-在這份工作副本執行下列任一入口。
-
-```bash
-.venv/bin/angela-desktop
-.venv/bin/angela-console
-.venv/bin/angela-bot
-```
-
-在 KDE Wayland 桌面，Angela 會跟著整個桌面的滑鼠轉動眼睛和頭部。聊天框預設收起，角色下方有一個麥克風按鈕。單擊角色即可打開下方對話框，再點一下角色、按聊天框的 × 或按 Esc 都會收起對話框，角色會留在桌面。按住角色並移動滑鼠可拖曳桌寵。畫面上透明的區域會把點擊交給下方視窗。工具選單可讀取授權檔案、執行沙盒測試及預覽寫檔操作，也可輸入 `/dev 執行測試 test_math.py`。工作副本預設載入 `local_assets/Angela-Balzac.vrm`，其他安裝使用內建的 3D 佔位角色。可用 `--avatar /path/to/model.vrm` 指定自帶資源的人形 VRM 1.0 或 GLB。私人模型只在本機載入。
+在 Linux x86-64 或 ARM64 上 clone 本倉庫，進入目錄後執行：
 
 ```bash
-.venv/bin/angela-desktop --standalone --action walk --emotion happy
-.venv/bin/angela-desktop --mock
-.venv/bin/angela-desktop --kwin-movement
+./start
 ```
 
-第一個指令可單獨預覽角色。第二個可在對話框測試 `/action remind`、`/emotion happy` 或一般訊息。第三個連接既有 Chatbot，並開啟限於本次桌寵視窗的自主移動；也可搭配 `--mock`。初始位置、置頂與工作列顯示由 KDE 的視窗規則管理。[桌面設定與驗收](docs/desktop-wayland.md)
+首次啟動需要 Python 3.10 以上、系統 CA 憑證與網路。啟動器會重用相容的工具，缺少時下載經 SHA-256 驗證的 uv 和 Godot 4.7.2，由 uv 準備 Python 3.12、`.venv/` 和鎖定的依賴。安裝檔放在倉庫下的 `.cache/bootstrap/`，以目前使用者身分執行。
 
-Console 可以用 `/identity` 確認身分，用 `/memory_status` 查看可用知識庫。平台啟動器依 `ENABLE_TELEGRAM`、`ENABLE_QQ` 等設定啟用適配器。聊天模型預設使用 `services/core/chatbot/config/openai_tiered.toml`，也可用 `MODEL_CONFIG_PATH` 指定設定檔。
+乾淨環境會使用內建角色與離線示範回覆。點一下角色開啟對話框，輸入任意訊息或試試 `/emotion happy`。再點角色、按 × 或按 Esc 可收起對話框。按 F3 可預覽角色動作。
 
-點一下角色下方的麥克風即可連續用中文交談。說完稍停，Angela 會用聲音回答並同步嘴型。再點一次就會停止收音與朗讀。聊天框內另有「日語錄音」和日語「連續」模式。桌面聊天會沿用同一使用者的文字和語音記憶。[語音與授權](docs/voice.md) · [開發工具與人工批准](docs/tool-gateway.md) · [效能與測試](docs/desktop-performance.md)
+```bash
+./start --playground
+./start --standalone --action walk --emotion happy
+./start --headless --quit-after 30
+```
 
-桌寵可使用 Qwen 的女性情緒聲線，再以私人 LunaJP 模型轉換音色。可單獨輸出同一句話的 Qwen 原聲與 Luna 試聽檔。[聲線設定與對照試聽](docs/voice.md#女性情緒聲線與-luna-基底)
+Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫，例如 Ubuntu／Debian 的 `g++`、`libwayland-dev`。支援的 KDE Plasma 工作階段還提供全域視線追蹤和角色視窗移動。X11 或缺少 Wayland 擴充依賴時會開啟一般視窗，也可用 `./start --windowed` 指定。[Wayland 設定](docs/desktop-wayland.md)
 
-在桌寵視窗按 **F3** 可預覽分層動作，觀察說話、點頭與步態如何同時混合。附檔的 CC0 動作也可在這裡比較。[角色動作、外部剪輯與分階段驗收](docs/character-motion.md)
+## 連接對話模型
 
-開發動畫時可執行 `.venv/bin/angela-desktop --playground`。在「品質」頁可直接中斷兩個手勢、比較慣性轉場與交叉淡化、檢查骨架和足部接觸。離線預覽與桌寵使用相同的角色控制器。[Animation Playground 操作與驗收](docs/animation-playground.md) · [自然動作架構與研究](docs/natural-motion.md)
+將 `.env.example` 複製為 `.env`，填入 `OPENAI_API_KEY` 並啟用範例中的 `MODEL_CONFIG_PATH=config/desktop_openai.toml`。下次 `./start` 會使用該模型設定。`./start --mock` 可切回離線示範，`./start --real` 可明確要求使用正式核心。內建的 `config/openai_tiered.toml` 路由使用 OpenAI 與 SiliconFlow。
+
+其他入口包括 `.venv/bin/angela-console` 和 `.venv/bin/angela-bot`。聊天平台金鑰和允許名單在 `.env` 設定，平台程序獨立啟動。其他平台的依賴可用 `uv sync --locked --extra adapters` 安裝。設定優先順序為程序環境、應用目錄內的 `services/core/chatbot/.env`、應用目錄根下的 `.env`。
+
+## 選用模型與素材
+
+可用 `./start --avatar /path/to/character.glb` 載入有權使用的 GLB、VRM 1.0 或本機支援的 PMX。專案內建公開佔位角色，讀取 PMX 時會在原路徑找貼圖。預設查找路徑見[角色資料](docs/desktop-character.md)。
+
+語音模型、角色美術、私人記憶與劇情資料庫由使用者自行提供。語音模型可安裝到 `local_assets/voice/stellar/`。需要麥克風時執行 `./start --experimental-microphone`，再點麥克風開始收音。[語音選項與部署](docs/voice.md) · [動畫工作臺](docs/animation-playground.md)
+
+## 螢幕探索
+
+點角色 →「感知」選擇分享來源。Angela 會在本機找出值得注意的物件，視情況靠近、轉身或蹲看；專注時點她會立刻嚇一跳。「自主」可切換安靜模式、調整時段和發言頻率。執行 `./start --playground` 可離線重播同一套技能。[感知、隱私與驗收](docs/screen-aware-runtime.md) · [工作臺操作](docs/screen-playground.md)
 
 ## 自主任務
+
+桌面角色在 Core 啟動後即可自行留下疑問、回訪先前的念頭，並依據收到的回覆修正下一步。在聊天框問「你在想什麼？」可聽她用日語回答。從「工具 → 共享展牆」能看到她與你對同一份作品的編輯歷史，也可以問「你為什麼這樣排？」。[角色 Core 的設計、驗收與回退](docs/character-core.md)
 
 獨立的 Python 排程服務可在關閉桌寵後繼續研究、監測及執行已授權的開發工作。桌面聊天框可輸入 `/task help`，終端機可用 `.venv/bin/angela-agent list` 查看任務。例如，輸入 `/task create "追蹤發版條件" --watch release.md --until-text READY --every 300 --runs 24` 可定期檢查授權工作區中的文件。符合條件時，Angela 會主動報告結果。[設定服務、批准、研究筆記與恢復](docs/autonomous-agent.md)
 
@@ -44,10 +52,11 @@ Console 可以用 `/identity` 確認身分，用 `/memory_status` 查看可用�
 | `services/workers/`、`services/proactive/` | 分工研究、程式與監測，保存研究證據、變更和工作偏好。 |
 | `apps/desktop/` | Godot 場景、角色控制、聊天氣泡與工具核准介面。 |
 | `services/core/` | `agent.py` 服務桌面連線，`adapters/` 連接各平台，`chatbot/` 處理對話、回覆與送達。 |
+| `services/mind/` | 管理桌面角色身分、筆記與來源、思考排程、作品版本與行動回執。 |
 | `services/desktop_bridge/`、`infra/kwin/` | KDE Wayland 跨螢幕視線追蹤、自主移動與視窗規則。 |
 | `packages/plugins/` | `memory/` 負責雙層記憶，`psychology/` 負責角色反應與心理狀態。兩者由核心的 `plugin_manager.py` 載入。 |
 | `services/tool_gateway/` | 具名工具、四級權限、Rootless Podman、Codex 沙盒及審查、人工批准與審計。 |
-| `services/voice/` | 本機 WAV 語音辨識、合成與嘴型時間序列。 |
+| `services/voice/` | 本機串流語音辨識、分句合成與嘴型時間序列。 |
 | `packages/protocol/` | 桌面事件、工具與角色狀態的 JSON Schema，以及核心與插件共用的 Python 契約。 |
 | `assets/`、`local_assets/` | 公開美術與動畫、僅供本機使用的私人素材。 |
 | `infra/sandbox/`、`tests/`、`scripts/` | 沙箱映像建置、各模組與跨服務測試、工作副本啟動腳本。 |
@@ -56,35 +65,22 @@ Console 可以用 `/identity` 確認身分，用 `/memory_status` 查看可用�
 
 ## 使用記憶庫
 
-桌面端的安潔拉使用《樂園追放》電影人格與獨立劇情庫。可在聊天框輸入 `/tei ディンゴ` 查詢劇情，或告訴她希望使用的稱呼。桌面重新啟動後，同一身分可繼續沿用已保存的個人記憶。[角色資料、來源與個人記憶](docs/desktop-character.md)
+正式桌面核心會建立內建的劇情摘要索引。可用 `/memory_status` 查詢記憶狀態，或用 `/tei ディンゴ` 搜尋索引。可用 `SENNMEM_KNOWLEDGE_DB` 指定額外的唯讀知識庫路徑。需要本機語義編碼時，依照[記憶插件說明](packages/plugins/memory/README.md)配置 BGE-M3 GGUF 與 llama.cpp。
 
-此工作副本的 `data/sennmem/release/` 保留原有的雙層劇情庫，內含 52,013 個 L1 節點與 52,013 條硬連接。發布清單標記為部分語料，共有 11,018 個 L2 Episode。私人對話從 `data/sennmem-dialog/dialog.sqlite` 中該身分和受眾可讀的事件建立查詢視圖。私人視圖僅在記憶體內量化。
+原始碼啟動的資料預設儲存在專案目錄下。安裝 wheel 時使用 `$XDG_DATA_HOME/angela-chatbot`，未設定 XDG 時使用 `~/.local/share/angela-chatbot`。可用 `ANGELA_HOME` 指定共同的設定、素材和資料根目錄。
 
-```bash
-.venv/bin/sennmem prepare-pq16 --release data/sennmem/release
-.venv/bin/sennmem query --db data/sennmem/release --question '誰在尋找記憶？' --output /tmp/angela-recall.json
-```
-
-BGE-M3 的 dense embedding 為 1,024 維。索引將向量分成 16 個子空間，每個子空間儲存一個 8-bit 代碼。查詢對每個子空間的中心計算距離，再加總選出最接近的 L1 節點。已發布圖的索引位於 `data/sennmem/pq16/`，首次建立後可跨程序重用。索引綁定可見節點的定義、別名及模型指紋。已發布圖上後續核准的 L1 變更會重用既有節點代碼，只為新增與修改的定義計算向量。[BGE-M3 模型說明](https://huggingface.co/BAAI/bge-m3) · [Faiss PQ16 規格](https://github.com/facebookresearch/faiss/wiki/The-index-factory)
-
-## 在新機器安裝
+## 開發與測試
 
 ```bash
-python3.12 -m venv .venv
-.venv/bin/python -m pip install -e '.[dev]'
-cp .env.example .env
-```
-
-桌面入口使用 Godot 4.7.2 stable。可將 `godot` 放入 PATH 或 `.venv/bin/`，或使用 `angela-desktop --godot /path/to/godot`。目前工作副本已備妥 Linux 執行檔。[Godot 4.7.2 官方下載](https://godotengine.org/download/archive/4.7.2-stable/)
-
-Telegram 和 QQ 包含在基本安裝中。其他平台可安裝 `.[adapters]`。在 `.env` 填入啟用平台和回覆模型所需的憑證。程序環境的優先級最高，其次為 `services/core/chatbot/.env`，最後是根目錄的 `.env`。
-
-本機編碼需要 llama.cpp 的 `llama-server`。可將它加入 `PATH` 或設定 `SENNMEM_LLAMA_SERVER`。把 FP16 GGUF 權重存為 `data/models/bge-m3/bge-m3-FP16.gguf`，也可用 `SENNMEM_PQ16_MODEL` 指定檔案。程序會核對權重的 SHA-256，並只在本機 loopback 啟動編碼服務。使用 CPU 時可設 `SENNMEM_BGE_GPU_LAYERS=0`。[下載與核對 BGE-M3 FP16 GGUF](https://huggingface.co/gpustack/bge-m3-GGUF/blob/main/bge-m3-FP16.gguf)
-
-使用原始碼 checkout 時，資料預設放在專案下。安裝 wheel 時預設使用 `$XDG_DATA_HOME/angela-chatbot`，未設定 XDG 時使用 `~/.local/share/angela-chatbot`。可透過 `ANGELA_HOME` 改寫根目錄。憑證、模型、私人記憶及劇情庫由本機管理，Git 追蹤程式、公開設定、文件與測試。
-
-```bash
+./start --setup-only
+uv sync --locked --extra dev
 .venv/bin/python -m pytest
 ```
 
-Godot 整合測試可設定 `GODOT_BIN="$PWD/.venv/bin/godot"`。真實向量整合測試需要上述 BGE-M3 權重、llama.cpp 和可用的本機 loopback。
+若使用啟動器下載的 uv，在上例使用 `.cache/bootstrap/uv-0.13.9/uv`。Godot 整合測試可將 `GODOT_BIN` 設為 `.cache/bootstrap/godot-4.7.2/godot` 或對應的系統執行檔。真實向量、語音和 KDE 合成器測試各有額外的環境需求。[效能與測試](docs/desktop-performance.md) · [工具與人工核准](docs/tool-gateway.md)
+
+## 授權
+
+Angela 專案程式採用 [AGPL-3.0-only](LICENSE)。保留的第三方程式、動畫和資料各自適用其授權，詳見 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)。專案為非官方同人作品，原作人物和素材的權利歸各自權利人。
+
+部署聊天平台適配器時，可把對應原始碼的 HTTPS 網址填入 `ANGELA_SOURCE_URL`，供使用者透過 `/source` 取得。也請在平台的機器人簡介中列出該連結。

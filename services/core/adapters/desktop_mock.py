@@ -13,16 +13,13 @@ class MockRuntime:
             try:
                 validate_event({"type": f"avatar.{field}", "payload": {field: value}})
             except ValueError:
-                await send_text("這個示範指令的參數無效。")
+                await send_text("このコマンドの引数を確認してね。")
                 return True
             await on_presentation(**{field: value})
-            await send_text(f"已示範 {value}。")
+            await send_text(f"「{value}」を試してみたわ。")
         else:
             await on_presentation(emotion="happy")
-            if any("ぁ" <= character <= "ヿ" for character in text):
-                await send_text("こんにちは。こちらはアンジェラ。よく聞こえています。")
-            else:
-                await send_text("收到你的訊息了。這是本機桌寵的示範回覆。")
+            await send_text("こんにちは。こちらはアンジェラ。よく聞こえています。")
         await asyncio.sleep(0.6)
         return True
 
@@ -32,3 +29,14 @@ class MockRuntime:
 
 async def create_mock_runtime():
     return MockRuntime()
+
+
+async def mock_behavior_decision(request):
+    from services.autonomy.behavior import BEHAVIORS
+    from services.autonomy.model import Decision
+
+    action = "idle" if "idle" in request["allowed"] else request["allowed"][0]
+    rule = BEHAVIORS[action]
+    return Decision(action=action, goal="keep_company", attention=rule.targets[0],
+                    reason="Offline desktop rehearsal", priority=rule.priority,
+                    duration=float(rule.duration[0]), interruptible=True, speak=False, next_evaluation=60.)

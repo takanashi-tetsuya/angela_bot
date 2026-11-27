@@ -81,4 +81,25 @@ autowrap_mode = 3
 
 [node name="Clear" type="Button" parent="Margin/Controls"]
 unique_name_in_owner = true
-text = "清除全部手動權重"
+text = "清除臉部手動權重"
+
+[node name="Materials" type="VBoxContainer" parent="Margin/Controls"]
+unique_name_in_owner = true
+visible = false
+
+[node name="Divider" type="HSeparator" parent="Margin/Controls/Materials"]
+
+[node name="Title" type="Label" parent="Margin/Controls/Materials"]
+text = "模型材質"
+
+[node name="MaterialControl" type="OptionButton" parent="Margin/Controls/Materials"]
+unique_name_in_owner = true
+
+[node name="MaterialOverride" type="CheckBox" parent="Margin/Controls/Materials"]
+unique_name_in_owner = true
+text = "手動控制此材質"
+
+[node name="MaterialWeight" type="HSlider" parent="Margin/Controls/Materials"]
+unique_name_in_owner = true
+max_value = 1.0
+step = 0.01

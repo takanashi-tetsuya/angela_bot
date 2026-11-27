@@ -15,6 +15,22 @@ from typing import Any, Iterator
 from uuid import uuid4
 
 
+_private_request = ContextVar("private_character_request", default=False)
+
+
+def private_request() -> bool:
+    return _private_request.get()
+
+
+@contextmanager
+def protect_character_request(enabled: bool):
+    token = _private_request.set(_private_request.get() or enabled)
+    try:
+        yield
+    finally:
+        _private_request.reset(token)
+
+
 _turn_id: ContextVar[str | None] = ContextVar("aevnema_trace_turn", default=None)
 _bearer = re.compile(r"(?i)\bBearer\s+[^\s,;]+")
 _api_token = re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{12,}")
@@ -129,7 +145,7 @@ def emit(
 ) -> None:
     recorder = _recorder
     if recorder is not None:
-        recorder.write(kind, label, status=status, data=data, call_id=call_id)
+        recorder.write(kind, label, status=status, data=None if private_request() else data, call_id=call_id)
 
 
 def new_call_id() -> str:

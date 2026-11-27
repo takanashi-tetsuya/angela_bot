@@ -2,7 +2,8 @@ extends Node
 ## One writer combines expression, eyelids and speech on the rig's actual morph targets.
 
 const Behavior = preload("res://scripts/AvatarBehaviorBridge.gd")
-const FALLBACK := {"confused": "surprised", "curious": "surprised", "anxious": "sad"}
+const FALLBACK := {"confused": "surprised", "curious": "surprised", "anxious": "sad",
+		"soft": "relaxed", "excited": "happy"}
 
 var emotion := "neutral"
 var intensity := 1.0
@@ -134,7 +135,7 @@ func _blink_interval_scale() -> float:
 		scale = 1.18
 	if emotion in ["anxious", "surprised", "confused"]:
 		scale *= lerpf(1.0, 0.72, intensity)
-	elif emotion in ["sad", "relaxed"]:
+	elif emotion in ["sad", "relaxed", "soft"]:
 		scale *= lerpf(1.0, 1.20, intensity)
 	return scale
 

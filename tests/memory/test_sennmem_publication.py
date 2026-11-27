@@ -299,6 +299,7 @@ def test_hardlink_target_failure_is_not_hidden_by_json_sqlite_equality(workflow,
     assert not (tmp_path / 'release').exists()
 
 
+@pytest.mark.usefixtures("bge_m3")
 def test_prepare_pq16_and_install_native_release(workflow, tmp_path, monkeypatch, capsys):
     from packages.plugins.memory.src.sennmem.cli import main
 
@@ -343,6 +344,7 @@ def test_prepare_pq16_and_install_native_release(workflow, tmp_path, monkeypatch
     assert {file.name: digest(file) for file in installed.iterdir()} == before
 
 
+@pytest.mark.usefixtures("bge_m3")
 def test_committed_overlay_reuses_published_codes_and_scope_never_reads_base(workflow, tmp_path, monkeypatch):
     from contextlib import closing
     from packages.plugins.memory.src.sennmem import pq16

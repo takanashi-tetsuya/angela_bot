@@ -3,7 +3,7 @@ extends RefCounted
 ## Only the adapter owns these defaults. Previews do not mutate this state.
 
 const ACTIVITIES := ["idle", "conversation", "thinking", "working", "resting"]
-const EMOTIONS := ["neutral", "happy", "sad", "angry", "surprised", "confused", "curious", "relaxed"]
+const EMOTIONS := ["neutral", "happy", "sad", "angry", "surprised", "confused", "curious", "relaxed", "soft", "excited"]
 const ATTENTION := ["user", "center", "away"]
 
 var activity := "idle"

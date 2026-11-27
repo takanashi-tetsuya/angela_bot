@@ -19,7 +19,7 @@ def test_transcribed_development_command_stays_in_chat():
             transcript = "/dev 讀取 notes.md"
             await session.voice.submit_text(transcript)
             await session.turn
-            chat.handle.assert_awaited_once_with(transcript, session.bus, session.state)
+            chat.handle.assert_awaited_once_with(transcript, session.bus, session.state, voice_turn=True)
             gateway.request.assert_not_called()
         finally:
             await session.close()

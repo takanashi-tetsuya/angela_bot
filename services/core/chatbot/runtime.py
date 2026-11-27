@@ -5,9 +5,11 @@ import base64
 from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass, field
 import json
+import os
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from services.core.chatbot.character_life import CharacterLife, private_desktop
 from services.core.chatbot.prompts import VISION_SYSTEM, VISION_USER
 from services.core.chatbot.chat_service import ConversationCoordinator
 from services.core.chatbot.call_options import accepts_keyword
@@ -19,8 +21,9 @@ from services.core.chatbot.persona import (
     apply_model_setting,
     get_persona_greeting,
     get_persona_names,
+    get_reply_language,
 )
-from services.core.plugin_manager import load_memory, load_psychology
+from services.core.plugin_manager import forget_inactive_relationship, load_memory, load_psychology
 from services.core.chatbot.startup import create_runtime
 from services.core.chatbot.outbox import DeliveryOutbox, SendText, review_outbound, send_final_reply
 from services.core.chatbot.memory_commands import memory_command, memory_status
@@ -88,6 +91,8 @@ class AdapterRuntime:
     turn_classifier: Callable[..., Awaitable[TurnNeeds]] | None = None
 
     psychology_plugin: Any | None = None
+    character_life: CharacterLife | None = None
+    role_state_path: Path | None = None
 
     @property
     def outbox(self) -> DeliveryOutbox:
@@ -99,6 +104,7 @@ class AdapterRuntime:
         if existing is None or existing.ledger is not ledger:
             self._outbox = DeliveryOutbox(
                 ledger, self.coordinator, getattr(self, "journal", None), getattr(self, "memory", None),
+                character_life=getattr(self, "character_life", None),
                 has_legacy_workers=any(getattr(self, field, None) is not None
                                        for field in ("ingestion_worker", "growth_worker")),
             )
@@ -107,9 +113,10 @@ class AdapterRuntime:
     @classmethod
     async def create(
         cls, *, memory_factory: Callable[[Path], MemoryPlugin] = load_memory,
-        psychology_factory=load_psychology,
+        psychology_factory=load_psychology, character_life=None,
     ) -> "AdapterRuntime":
-        return await create_runtime(cls, memory_factory=memory_factory, psychology_factory=psychology_factory)
+        return await create_runtime(cls, memory_factory=memory_factory, psychology_factory=psychology_factory,
+                                    character_life=character_life)
 
     async def close(self) -> None:
         if self._closed:
@@ -157,7 +164,13 @@ class AdapterRuntime:
             # The conversation path performs the lookup inside its concurrency and delivery boundaries.
             return None
         if command == "start":
-            return get_persona_greeting()
+            greeting = get_persona_greeting()
+            if os.getenv("ANGELA_SOURCE_URL", "").strip():
+                greeting += "\n\n輸入 /source 查看此版本的原始碼。"
+            return greeting
+        if command == "source":
+            source_url = os.getenv("ANGELA_SOURCE_URL", "").strip()
+            return f"此版本的對應原始碼：{source_url}" if source_url else "可向本服務的管理者索取此版本的對應原始碼。"
         if command == "identity":
             return (
                 f"平台：{identity.platform}\n"
@@ -183,15 +196,29 @@ class AdapterRuntime:
         if command == "memory_status":
             return await self.memory_status(identity, conversation_key=conversation_key)
         if command in {"tei", "episodes", "forget_episode"}:
-            result = await memory_command(self.memory, identity, command, args, conversation_key)
+            life = getattr(self, "character_life", None)
+            forget = self._forget_character_source if life and private_desktop(identity, conversation_key) else None
+            result = await memory_command(self.memory, identity, command, args, conversation_key, on_forget=forget)
             if result is not None:
                 return result
         if command == "model":
             return apply_model_setting(self.model_settings_store, identity, args)
         return (
-            "未知命令。可用命令：/start、/identity、/clear、"
+            "未知命令。可用命令：/start、/source、/identity、/clear、"
             "/memory_status、/episodes、/forget_episode、/tei、/search、/model。"
         )
+
+    def _forget_character_source(self, identity, session, source_id) -> None:
+        self.character_life.forget(identity, session, source_id)
+        roles = getattr(self.coordinator, "role_state_store", None)
+        if roles is not None or self.role_state_path is not None:
+            known = self.memory.delivered_source_text(identity, session, source_id) is not None
+            if roles is not None:
+                roles.forget_source(identity, source_id, known_source=known)
+            else:
+                forget_inactive_relationship(self.role_state_path, identity, source_id, known_source=known)
+        self.coordinator.sessions.forget_exchange(session, source_id)
+        self._mention_cache.pop((identity.key, session), None)
 
     async def describe_images(self, images: list[tuple[bytes, str]]) -> str:
         if not images:
@@ -232,6 +259,7 @@ class AdapterRuntime:
                                       role_lock_held: bool = False) -> None:
         if getattr(self, "delivery_ledger", None) is None:
             return
+        self.outbox.retry_mind_handoffs()
         for row in self.delivery_ledger.pending_commits():
             try:
                 if getattr(self.coordinator, "role_state_store", None) is None:
@@ -261,6 +289,7 @@ class AdapterRuntime:
         event_claims: list[EventClaim] | None = None,
         public_group_context: str = "",
         on_presentation: Callable[..., Awaitable[None]] | None = None,
+        voice_turn: bool = False,
     ) -> bool:
         if not hasattr(self, "_delivery_locks"):
             self._delivery_locks = {}
@@ -294,6 +323,7 @@ class AdapterRuntime:
                 identity=identity, text=text, send_text=send_text,
                 conversation_key=conversation_key, set_typing=set_typing,
                 images=images, event_claims=claims,
+                **({"voice_turn": True} if voice_turn else {}),
                 **({"on_presentation": on_presentation} if on_presentation else {}),
                 **({"public_group_context": public_group_context} if public_group_context else {}),
             )
@@ -319,6 +349,7 @@ class AdapterRuntime:
         event_claims: list[EventClaim] | None = None,
         public_group_context: str = "",
         on_presentation: Callable[..., Awaitable[None]] | None = None,
+        voice_turn: bool = False,
     ) -> bool:
         clean_text = text.strip()
         source_user_text = clean_text
@@ -403,8 +434,10 @@ class AdapterRuntime:
             async with self.semaphore:
                 emit("route", "進入對話協調器", status="started", data={"text": clean_text})
                 handle_options = {}
+                if voice_turn:
+                    handle_options["voice_turn"] = True
                 if search_request is not None:
-                    lookup = await explicit_lookup(search_request, identity.platform)
+                    lookup = await explicit_lookup(search_request)
                     if isinstance(lookup, str):
                         answer_send_started = True
                         await local_send(lookup)
@@ -429,6 +462,11 @@ class AdapterRuntime:
                             self._look_up_mentions(identity, source_user_text, terms=terms,
                                                    conversation_key=conversation_key))
                         handle_options["mentioned_web_lookup"] = mentioned_web_lookup
+                life = getattr(self, "character_life", None)
+                if (life and not public_group_context and search_request is None
+                        and private_desktop(identity, conversation_key) and not image_rows
+                        and accepts_keyword(self.coordinator.handle, "character_life")):
+                    handle_options["character_life"] = life
                 if public_group_context:
                     handle_options["public_group_context"] = public_group_context
                 if accepts_keyword(self.coordinator.handle, "source_user_text"):
@@ -476,7 +514,7 @@ class AdapterRuntime:
                 if self.delivery_ledger is not None:
                     row = self.outbox.prepare_reply(
                         payload, reply, event_claims or [], identity=identity, source_user_text=source_user_text,
-                        remember_user_text=search_request is None,
+                        remember_user_text=search_request is None, character_exchange="character_life" in handle_options,
                     )
                     answer_send_started = True
                     return await self.outbox.deliver(row, send_text)
@@ -498,7 +536,8 @@ class AdapterRuntime:
             logger.exception("处理 %s 消息失败", identity.platform)
             if not answer_send_started:
                 with suppress(Exception):
-                    failure_reply = f"这次处理失败了：{type(exc).__name__}"
+                    failure_reply = ("今回は返事をまとめられなかったわ。もう一度聞いてくれる？"
+                                     if get_reply_language() == "ja" else f"这次处理失败了：{type(exc).__name__}")
                     emit("transport", "傳送錯誤回覆", status="started",
                          data={"text": failure_reply})
                     await local_send(failure_reply)

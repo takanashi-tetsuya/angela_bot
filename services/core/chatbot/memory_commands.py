@@ -30,7 +30,7 @@ async def memory_status(
 
 
 async def memory_command(memory, identity: PlatformIdentity, command: str, args: list[str],
-                         conversation_key: str | None) -> str | None:
+                         conversation_key: str | None, *, on_forget=None) -> str | None:
     documents = getattr(memory, "supports_documents", False)
     if command == "tei" and not documents:
         return "目前沒有啟用知識庫。"
@@ -47,7 +47,15 @@ async def memory_command(memory, identity: PlatformIdentity, command: str, args:
     if command == "forget_episode" and getattr(memory, "backend_name", None) == "sennmem-dialog":
         if len(args) != 1 or not re.fullmatch("[a-f0-9]{32}", args[0]):
             return "輸入 /forget_episode 加上對話記憶的來源 ID，可刪除該事件與衍生記憶。"
-        found = memory.forget_source(identity, conversation_key or identity.key, args[0])
+        session = conversation_key or identity.key
+        if on_forget:
+            # Tombstone first. A crash between stores may suppress an event early,
+            # but can never leave a live mind note after a successful deletion.
+            on_forget(identity, session, args[0])
+        found = memory.forget_source(identity, session, args[0])
+        if on_forget:
+            return ("会話の記憶と、それに基づくメモや直近のやり取りを消したわ。配信記録は別に残るわ。"
+                    if found else "この会話の記憶には、その記録は見当たらないわ。")
         return ("已從對話記憶庫刪除該事件及其衍生記憶。近期會話、交付帳本和平台紀錄另行保存。"
                 if found else "本對話的記憶庫沒有這筆來源。")
     if command == "tei" and documents:

@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 from time import perf_counter
 
 from services.core.chatbot.call_options import accepts_keyword
+from services.core.chatbot.character_life import private_desktop
 from services.core.chatbot.reply import ChatReply, require_live_task
 from services.core.chatbot.turn import RecalledTurn
 from services.core.chatbot.trace.live import emit
@@ -26,6 +27,10 @@ async def commit_turn(host: ConversationCoordinator, turn: RecalledTurn, chat_re
     clarification_of = chat_reply.dialog_clarification_of
     query, route = turn.plan.retrieval_question, turn.plan.route
     require_live_task()
+    if (private_desktop(identity, session_key)
+            and getattr(host.memory_system, "backend_name", None) == "sennmem-dialog"
+            and host.memory_system.source_was_forgotten(identity, session_key, exchange_turn_id(delivery_id, "user"))):
+        return
     postprocess_started = perf_counter()
     emit("postprocess", "記憶與日誌後處理", status="started",
          data={"growth_enabled": host.growth_worker is not None,
@@ -34,7 +39,8 @@ async def commit_turn(host: ConversationCoordinator, turn: RecalledTurn, chat_re
     # erase the conversation from the next turn's working context.
     host.sessions.add(session_key, "user", clean_text,
         message_id=exchange_turn_id(delivery_id, "user"), source_user_text=memory_user_text)
-    host.sessions.add(session_key, "assistant", reply, message_id=exchange_turn_id(delivery_id, "assistant"))
+    host.sessions.add(session_key, "assistant", reply, message_id=exchange_turn_id(delivery_id, "assistant"),
+                      reply_to=exchange_turn_id(delivery_id, "user"))
     if chat_reply.role_state_proposal is not None:
         # Independent character state: never pass it to the journal,
         # memory extractor, or ordinary generation metadata.
@@ -49,6 +55,10 @@ async def commit_turn(host: ConversationCoordinator, turn: RecalledTurn, chat_re
             **({"recorded_at": memory_recorded_at} if memory_recorded_at is not None else {}),
             **({"clarification_of": clarification_of} if clarification_of else {}),
         )
+        life = turn.request.character_life
+        if (life and life.mode in {"active", "shadow"} and not turn.request.public_group_context
+                and getattr(host.memory_system, "delivered_source_text", None)):
+            life.project(host.memory_system, identity, session_key, delivery_id, host.memory_system.storage_identity)
     record_answer = getattr(host.memory_system, 'record_answer', None)
     if record_answer is not None:
         try:

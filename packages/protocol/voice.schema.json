@@ -9,13 +9,21 @@
       "type": "object", "additionalProperties": false, "required": ["epoch"],
       "properties": {"epoch": {"$ref": "#/$defs/sequence"}}
     },
+    "started": {
+      "type": "object", "additionalProperties": false, "required": ["epoch"],
+      "properties": {"epoch": {"$ref": "#/$defs/sequence"}, "segment": {"$ref": "#/$defs/sequence"}}
+    },
     "capture_begin": {
       "type": "object", "additionalProperties": false, "required": ["epoch"],
-      "properties": {"epoch": {"$ref": "#/$defs/sequence"}, "language": {"enum": ["auto", "zh", "ja"]}}
+      "properties": {"epoch": {"$ref": "#/$defs/sequence"}, "language": {"enum": ["auto", "zh", "ja"]}, "stream": {"type": "boolean"}}
     },
     "configure": {
       "type": "object", "additionalProperties": false, "required": ["epoch", "enabled"],
-      "properties": {"epoch": {"$ref": "#/$defs/sequence"}, "enabled": {"type": "boolean"}}
+      "properties": {"epoch": {"$ref": "#/$defs/sequence"}, "enabled": {"type": "boolean"}, "stream": {"type": "boolean"}}
+    },
+    "microphone": {
+      "type":"object", "additionalProperties":false, "required":["epoch","enabled"],
+      "properties":{"epoch":{"$ref":"#/$defs/sequence"},"enabled":{"type":"boolean"}}
     },
     "chunk": {
       "type": "object", "additionalProperties": false, "required": ["epoch", "offset", "data"],
@@ -40,6 +48,7 @@
       "type": "object", "additionalProperties": false, "required": ["epoch", "rate", "length", "mouth"],
       "properties": {
         "epoch": {"$ref": "#/$defs/sequence"}, "rate": {"type": "integer", "minimum": 8000, "maximum": 48000},
+        "segment": {"$ref": "#/$defs/sequence"},
         "length": {"$ref": "#/$defs/offset", "minimum": 2},
         "mouth": {"type": "array", "minItems": 1, "maxItems": 3002, "items": {"type": "number", "minimum": 0, "maximum": 1}},
         "performance": {"$ref": "#/$defs/performance"}

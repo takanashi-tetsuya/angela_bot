@@ -2,7 +2,9 @@ extends Node
 ## Queue PCM segments, then drive the avatar from the device's audible playback time.
 
 signal drained
+signal segment_started(segment: int)
 signal invalid_audio
+signal caption_changed(text: String)
 const SpeechPerformance = preload("res://scripts/motion/SpeechPerformance.gd")
 var _player := AudioStreamPlayer.new()
 var _avatar
@@ -13,6 +15,7 @@ var _buffered := 0
 var _complete := false
 var _latency := 0.0
 var _previous_position := 0.0
+var _caption := ""
 
 
 func _ready() -> void:
@@ -23,6 +26,16 @@ func _ready() -> void:
 
 func attach(avatar) -> void:
 	_avatar = avatar
+
+
+func set_output_bus(bus_name: StringName) -> void:
+	_player.bus = bus_name
+
+
+func _show_caption(value: String) -> void:
+	if _caption != value:
+		_caption = value
+		caption_changed.emit(value)
 
 
 func busy() -> bool:
@@ -41,7 +54,7 @@ func begin(data: Dictionary) -> void:
 		invalid_audio.emit()
 		return
 	_incoming = {"pcm": PackedByteArray(), "length": length, "rate": rate, "mouth": data.mouth,
-			"performance":performance}
+			"performance":performance, "segment":int(data.get("segment", 0)), "started":false}
 	_buffered += length
 	_complete = false
 
@@ -81,6 +94,7 @@ func _next() -> void:
 	if _queue.is_empty():
 		_player.stream = null
 		set_process(false)
+		_show_caption("")
 		if _avatar:
 			if _complete:
 				_avatar.clear_voice_mouth()
@@ -107,16 +121,23 @@ func _next() -> void:
 
 
 func _process(_delta: float) -> void:
-	if not _player.playing or not _avatar:
+	if not _player.playing or _current.is_empty():
 		return
 	var audible := _player.get_playback_position() + AudioServer.get_time_since_last_mix() - _latency
+	if audible < 0.0:
+		return
+	if not _current.started:
+		_current.started = true
+		segment_started.emit(_current.segment)
+	var spoken: String = _current.performance.get("text", "")
 	_previous_position = maxf(_previous_position, audible)
-	var frames: Array = _current.mouth
-	var index := mini(int(_previous_position / 0.04), frames.size() - 1)
-	if index >= 0:
-		_avatar.set_voice_mouth(clampf(float(frames[index]), 0, 1))
-	if audible >= 0.0:
+	if _avatar:
+		var frames: Array = _current.mouth
+		var index := mini(int(_previous_position / 0.04), frames.size() - 1)
+		if index >= 0:
+			_avatar.set_voice_mouth(clampf(float(frames[index]), 0, 1))
 		_avatar.advance_voice_performance(_previous_position)
+	_show_caption(spoken)
 
 
 func stop() -> void:
@@ -130,3 +151,4 @@ func stop() -> void:
 	set_process(false)
 	if _avatar:
 		_avatar.clear_voice_mouth(true)
+	_show_caption("")

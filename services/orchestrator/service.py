@@ -5,9 +5,11 @@ import json
 import logging
 from pathlib import Path
 import signal
+import sqlite3
 import sys
 
 from packages.protocol.contracts.paths import application_home
+from services.autonomy.store import AutonomyStore
 from services.proactive.research_notes import ResearchNotes
 from services.proactive.memory_delivery import MemoryDelivery
 from .control import Control
@@ -47,9 +49,23 @@ async def serve(*, concurrency=3):
         store.recover()
         memories = MemoryDelivery(store, notes, OWNER)
 
+        next_sync = 0.0
+        desktop = None
+
         async def maintenance():
+            nonlocal next_sync, desktop
             await control.drain_fences()
             await memories.flush()
+            loop = asyncio.get_running_loop()
+            if loop.time() >= next_sync:
+                next_sync = loop.time() + 15
+                try:
+                    if desktop is None:
+                        desktop = await asyncio.to_thread(AutonomyStore, directory.parent / "autonomy" / "state.sqlite")
+                    await asyncio.to_thread(desktop.sync_tasks, OWNER, notes)
+                except (OSError, ValueError, sqlite3.Error) as exc:
+                    # Leave the receipt cursor in place for the next attempt.
+                    log.warning("Desktop task reflection deferred (%s)", type(exc).__name__)
 
         scheduler.maintenance = maintenance
         stopped = asyncio.Event()

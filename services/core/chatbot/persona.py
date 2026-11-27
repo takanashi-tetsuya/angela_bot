@@ -78,6 +78,15 @@ def get_persona_names() -> tuple[str, ...]:
     return tuple(name.strip() for name in re.split(r"[()/（）／]", label) if name.strip())
 
 
+def get_reply_language() -> str:
+    """A profile may specify a spoken reply language independent of the input."""
+    try:
+        persona, _ = _configured_persona()
+        return str(persona.get("reply_language", ""))
+    except (OSError, ValueError):
+        return ""
+
+
 def get_dynamic_persona_prompt() -> str:
     """Return identity context only; the auditor must not receive reply style."""
     try:

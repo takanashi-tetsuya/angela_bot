@@ -342,6 +342,21 @@ class DialogMemory:
                  AND p.source_id IN (""" + ','.join('?' for _ in ids) + ') ORDER BY r.recorded_at DESC,r.seq DESC'
         return [dict(row) for row in self._db.execute(sql, (self.scope,self.scope,*ids))]
 
+    def source_was_forgotten(self, source_id: str) -> bool:
+        return self._db.execute("SELECT 1 FROM dialog_erased_source WHERE scope=? AND identifier_hash=?",
+                                (self.scope, _digest(source_id))).fetchone() is not None
+
+    def has_withdrawn_sources(self) -> bool:
+        return self._db.execute("SELECT 1 FROM dialog_erased_source WHERE scope=? LIMIT 1",
+                                (self.scope,)).fetchone() is not None
+
+    def source_text(self, source_id: str, speaker: str) -> str | None:
+        row = self._db.execute(
+            "SELECT text FROM dialog_event WHERE scope=? AND source_id=? AND speaker=? AND role='user'",
+            (self.scope, source_id, speaker),
+        ).fetchone()
+        return row[0] if row else None
+
     def events(self) -> list[Event]:
         rows = self._db.execute('SELECT source_id,role,speaker,recorded_at,text,event_on,subject,topic,reported_on '
                                 'FROM dialog_event WHERE scope=? ORDER BY recorded_at,seq', (self.scope,))

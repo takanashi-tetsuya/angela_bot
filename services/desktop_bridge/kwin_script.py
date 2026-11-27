@@ -14,7 +14,7 @@ class BridgeUnavailable(RuntimeError):
 
 class KWinScript:
     script_name: str
-    channel_variable: str
+    channel_variable: str | None = None
 
     def __init__(self):
         self.bus = None
@@ -25,7 +25,7 @@ class KWinScript:
 
     @property
     def environment(self):
-        return {self.channel_variable: str(self.directory)}
+        return {self.channel_variable: str(self.directory)} if self.channel_variable else {}
 
     async def _call(self, destination, path, interface, member, signature="", body=None):
         from dbus_next import Message, MessageType
@@ -50,7 +50,8 @@ class KWinScript:
                                           "org.freedesktop.DBus", "GetNameOwner", "s", ["org.kde.KWin"])
             self._work = TemporaryDirectory(prefix=f"angela-{self.script_name}-", dir=os.getenv("XDG_RUNTIME_DIR"))
             self.directory = Path(self._work.name)
-            self.bus.add_message_handler(self._message)
+            if self.channel_variable:
+                self.bus.add_message_handler(self._message)
             return self
         except (AuthError, EOFError, OSError, ValueError, TimeoutError) as error:
             await self.__aexit__(None, None, None)
@@ -89,3 +90,8 @@ class KWinScript:
             self.bus.disconnect()
         if self._work is not None:
             self._work.cleanup()
+
+
+class KeepAbove(KWinScript):
+    """Set the stacking layer of the launched pet inside KWin."""
+    script_name = "keep_above"

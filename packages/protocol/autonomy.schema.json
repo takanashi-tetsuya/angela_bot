@@ -1,0 +1,462 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:angela:autonomy",
+  "$defs": {
+    "supported": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"speech_status": {"const": true}}
+    },
+    "speech_status_request": {
+      "type": "object", "additionalProperties": false, "required": ["other_interaction"],
+      "properties": {"other_interaction": {"type": "boolean"}}
+    },
+    "speech_status": {
+      "type": "object", "additionalProperties": false, "required": ["reason"],
+      "properties": {"reason": {"enum": ["ready", "disabled", "busy", "silent", "audio_disabled",
+        "system_dnd", "dnd_unknown", "quiet_hours", "cooldown", "reserved"]}}
+    },
+    "ready": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "actions"
+      ],
+      "properties": {
+        "actions": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "idle",
+              "observe",
+              "sit",
+              "stretch",
+              "rest",
+              "walk"
+            ]
+          },
+          "maxItems": 6,
+          "uniqueItems": true
+        },
+        "skills": {
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "observe",
+              "approach",
+              "turn_toward",
+              "turn_back_to_camera",
+              "crouch_and_examine",
+              "point_at",
+              "lean_forward",
+              "return_to_idle"
+            ]
+          }
+        }
+      }
+    },
+    "perform": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "action",
+        "target",
+        "duration",
+        "priority",
+        "interruptible"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "action": {
+          "enum": [
+            "idle",
+            "observe",
+            "sit",
+            "stretch",
+            "rest",
+            "walk"
+          ]
+        },
+        "target": {
+          "enum": [
+            "self",
+            "user",
+            "room",
+            "desktop"
+          ]
+        },
+        "duration": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 180
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "interruptible": {
+          "type": "boolean"
+        }
+      }
+    },
+    "cancel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "status": {
+          "enum": [
+            "started",
+            "interrupted",
+            "completed",
+            "unavailable",
+            "failed"
+          ]
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 120
+        }
+      }
+    },
+    "presence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "busy",
+        "audio_allowed"
+      ],
+      "properties": {
+        "busy": {
+          "type": "boolean"
+        },
+        "audio_allowed": {
+          "type": "boolean"
+        }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "silent",
+        "busy",
+        "quiet_enabled",
+        "quiet_start",
+        "quiet_end",
+        "speech_interval_minutes",
+        "daily_llm_budget"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "silent": {
+          "type": "boolean"
+        },
+        "remember_screen_activity": {
+          "type": "boolean"
+        },
+        "busy": {
+          "type": "boolean"
+        },
+        "quiet_enabled": {
+          "type": "boolean"
+        },
+        "quiet_start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1439
+        },
+        "quiet_end": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1439
+        },
+        "speech_interval_minutes": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 1440
+        },
+        "daily_llm_budget": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 24
+        }
+      }
+    },
+    "speech": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "epoch"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      }
+    },
+    "skill": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "skill",
+        "duration"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "skill": {
+          "enum": [
+            "observe",
+            "approach",
+            "turn_toward",
+            "turn_back_to_camera",
+            "crouch_and_examine",
+            "point_at",
+            "lean_forward",
+            "return_to_idle"
+          ]
+        },
+        "duration": {
+          "type": "number",
+          "minimum": 0.25,
+          "maximum": 180
+        },
+        "target": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "x",
+            "y",
+            "display"
+          ],
+          "properties": {
+            "x": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "y": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "display": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.:-]{1,80}$"
+            },
+            "box": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 4,
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "skill": {
+                "enum": [
+                  "approach",
+                  "turn_toward",
+                  "crouch_and_examine",
+                  "point_at",
+                  "lean_forward"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "target"
+            ]
+          }
+        }
+      ]
+    },
+    "touch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "reaction",
+        "focused"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "tap",
+            "drag"
+          ]
+        },
+        "reaction": {
+          "enum": [
+            "startled",
+            "shy",
+            "resist",
+            "curious"
+          ]
+        },
+        "focused": {
+          "type": "boolean"
+        }
+      }
+    },
+    "perception_configure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operation",
+        "source",
+        "region",
+        "excluded_apps"
+      ],
+      "properties": {
+        "operation": {
+          "enum": [
+            "start",
+            "pause",
+            "revoke"
+          ]
+        },
+        "source": {
+          "enum": [
+            "monitor",
+            "window"
+          ]
+        },
+        "region": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "excluded_apps": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-zA-Z0-9_.*:-]+$"
+          }
+        }
+      }
+    },
+    "perception_status": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "detail"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "off",
+            "requesting",
+            "active",
+            "paused",
+            "denied",
+            "locked",
+            "unavailable",
+            "revoked"
+          ]
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "scope": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source",
+            "region",
+            "excluded_apps"
+          ],
+          "properties": {
+            "source": {
+              "enum": [
+                "monitor",
+                "window"
+              ]
+            },
+            "region": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 4,
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "excluded_apps": {
+              "type": "array",
+              "maxItems": 32,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[a-zA-Z0-9_.*:-]+$"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

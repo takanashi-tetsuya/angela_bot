@@ -7,11 +7,13 @@ var mic: Button
 var transcripts := 0
 var seen_mouth := false
 var saw_interruption := false
+var saw_live_transcript := false
 var phase := 0
 var deadline := 0
 
 
 func _initialize() -> void:
+	assert(preload("res://scripts/VoiceControls.gd").input_experiment_enabled())
 	main = load("res://scenes/Main.tscn").instantiate()
 	root.add_child(main)
 	call_deferred("_wire")
@@ -26,6 +28,10 @@ func _wire() -> void:
 	controls = main.find_child("VoiceControls", true, false)
 	controls.transcribed.connect(func(text): transcripts += 1; print("VOICE TRANSCRIPT ", text))
 	controls.feedback.connect(func(message): print("VOICE FEEDBACK ", message))
+	main.get_node("EventClient").received.connect(func(kind, _payload):
+		if kind == "voice.transcript.partial" and not controls.get_node("Capture").watching:
+			assert(not controls.get_node("Partial").text.is_empty())
+			saw_live_transcript = true)
 
 
 func _fixture() -> AudioStreamWAV:
@@ -50,16 +56,19 @@ func _process(_delta: float) -> bool:
 	var avatar = main.get_node("Avatar")
 	match phase:
 		0:
+			if not controls.input_available:
+				return false
 			phase = 1
-			controls._start(_fixture())
+			controls.get_node("Language").select(1) # Japanese fixture
+			controls.set_microphone_enabled(true, _fixture())
 		1:
 			if playback._player.playing and avatar.face._weights.get("aa", 0.0) > 0.1:
 				seen_mouth = true
 				# The second utterance represents a headset user speaking over the first answer.
-				capture.start(_fixture(), true)
+				capture._mic.play() # Another utterance on the same continuously open input.
 				phase = 2
 		2:
-			if controls._epoch > 1 and not playback._player.playing:
+			if capture.active and not capture.watching and not playback._player.playing:
 				saw_interruption = true
 				phase = 3
 		3:
@@ -67,16 +76,20 @@ func _process(_delta: float) -> bool:
 				phase = 4
 		4:
 			if not playback.busy() and not controls._awaiting:
+				controls.set_microphone_enabled(false)
 				main.get_node("ChatBubble/Layout/Header/Close").pressed.emit()
 				assert(mic.is_visible_in_tree() and not main.get_node("ChatBubble").visible)
-				assert(mic.get_parent() == main.get_node("MicrophoneDock/MicrophoneSlot"))
+				assert(mic.get_parent() == main.get_node("StatusDock/ExperimentalMicrophoneDock/MicrophoneSlot"))
 				# The Dummy driver has no microphone. Opening it must fail visibly
 				# without capturing, hiding the avatar or opening the chat panel.
 				mic.button_pressed = true
-				var notice: Label = main.get_node("MicrophoneDock/VoiceNotice")
+				var notice: Label = main.get_node("StatusDock/ExperimentalMicrophoneDock/VoiceNotice")
 				assert(not mic.button_pressed and not capture.active)
 				assert(notice.is_visible_in_tree() and "麥克風" in notice.text)
 				assert(main.get_node("Avatar").is_visible_in_tree() and not main.get_node("ChatBubble").visible)
+				# A short utterance may finish before its revisable Whisper pass.
+				# The live-mic probe checks delivery with a deterministic partial.
+				print("Live partial received for this short fixture: ", saw_live_transcript)
 				print("VOICE PASSED ", seen_mouth, " ", saw_interruption)
 				quit(0)
 	return false

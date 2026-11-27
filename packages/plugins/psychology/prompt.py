@@ -46,7 +46,9 @@ the previous stored state unchanged. Do not write the final dialogue reply.
 
 DESKTOP_PRESENTATION = """
 For this desktop turn, you may also include an emotion (neutral, happy, sad, angry,
-surprised or confused) and a visible action (idle, walk, think, speak, work, remind
+surprised, confused, curious, relaxed, soft or excited) and a visible action (idle, walk, think, speak, work, remind
 or confused) in the JSON object. These refer to the character's own behavior.
-Omit either field when no change is appropriate. Use only the listed labels.
+Choose soft for a quiet or reassuring delivery and excited for eager anticipation.
+Choose the character's emotion afresh for this reply, taking the situation and relationship into account.
+Use neutral when she has no particular feeling. The action is optional. Use only the listed labels.
 """

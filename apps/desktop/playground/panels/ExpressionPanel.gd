@@ -3,7 +3,8 @@ extends ScrollContainer
 
 const Behavior = preload("res://scripts/AvatarBehaviorBridge.gd")
 const MOOD_NAMES := {"neutral": "自然", "happy": "開心", "sad": "悲傷", "angry": "生氣",
-		"surprised": "驚訝", "confused": "困惑", "curious": "好奇", "relaxed": "放鬆"}
+		"surprised": "驚訝", "confused": "困惑", "curious": "好奇", "relaxed": "放鬆",
+		"soft": "輕聲", "excited": "振奮"}
 
 var avatar
 var _shapes: Array[Dictionary] = []
@@ -21,6 +22,9 @@ func _ready() -> void:
 	override_toggle.toggled.connect(_toggle_override)
 	raw_weight.value_changed.connect(_change_weight)
 	%Clear.pressed.connect(_clear_overrides)
+	%MaterialControl.item_selected.connect(func(_index): _show_material())
+	%MaterialOverride.toggled.connect(_material_override)
+	%MaterialWeight.value_changed.connect(_material_weight)
 	set_process(false)
 
 
@@ -58,6 +62,13 @@ func bind(rig) -> void:
 	intensity.set_value_no_signal(avatar.behavior.intensity if intensity.editable else 0.75)
 	%IntensityValue.text = "%.2f" % intensity.value if intensity.editable else "—"
 	_show_shape()
+	var appearance = avatar.model.pmx_materials
+	%Materials.visible = appearance != null
+	%MaterialControl.clear()
+	if appearance:
+		for control in appearance.controls:
+			%MaterialControl.add_item(control)
+		_show_material()
 	set_process(not _shapes.is_empty())
 
 
@@ -78,6 +89,8 @@ func _change_intensity(strength: float) -> void:
 
 
 func _process(_delta: float) -> void:
+	if is_visible_in_tree() and %Materials.visible and not %MaterialOverride.button_pressed:
+		_show_material()
 	# Inspect animated eyelid/viseme weights without taking over the channel.
 	if is_visible_in_tree() and not override_toggle.button_pressed and not _shapes.is_empty():
 		var target := _shapes[shape.selected]
@@ -126,9 +139,30 @@ func _change_weight(weight: float) -> void:
 func _update_clear_button() -> void:
 	var count: int = avatar.face.override_count()
 	%Clear.disabled = count == 0
-	%Clear.text = "清除全部手動權重" if count == 0 else "清除全部手動權重（%d）" % count
+	%Clear.text = "清除臉部手動權重" if count == 0 else "清除臉部手動權重（%d）" % count
 
 
 func _clear_overrides() -> void:
 	avatar.face.clear_shape_overrides()
 	_show_shape()
+
+
+func _show_material() -> void:
+	var appearance = avatar.model.pmx_materials
+	var control: String = %MaterialControl.get_item_text(%MaterialControl.selected)
+	var manual: bool = appearance.has_override(control)
+	%MaterialOverride.set_pressed_no_signal(manual)
+	%MaterialWeight.editable = manual
+	%MaterialWeight.set_value_no_signal(appearance.weight(control))
+
+
+func _material_override(enabled: bool) -> void:
+	var control: String = %MaterialControl.get_item_text(%MaterialControl.selected)
+	avatar.model.pmx_materials.set_override(control, %MaterialWeight.value if enabled else -1.0)
+	_show_material()
+
+
+func _material_weight(value: float) -> void:
+	if %MaterialOverride.button_pressed:
+		var control: String = %MaterialControl.get_item_text(%MaterialControl.selected)
+		avatar.model.pmx_materials.set_override(control, value)

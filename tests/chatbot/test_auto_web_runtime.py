@@ -80,16 +80,16 @@ def test_ordinary_chat_preserves_user_intent_history_and_memory(monkeypatch, pla
             assert [r["term"] for r in packet["results"]] == ["Unity", "Godot", "Unity", "Godot", "Unity"]
             assert "private-history" not in str(packet) and "public-room-text" not in str(packet)
             assert not any("http" in str(r) for r in packet["results"])
-            assert page("Godot").url in sink.await_args.args[0]
-            assert page("Unity").url not in sink.await_args.args[0]
+            answer = "今天改用 Godot 了？這是一款遊戲引擎。"
+            sink.assert_awaited_once_with(answer)
             assert rt.memory.commit_delivered_exchange.await_args.args[1] == source
-            assert [t.content for t in rt.coordinator.sessions.get("room")][:2] == ["private-history", source]
-            assert len(rt.coordinator.sessions.get("room")) == 3
+            assert [t.content for t in rt.coordinator.sessions.get("room")] == ["private-history", source, answer]
             if with_ledger:
                 row = ledger.find(claims)
                 payload = json.loads(row["payload"])
                 assert row["state"] == "committed" and payload["memory_user_text"] == source
-                assert page("Godot").url in rt.qq_topic_reviewer.allows.await_args.kwargs["reply_text"]
+                assert payload["reply_text"] == answer
+                assert rt.qq_topic_reviewer.allows.await_args.kwargs["reply_text"] == answer
         finally:
             if ledger is not None:
                 ledger.close()
@@ -134,7 +134,7 @@ def test_no_lookup_for_blocked_qq_local_command_or_image_only(monkeypatch):
     asyncio.run(run())
 
 
-def test_blocked_qq_reply_is_reviewed_with_all_sources(monkeypatch):
+def test_qq_reviews_the_cleaned_answer_before_delivery(monkeypatch):
     async def run():
         rt, _, _, identity = make_runtime("這款引擎很常見 [1]。", "qq")
         rt.qq_topic_reviewer.allows.return_value = False
@@ -142,7 +142,7 @@ def test_blocked_qq_reply_is_reviewed_with_all_sources(monkeypatch):
         monkeypatch.setattr(public_lookup, "search_public_term", AsyncMock(return_value=[page("Godot")]))
         sink = AsyncMock()
         assert await rt.process_message(identity=identity, text="Godot 真有趣", send_text=sink)
-        assert page("Godot").url in rt.qq_topic_reviewer.allows.await_args.kwargs["reply_text"]
+        assert rt.qq_topic_reviewer.allows.await_args.kwargs["reply_text"] == "這款引擎很常見。"
         sink.assert_awaited_once_with(SENSITIVE_TOPIC_REPLY)
         rt.memory.commit_delivered_exchange.assert_not_awaited()
     asyncio.run(run())
@@ -210,9 +210,10 @@ def test_malformed_auto_citation_recovers_as_conversation_not_a_results_list(mon
 def test_only_selected_dotted_product_is_permitted_in_ordinary_prose(name):
     from services.core.chatbot.web_answer import WebEvidence
     evidence = WebEvidence(name, (page("docs"),), result_terms=(name,))
-    for draft in (f"{name} is useful [1].", f"我覺得 {name} 很好用。"):
+    for draft, visible, expected_cited in ((f"{name} is useful [1].", f"{name} is useful.", True),
+                                           (f"我覺得 {name} 很好用。", f"我覺得 {name} 很好用。", False)):
         rendered, cited = evidence.render(draft, optional=True, completed=True)
-        assert draft in rendered and cited == ("[1]" in draft)
+        assert rendered == visible and cited == expected_cited
         evidence.check_reviewed_links(rendered)
     explicit = WebEvidence(name, (page("docs"),))
     if not name.startswith("."):

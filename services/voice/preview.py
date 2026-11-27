@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import wave
 
-from . import qwen
+from . import desktop_audio, qwen, stellar
 
 
 def _save(path: Path, wav: bytes) -> None:
@@ -19,6 +19,14 @@ def _save(path: Path, wav: bytes) -> None:
 
 
 async def render(options: argparse.Namespace) -> None:
+    if options.voice is None:
+        aliases = {"qwen-custom": "custom", "qwen-luna": "luna", "qwen-luna-trained": "trained",
+                   "qwen-luna-direct": "direct"}
+        if options.source_output or options.from_wav or options.index_rate is not None:
+            options.voice = "luna"
+        else:
+            backend = desktop_audio.synthesis_backend()
+            options.voice = aliases.get(backend, backend)
     if (options.text is None) == (options.from_wav is None):
         raise ValueError("Provide either one line of text or --from-wav")
     if options.from_wav and (options.voice != "luna" or options.source_output):
@@ -38,9 +46,19 @@ async def render(options: argparse.Namespace) -> None:
         if options.from_wav.stat().st_size > 120 * 96000 * 2 + 4096:
             raise ValueError("Source WAV exceeds the 120-second segment limit")
         source = options.from_wav.read_bytes()
+    elif options.voice == "system":
+        if options.seed is not None:
+            raise ValueError("System voices do not accept a generation seed")
+        source = await desktop_audio.synthesize_segment(options.text, japanese=options.language == "ja", backend="system")
     else:
-        source = await qwen.synthesize(options.text, language=options.language, emotion=options.emotion,
-                                       intensity=options.intensity, seed=options.seed)
+        speaker = {"speaker_embedding": qwen.trained_luna_speaker()} if options.voice == "trained" else {}
+        synthesize = {"custom": qwen.synthesize_custom, "direct": qwen.synthesize_luna_direct,
+                      "stellar": stellar.synthesize}.get(options.voice, qwen.synthesize)
+        seed = options.seed
+        if seed is None and options.voice != "stellar":
+            seed = qwen.LUNA_REFERENCE_SEED
+        source = await synthesize(options.text, language=options.language, emotion=options.emotion,
+                                  intensity=options.intensity, seed=seed, **speaker)
     audio = source
     if options.voice == "luna":
         from .rvc import INDEX_RATE, convert
@@ -55,17 +73,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("text", nargs="?", help="single spoken utterance")
     parser.add_argument("--from-wav", type=Path, help="convert an existing Qwen WAV for an exact A/B comparison")
-    parser.add_argument("--voice", choices=("luna", "qwen"), default="luna")
+    parser.add_argument("--voice", choices=("luna", "qwen", "custom", "trained", "direct", "stellar", "system"))
     parser.add_argument("--language", choices=qwen.LANGUAGES, default="ja")
-    parser.add_argument("--emotion", choices=qwen.STYLES, default="neutral")
+    parser.add_argument("--emotion", choices=sorted(set(qwen.STYLES) | set(stellar.EMOTIONS)), default="neutral")
     parser.add_argument("--intensity", type=float, default=0.75)
-    parser.add_argument("--seed", type=int, default=42, help="Qwen generation seed")
+    parser.add_argument("--seed", type=int, help="override the selected style’s calibrated seed")
     parser.add_argument("--index-rate", type=float, help="override the Luna baseline retrieval mix (0..1)")
     parser.add_argument("--output", type=Path, required=True, help="new PCM WAV file")
     parser.add_argument("--source-output", type=Path, help="also keep the exact Qwen input to Luna")
     try:
         asyncio.run(render(parser.parse_args()))
-    except (OSError, ValueError, RuntimeError, EOFError, wave.Error) as exc:
+    except (OSError, ValueError, RuntimeError, EOFError, wave.Error, desktop_audio.SynthesisError) as exc:
         print(f"Voice preview failed: {exc}", file=sys.stderr)
         return 1
     return 0

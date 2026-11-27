@@ -92,6 +92,8 @@ func _install(data: Dictionary, model) -> bool:
 				delta = Quaternion(key[1], key[2], key[3], key[4]).normalized()
 			else:
 				delta = _relaxed_delta(role, Vector3(key[1], key[2], key[3]))
+			if model.motion_reference.has(role):
+				delta = delta * model.motion_reference[role]
 			clip.rotation_track_insert_key(track, key[0], (rest * axes.inverse() * delta * axes).normalized())
 	if spec.layer == "base":
 		_add_hip_height(clip, spec, model)

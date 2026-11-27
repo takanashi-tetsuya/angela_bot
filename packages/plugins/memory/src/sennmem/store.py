@@ -137,6 +137,8 @@ class MemoryStore:
         self._savepoint = 0
         try:
             self._db.execute("PRAGMA foreign_keys = ON")
+            # Readers must see one schema version and its tables from the same snapshot.
+            self._db.execute("BEGIN")
             version = self._db.execute("PRAGMA user_version").fetchone()[0]
             if version not in (0, 1):
                 raise ValueError(f"Unsupported two-layer memory schema version: {version}")
@@ -144,7 +146,8 @@ class MemoryStore:
             if version == 0:
                 if tables:
                     raise ValueError("Unversioned database contains user tables; an empty database is required")
-                self._db.executescript(_SCHEMA)
+                self._db.commit()
+                self._db.executescript("BEGIN IMMEDIATE;\n" + _SCHEMA + "\nCOMMIT;")
             else:
                 # Opening an existing store must not execute schema DDL or
                 # assign user_version: even assigning its current value can
@@ -156,6 +159,7 @@ class MemoryStore:
                     expected = {field.name for field in fields(record_type)}
                     if columns != expected:
                         raise ValueError(f"Broken version-1 two-layer memory schema: {table} columns do not match the contract")
+                self._db.commit()
         except Exception:
             self.close()
             raise

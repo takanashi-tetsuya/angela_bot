@@ -11,6 +11,7 @@ import re
 from typing import Any
 from weakref import WeakValueDictionary
 
+from services.core.chatbot.character_life import CharacterLife, private_desktop
 from services.core.chatbot.delivery import DeliveryLedger, write_exchange
 from services.core.chatbot.messages import split_reply_paragraphs
 from services.core.chatbot.qq_topic_review import QQ_TOPIC_POLICY_ID
@@ -94,6 +95,7 @@ class DeliveryOutbox:
     journal: Any
     memory: Any
     has_legacy_workers: bool = False
+    character_life: CharacterLife | None = None
     _session_deliveries: set[str] = field(default_factory=set, init=False)
 
     _answer_receipts: dict[str, Callable[[PlatformIdentity, str], Awaitable[str]]] = field(
@@ -105,7 +107,7 @@ class DeliveryOutbox:
     )
 
     def prepare_reply(self, payload: dict, reply, claims, *, identity: PlatformIdentity,
-                      source_user_text: str, remember_user_text: bool):
+                      source_user_text: str, remember_user_text: bool, character_exchange: bool = False):
         """Bind a pending reply to its receipt, source text and original memory store."""
         payload["source_user_text"] = source_user_text
         proposal = getattr(reply, "role_state_proposal", None)
@@ -120,6 +122,9 @@ class DeliveryOutbox:
                 raise ValueError(f"{backend} backend has no initialized storage identity")
             payload["memory_store_identity"] = storage_identity
             payload["memory_user_text"] = source_user_text if remember_user_text else ""
+            if (character_exchange and self.character_life and self.character_life.mode in {"active", "shadow"} and remember_user_text
+                    and source_user_text and private_desktop(identity, payload["conversation_key"])):
+                payload["mind_handoff_mode"] = self.character_life.mode
             if not getattr(reply, "memory_recorded_at", None):
                 raise ValueError("dialog delivery requires its original source time")
             payload["memory_recorded_at"] = reply.memory_recorded_at
@@ -138,6 +143,25 @@ class DeliveryOutbox:
         async with self._commit_locks.setdefault(row["id"], asyncio.Lock()):
             await self._commit_confirmed(row["id"])
 
+    def _exchange_was_forgotten(self, payload, delivery_id) -> bool:
+        identity = PlatformIdentity(**payload["identity"])
+        session = payload["conversation_key"]
+        erased = getattr(self.memory, "source_was_forgotten", None)
+        if (private_desktop(identity, session) and erased is not None
+                and payload.get("memory_backend") == "sennmem-dialog"):
+            if payload.get("memory_store_identity") != getattr(self.memory, "storage_identity", None):
+                raise RuntimeError("Pending desktop chat belongs to a different source store")
+            return erased(identity, session, exchange_turn_id(delivery_id, "user"))
+        return False
+
+    def _restore_exchange(self, payload, delivery_id) -> None:
+        session = payload["conversation_key"]
+        source = exchange_turn_id(delivery_id, "user")
+        self.coordinator.sessions.add(session, "user", payload["user_text"], message_id=source,
+            source_user_text=payload.get("source_user_text", payload.get("memory_user_text")))
+        self.coordinator.sessions.add(session, "assistant", payload["reply_text"], reply_to=source,
+            message_id=exchange_turn_id(delivery_id, "assistant"))
+
     async def _commit_confirmed(self, delivery_id: str) -> None:
         row = self.ledger.get(delivery_id)
         if row["state"] == "committed":
@@ -145,15 +169,12 @@ class DeliveryOutbox:
         if row["state"] != "delivered":
             raise ValueError("only confirmed delivery may commit conversation state")
         payload = json.loads(row["payload"])
-        if payload["commit"]:
+        erased = payload["commit"] and self._exchange_was_forgotten(payload, delivery_id)
+        if payload["commit"] and not erased:
             # Delivery is already confirmed. Keep the actual exchange visible
             # even if a later subjective-state, journal or memory write fails.
             if row["id"] not in self._session_deliveries:
-                self.coordinator.sessions.add(payload["conversation_key"], "user", payload["user_text"],
-                    message_id=exchange_turn_id(row["id"], "user"),
-                    source_user_text=payload.get("source_user_text", payload.get("memory_user_text")))
-                self.coordinator.sessions.add(payload["conversation_key"], "assistant", payload["reply_text"],
-                    message_id=exchange_turn_id(row["id"], "assistant"))
+                self._restore_exchange(payload, row["id"])
                 self._session_deliveries.add(row["id"])
             proposal = payload.get("role_state_proposal")
             if (proposal is not None
@@ -191,7 +212,9 @@ class DeliveryOutbox:
                 )
         if row["answer_status"] == "pending":
             record = self._answer_receipts.get(row["id"])
-            if record is None:
+            if erased:
+                status = "skipped_authorization"
+            elif record is None:
                 status = "skipped_no_live_receipt"
             else:
                 try:
@@ -200,7 +223,27 @@ class DeliveryOutbox:
                     status = "skipped_authorization"
             self.ledger.finish_answer(row["id"], status)
             self._answer_receipts.pop(row["id"], None)
-        self.ledger.transition(row["id"], "delivered", "committed")
+        mode = payload.get("mind_handoff_mode") if payload["commit"] else None
+        self.ledger.commit_with_handoff(row["id"], mode)
+        if mode:
+            self.retry_mind_handoffs()
+
+    def retry_mind_handoffs(self) -> None:
+        life = self.character_life
+        if life is None or life.mode not in {"active", "shadow"}:
+            return
+        for row in self.ledger.pending_mind(life.mode):
+            try:
+                payload = json.loads(row["payload"])
+                if (payload.get("commit") and payload.get("memory_user_text")
+                        and payload.get("memory_backend") == "sennmem-dialog"
+                        and payload.get("mind_handoff_mode") == life.mode):
+                    life.project(self.memory, PlatformIdentity(**payload["identity"]), payload["conversation_key"],
+                                 row["id"], payload.get("memory_store_identity"))
+                self.ledger.finish_handoff(row["id"])
+            except Exception as exc:
+                logger.warning("Character handoff remains pending (%s)", type(exc).__name__)
+
 
     async def deliver(self, row: Any, send_text: SendText) -> bool:
         ledger = self.ledger

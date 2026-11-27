@@ -10,7 +10,6 @@ from services.core.adapters import telegram as telegram
 from services.core.chatbot.chat_service import ConversationCoordinator
 from services.core.chatbot.delivery import DeliveryLedger
 from services.core.chatbot.event_dedup import EventClaim
-from services.core.chatbot.messages import split_message, split_reply_paragraphs
 from services.core.chatbot.runtime import AdapterRuntime
 from services.core.chatbot.sensitive_topic_filter import SENSITIVE_TOPIC_REPLY
 from services.core.chatbot.web_answer import SEARCH_EMPTY, SEARCH_UNAVAILABLE, WebEvidence, requested_search
@@ -48,28 +47,47 @@ def test_writers_receive_trigger_language_independently_of_keywords(text, langua
     assert packet["query"] in text and packet["query"] != text
 
 
-def test_sources_remain_one_readable_footer_in_long_reply():
+def test_verified_references_leave_only_the_original_paragraphs():
     results = (RESULT, SearchResult(title="資料二", excerpt="茶資料。", url="https://example.org/2"))
     evidence = WebEvidence("tea", results, "en")
-    reply, verified = evidence.render("First fact [1].\nSecond fact [2].\nThird fact [2].", completed=True)
+    reply, verified = evidence.render("First fact [1][2].\nSecond fact [2].\nThird fact [2].", completed=True)
     assert verified
-    parts = split_reply_paragraphs(reply)
-    assert len(parts) == 3 and parts[-1] == (
-        "Sources\n[1] 公開的茶資料\nhttps://example.org/oolong\n[2] 資料二\nhttps://example.org/2")
+    assert reply == "First fact.\nSecond fact.\nThird fact."
 
 
-@pytest.mark.parametrize(("limit","first_length"), [(3900,1865), (4000,1965)])
-def test_platform_chunks_preserve_whole_source_urls(limit, first_length):
-    prefix = "https://example.org/"
-    urls = [prefix + "a" * (size - len(prefix)) for size in (first_length, 2020)]
-    results = tuple(SearchResult(title="茶", excerpt="茶", url=url) for url in urls)
-    reply, valid = WebEvidence("tea", results).render("可見資料 [1][2]。", completed=True)
-    assert valid
-    footer = split_reply_paragraphs(reply)[-1]
-    chunks = split_message(footer, limit)
-    assert all(len(chunk) <= limit for chunk in chunks)
-    assert all(any(url in chunk.splitlines() for chunk in chunks) for url in urls)
-    assert all(chunk != "來源" for chunk in chunks)
+@pytest.mark.parametrize("optional", [True, False])
+def test_source_word_in_an_ordinary_sentence_is_preserved(optional):
+    evidence = WebEvidence("出典", (RESULT,), "ja")
+    reply, verified = evidence.render("出典という言葉について調べたわ[1]。", completed=True, optional=optional)
+    assert verified
+    assert reply == "出典という言葉について調べたわ。"
+
+
+def test_writer_appended_source_list_is_not_another_answer_paragraph():
+    evidence = WebEvidence("日本茶", (RESULT,), "ja")
+    reply, verified = evidence.render("お茶の葉を焙じたものよ[1]。\n\n出典\n[1] 茶の記事", completed=True)
+    assert verified
+    assert reply == "お茶の葉を焙じたものよ。"
+
+
+@pytest.mark.parametrize("code", ["`items[4]`", "```python\nprint(items[4])\n```"])
+def test_indices_inside_code_remain_verbatim_and_cannot_verify_a_search_claim(code):
+    evidence = WebEvidence("index", (RESULT,), "en")
+    draft = f"Get the fifth item [1].\n{code}"
+    reply, verified = evidence.render(draft, completed=True)
+    assert (reply, verified) == (f"Get the fifth item.\n{code}", True)
+    evidence.check_reviewed_links(reply)
+    # Even a valid result number inside code does not count as evidence.
+    assert not evidence.render(code.replace("[4]", "[1]"), completed=True)[1]
+
+
+@pytest.mark.parametrize("optional", [True, False])
+def test_source_marks_in_writer_bibliography_cannot_certify_uncited_prose(optional):
+    evidence = WebEvidence("日本茶", (RESULT,), "ja")
+    reply, verified = evidence.render(
+        "よく飲まれているわ。\n\n出典\n[1] 無関係な記事", completed=True, optional=optional)
+    assert not verified
+    assert "無関係な記事" not in reply and "出典" not in reply and "[1]" not in reply
 
 @pytest.mark.parametrize("draft", ["說法 [7]", "資料[1] https://wrong.test/", "參考[1](evil.com)",
                                     "資料見 www.wrong.test [1]", "資料不足。", "位置 1.2.3.4/path [1]",
@@ -78,21 +96,27 @@ def test_render_rejects_invented_or_missing_citations(draft):
     evidence = WebEvidence("茶", (RESULT,))
     rendered, trusted = evidence.render(draft, completed=True)
     assert not trusted and draft not in rendered
-    assert "https://example.org/oolong" in rendered
+    assert rendered and "http" not in rendered and "[1]" not in rendered and "來源" not in rendered
+
+
+@pytest.mark.parametrize("reviewed", [RESULT.url, "https://example.org/oolong.evil.com",
+                                      "新しい説明[1]。", "調べたわ。\n\n出典\n公開的茶資料"])
+def test_review_cannot_reintroduce_references_or_links(reviewed):
+    evidence = WebEvidence("茶", (RESULT,), "ja")
     with pytest.raises(ValueError):
-        evidence.check_reviewed_links("https://example.org/oolong.evil.com")
+        evidence.check_reviewed_links(reviewed)
 
 
-def test_search_refuses_to_present_unclickable_links_under_custom_qq_limit(monkeypatch):
+def test_qq_long_source_url_can_ground_a_short_answer(monkeypatch):
     async def run():
         result = SearchResult(title="tea", excerpt="tea", url="https://example.org/" + "a" * 300)
         monkeypatch.setenv("QQ_MESSAGE_LIMIT", "100")
         monkeypatch.setattr(public_lookup, "search_web", AsyncMock(return_value=[result]))
-        rt, writer, identity = make_runtime(platform="qq", answer="unexpected")
+        rt, writer, identity = make_runtime(platform="qq", answer="這是茶葉 [1]。")
         send = AsyncMock()
         assert await rt.process_message(identity=identity, text="/search tea", send_text=send)
-        writer.generate_response.assert_not_awaited()
-        assert "超過平台訊息長度" in send.await_args.args[0]
+        writer.generate_response.assert_awaited_once()
+        send.assert_awaited_once_with("這是茶葉。")
     asyncio.run(run())
 
 
@@ -116,7 +140,7 @@ def make_runtime(*, answer, platform="telegram", review=True, ledger=None):
 
 
 @pytest.mark.parametrize("platform", ["telegram", "qq"])
-def test_search_through_runtime_only_exposes_query_and_sends_bound_links(monkeypatch, platform):
+def test_search_through_runtime_only_exposes_query_and_delivers_prose(monkeypatch, platform):
     async def run():
         search = AsyncMock(return_value=[RESULT])
         monkeypatch.setattr(public_lookup, "search_web", search)
@@ -138,12 +162,11 @@ def test_search_through_runtime_only_exposes_query_and_sends_bound_links(monkeyp
         assert packet["results"][0]["host"] == "example.org"
         assert "鏡像" in call["system_prompt"] and "過期" in call["system_prompt"]
         assert RESULT.url not in str(call)
-        assert RESULT.url in "\n".join(sent) and "茶葉經過焙製" in "\n".join(sent)
-        assert len(sent) == 2 and sent[-1].startswith("來源\n[1]") and sent[-1].endswith(RESULT.url)
+        assert sent == ["茶葉經過焙製。"]
         rt.memory.commit_delivered_exchange.assert_not_awaited()
         assert len(rt.coordinator.sessions.get("test-room")) == 3
         if platform == "qq":
-            assert RESULT.url in rt.qq_topic_reviewer.allows.await_args.kwargs["reply_text"]
+            assert rt.qq_topic_reviewer.allows.await_args.kwargs["reply_text"] == sent[0]
     asyncio.run(run())
 
 
@@ -160,7 +183,7 @@ def test_qq_search_is_blocked_before_lookup_or_after_final_review(monkeypatch):
         assert await rt.process_message(identity=identity, text="/search 焙茶", send_text=send)
         search.assert_awaited_once_with("焙茶")
         send.assert_awaited_once_with(SENSITIVE_TOPIC_REPLY)
-        assert RESULT.url in rt.qq_topic_reviewer.allows.await_args.kwargs["reply_text"]
+        assert rt.qq_topic_reviewer.allows.await_args.kwargs["reply_text"] == "資料"
     asyncio.run(run())
 
 
@@ -192,7 +215,8 @@ def test_durable_search_delivery_and_replay_do_not_teach_private_memory(monkeypa
             search.assert_awaited_once_with("茶")
             payload = json.loads(ledger.find(claims)["payload"])
             assert payload["memory_user_text"] == "" and payload["user_text"] == "/search 茶"
-            assert RESULT.url in payload["reply_text"] and payload["qq_topic_approval"]
+            assert payload["reply_text"] == "烏龍茶" and payload["qq_topic_approval"]
+            send.assert_awaited_once_with("烏龍茶")
             rt.memory.commit_delivered_exchange.assert_not_awaited()
         finally:
             ledger.close()

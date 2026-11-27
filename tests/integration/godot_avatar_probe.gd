@@ -47,7 +47,7 @@ func _exercise() -> void:
 
 func _exercise_equipment(avatar) -> void:
 	assert(not avatar.model.garment_bones.is_empty())
-	assert(not avatar.local_pose.suit_lights.lights.is_empty())
+	assert(avatar.local_pose.suit_lights.has_indicators())
 	var cloth := []
 	var hinge := []
 	var lamp_levels := []

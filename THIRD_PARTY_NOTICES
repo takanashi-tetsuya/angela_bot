@@ -1,8 +1,9 @@
 The SENNMEM two-layer graph implementation and the Aevnema chatbot and
-psychology implementations originate in the user's SENNMEM workspace.
+psychology implementations originate in the SENNMEM project.
 The imported Aevnema checkout identified its upstream snapshot as
 ec599e2f1412f0032ca69bbdd5e41254abae6ebe. The working copy included
-subsequent local changes. Existing ownership and license terms apply.
+subsequent local changes. The project copyright holder has authorized
+the release of these contributions under AGPL-3.0-only.
 
 The separately installed BAAI/bge-m3 model is distributed
 under the MIT license declared in its model card. The workspace uses a local FP16
@@ -15,10 +16,14 @@ Its original AGPL-3.0 license is retained in licenses/RootMem-AGPL-3.0.txt.
 The desktop client runs in a separately installed Godot Engine (MIT).
 https://godotengine.org/license/
 
-The bundled observatory.glb is a project-created placeholder. Private VRM
-characters selected by the user, including Angela-Balzac.vrm in the local
-workspace, are not distributed as part of this project. Their original
-character and model terms continue to apply.
+Source checkout setup can download uv from Astral's official releases.
+uv is dual-licensed under Apache-2.0 and MIT.
+https://github.com/astral-sh/uv
+
+The bundled observatory.glb is a project-created placeholder. The original
+Angela PMX, its textures and the optional Angela-Balzac.vrm are supplied
+locally by the user. Their original character and model terms apply.
+The distribution includes the runtime adapter for the Angela PMX.
 
 Local speech support invokes the separately installed whisper.cpp (MIT) and
 eSpeak NG (GPL-3.0-or-later). The local multilingual quantized Whisper model
@@ -27,6 +32,11 @@ license. The Python distribution does not bundle those executables or weights.
 https://github.com/ggml-org/whisper.cpp
 https://huggingface.co/ggerganov/whisper.cpp
 https://github.com/espeak-ng/espeak-ng
+
+Desktop voice activity detection optionally loads the system's WebRTC Audio
+Processing library. The WebRTC VAD uses the BSD-3-Clause license; the system
+package retains the notices of its components. No library binary is bundled.
+https://gitlab.freedesktop.org/pulseaudio/webrtc-audio-processing
 
 The development-test sandbox runs a separately installed rootless Podman
 and uses the official Python 3.12 slim Debian container image. The image
@@ -66,8 +76,22 @@ The optional emotional voice backend invokes gabriele-mastrapasqua/qwen3-tts
 (Apache-2.0). The optional timbre conversion backend uses the RVC Project's
 Retrieval-based-Voice-Conversion-WebUI (MIT). Model downloads and inference
 assets retain their respective terms. The privately supplied LunaJP checkpoint
-and retrieval index have no license file in the supplied archive and are
-excluded from the distribution.
+and retrieval index have no license file in the supplied archive. These files,
+their synthetic training audio and the locally fitted Luna speaker and emotion
+vectors are kept outside the distribution.
 https://github.com/gabriele-mastrapasqua/qwen3-tts
 https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice
 https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI
+
+The optional local screen observer uses the Q4_K_M language weights and Q8_0
+vision projector from Qwen/Qwen3-VL-4B-Instruct-GGUF (Apache-2.0, revision
+1cd86afb9a95c410a6038ab3b40d8b578c892266). The installer verifies both
+downloads. Inference uses a separately installed llama.cpp server (MIT).
+https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/tree/1cd86afb9a95c410a6038ab3b40d8b578c892266
+https://github.com/ggml-org/llama.cpp/blob/master/LICENSE
+
+KDE/XDG Desktop Portal, PipeWire and the system GStreamer installation
+provide the user-authorized frame source. Their packages retain their
+upstream notices.
+https://github.com/PipeWire/pipewire/blob/master/COPYING
+https://gstreamer.freedesktop.org/documentation/frequently-asked-questions/licensing.html

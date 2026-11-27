@@ -14,14 +14,20 @@ CHATBOT_DIRECTORIES = (Path("services/core/chatbot"), Path("core/chatbot"), Path
 PROJECT_ROOT = application_home()
 
 
-def load_environment() -> None:
-    """Explicit environment values take precedence over the two local files."""
+def dotenv_paths():
+    """Yield configuration files in environment precedence order."""
     for prefix in CHATBOT_DIRECTORIES:
         environment = PROJECT_ROOT / prefix / ".env"
         if environment.is_file():
-            load_dotenv(environment)
+            yield environment
             break
-    load_dotenv(PROJECT_ROOT / ".env")
+    yield PROJECT_ROOT / ".env"
+
+
+def load_environment() -> None:
+    """Explicit environment values take precedence over the two local files."""
+    for path in dotenv_paths():
+        load_dotenv(path)
 
 
 def resource_path(value: str | Path, *, home: Path = PROJECT_ROOT) -> Path:

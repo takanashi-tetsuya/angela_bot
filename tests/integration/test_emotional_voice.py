@@ -25,7 +25,7 @@ def _wav(rate, pcm):
 def test_explicit_backend_and_local_voice_selection(monkeypatch, tmp_path):
     monkeypatch.setenv("ANGELA_HOME", str(tmp_path))
     monkeypatch.delenv("ANGELA_TTS_BACKEND", raising=False)
-    assert audio.synthesis_backend() == "system"
+    assert audio.synthesis_backend() == "stellar"
     choice = tmp_path / "local_assets/voice/profile.toml"
     choice.parent.mkdir(parents=True)
     choice.write_text('backend = "qwen-luna"\n')
@@ -64,16 +64,16 @@ def test_qwen_uses_turn_emotion_and_final_luna_wave_for_mouth(monkeypatch):
         await bus.publish("avatar.state", state="thinking")
         await bus.publish("avatar.behavior", activity="conversation", emotion="happy", intensity=0.64,
                           attention="user", gesture_intensity=0.5)
-        await bus.publish("chat.reply", text="再見。")
-        await bus.publish("chat.reply", text="明天見！")
+        await bus.publish("chat.reply", text="またね。")
+        await bus.publish("chat.reply", text="明日会おう！")
         await bus.publish("avatar.emotion", emotion="sad")
         await bus.publish("chat.reply", text="またね。")
         await bus.publish("speech.end")
         await bus.publish("avatar.emotion", emotion="neutral")
         await voice._job
         assert synth.await_args_list == [
-            call("再見。明天見！", language="zh", emotion="happy", intensity=0.64),
-            call("またね。", language="ja", emotion="sad", intensity=0.75),
+            call("またね。明日会おう！", language="ja", emotion="happy", intensity=0.64, seed=42),
+            call("またね。", language="ja", emotion="sad", intensity=0.75, seed=42),
         ]
         assert convert.await_args_list == [call(source), call(source)]
         begin = [item["payload"] for item in sent if item["type"] == "voice.playback.begin"]
@@ -83,6 +83,7 @@ def test_qwen_uses_turn_emotion_and_final_luna_wave_for_mouth(monkeypatch):
         chunks = [base64.b64decode(item["payload"]["data"]) for item in sent if item["type"] == "voice.playback.chunk"]
         assert chunks == [final_pcm, final_pcm]
         assert sent[-1]["type"] == "voice.playback.done"
+        assert voice.diagnostics()["last_audio_sent"] == {"backend":"qwen-luna", "rate_hz":40000, "origin":"chat"}
         await voice.close()
 
     asyncio.run(exercise())
@@ -140,7 +141,7 @@ def test_interrupt_reaps_inflight_conversion(monkeypatch):
         await bus.publish("chat.reply", text="回覆。")
         await bus.publish("speech.end")
         await asyncio.wait_for(entered.wait(), 1)
-        await voice.handle("voice.interrupt", {"epoch": 2})
+        await voice.handle("voice.configure", {"epoch": 2, "enabled": False})
         assert cancelled.is_set()
         assert all(c.args[0]["type"] != "voice.playback.begin" for c in observer.await_args_list)
         await voice.close()
@@ -152,15 +153,8 @@ def test_real_luna_desktop_reply(monkeypatch):
     import numpy as np
     from scipy.signal import resample_poly
     from services.core.state_manager import StateManager
-    from services.voice import qwen
 
     monkeypatch.setenv("ANGELA_TTS_BACKEND", "qwen-luna")
-    native_synthesize = qwen.synthesize
-
-    async def seeded(text, **style):
-        return await native_synthesize(text, seed=42, **style)
-
-    monkeypatch.setattr(qwen, "synthesize", seeded)
 
     async def exercise():
         bus = EventBus()
@@ -194,6 +188,10 @@ def test_real_luna_desktop_reply(monkeypatch):
         await asyncio.wait_for(voice._job, timeout=500)
         assert not errors, errors
         assert len(pcm) >= 40000 and any(abs(sample) > 128 for (sample,) in struct.iter_unpack("<h", pcm))
+        # This fixed utterance has generated leading silence. The speaker
+        # must receive actual speech soon enough for a short interrupted reply.
+        first_300ms = np.frombuffer(pcm, "<i2")[:12000].astype(float)
+        assert np.sqrt(np.mean(first_300ms ** 2)) > 32
         expected_length = (len(pcm) // 2 + 1599) // 1600 + 1
         assert len(mouth) == expected_length and max(mouth) > 0.05 and mouth[-1] == 0.0
         assert output[-2:] == ["voice.playback.end", "voice.playback.done"]

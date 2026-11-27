@@ -11,6 +11,8 @@ from services.core.chatbot.answer_consolidator import (ConsolidationDecision, de
     derive_contextual_recall_candidates, derive_contextual_utility_observations, split_inline_memory_response)
 from services.core.chatbot.final_answer_gate import FinalGateResult, SAFE_REPLY
 from services.core.chatbot.memory_guard import GuardResult
+from services.core.chatbot.persona import get_reply_language
+from services.core.chatbot.reply_language import looks_like_japanese
 from services.core.chatbot.prompts import knowledge_consolidation_query
 from services.core.chatbot.reply_notices import PRIVATE_GUARD_FAILURE
 from services.core.chatbot.trace.live import emit
@@ -232,6 +234,7 @@ async def check_final_answer(host: ConversationCoordinator, turn: RecalledTurn, 
     emit("route", "最終答案審核", status="started", data={"draft": reply})
     final_attempts: list[dict[str, Any]] = []
     try:
+        language_options = {"output_language": "ja"} if get_reply_language() == "ja" else {}
         final_result = await host.final_answer_gate.enforce(
             question=clean_text,
             draft=reply,
@@ -253,6 +256,7 @@ async def check_final_answer(host: ConversationCoordinator, turn: RecalledTurn, 
                 if host.persona_fallback_address_factory is not None else ""
             ),
             attempts_sink=final_attempts,
+            **language_options,
             history_scope="\n".join(
                 f"{turn.role}: {turn.content}" for turn in messages
             ),
@@ -265,12 +269,8 @@ async def check_final_answer(host: ConversationCoordinator, turn: RecalledTurn, 
             if attempt.get("status") == "started":
                 attempt.update(status="cancelled" if isinstance(exc, TimeoutError)
                                else "error", error=type(exc).__name__)
-        fallback_address = (
-            host.persona_fallback_address_factory().strip()
-            if host.persona_fallback_address_factory is not None else ""
-        )
         final_result = FinalGateResult(
-            text=(fallback_address + "，" + SAFE_REPLY) if fallback_address else SAFE_REPLY,
+            text=host._persona_fallback_reply(SAFE_REPLY),
             state="error",
             draft_sha256=hashlib.sha256(reply.encode("utf-8")).hexdigest(),
             generation_attempts=final_attempts,
@@ -356,6 +356,10 @@ async def review_reply(host: ConversationCoordinator, turn: RecalledTurn, writer
         await check_private_memory(host, turn, writer.options["system_prompt"], result, generation_metadata)
     if host.final_answer_gate is not None:
         await check_final_answer(host, turn, result, generation_metadata)
+    if get_reply_language() == "ja" and not looks_like_japanese(result.text):
+        # Another reviewer can replace a Japanese draft. Never translate an
+        # approved string or persist the wrong reply against its approval hash.
+        raise ValueError("Reviewed reply did not meet the persona's Japanese language contract")
     web = turn.request.web or writer.mentioned
     if web is not None and result.text != sourced_draft:
         web.check_reviewed_links(result.text)

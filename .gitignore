@@ -2,6 +2,14 @@
 .env
 .env.*
 !.env.example
+/.agents/
+/.aws/
+/.codex/
+*.local.toml
+*.pem
+*.key
+*.p12
+*.pfx
 data/
 /tool_workspace/
 logs/
@@ -15,6 +23,9 @@ packages/plugins/memory/config/model_config.toml
 *.pt
 *.pth
 *.safetensors
+*.gguf
+*.onnx
+*.ckpt
 
 # Local environments, build output and tooling
 .venv/
@@ -27,8 +38,17 @@ __pycache__/
 build/
 dist/
 
-# Godot import cache and private character art
+# Godot import cache and locally supplied character/audio assets
 .godot/
+/assets/characters/*
+!/assets/characters/placeholder/
+/assets/characters/placeholder/*
+!/assets/characters/placeholder/icon.png
+!/assets/characters/placeholder/icon.png.import
+!/assets/characters/placeholder/observatory.glb
+!/assets/characters/placeholder/observatory.glb.import
+/assets/audio/*
+!/assets/audio/.gitkeep
 /local_assets/*
 !/local_assets/.gitkeep
 /infra/codex_guardian/target/

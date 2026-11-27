@@ -66,7 +66,8 @@ func _pointer_controls() -> void:
 
 func _process(_delta: float) -> bool:
 	if Time.get_ticks_msec() > deadline:
-		push_error("Timed out in desktop probe phase %d" % phase)
+		push_error("Timed out in desktop probe phase %d (dialog visible %s, pending %d)" % [
+			phase, main.get_node("ApprovalDialog").visible, main._approvals.size()])
 		quit(1)
 		return false
 	var layout = main.get_node("ChatBubble/Layout")
@@ -86,6 +87,7 @@ func _process(_delta: float) -> bool:
 			_button(reopen_at, true)
 			_button(reopen_at, false)
 			assert(main.get_node("ChatBubble").visible)
+			avatar.skill_yaw = 155.0 # A screen turn finished just before the conversation.
 			layout.get_node("Composer/Input").text_submitted.emit("你好 Angela")
 			phase = 1
 		1:
@@ -94,6 +96,7 @@ func _process(_delta: float) -> bool:
 					push_error("Avatar state did not reach facial and animation controls.")
 					quit(1)
 					return false
+				assert(is_zero_approx(avatar.skill_yaw))
 				assert(main.get_node("DesktopMotion").requests == 0)
 				layout.get_node("Header/Tools").get_popup().id_pressed.emit(4)
 				var editor = main.get_node("ToolArguments")

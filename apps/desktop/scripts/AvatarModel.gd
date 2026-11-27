@@ -1,5 +1,5 @@
 extends RefCounted
-## Bind runtime glTF nodes and VRM 1.0 semantic names to their Godot resources.
+## Bind a supported character to the desktop’s humanoid, expression and motion interfaces.
 
 const HUMANOID := ["hips", "spine", "chest", "upperChest", "neck", "head", "leftEye", "rightEye",
 		"leftShoulder", "rightShoulder", "leftHand", "rightHand",
@@ -19,11 +19,15 @@ var spring_bones := {}
 var garment_bones: Array[int] = []
 var equipment_hinges: Array[int] = []
 var expressions := {}
+var pmx_materials
+var motion_reference := {}
 var block_blink := {}
 var meshes: Array[MeshInstance3D] = []
 
 
 func load_file(path: String) -> bool:
+	if path.get_extension().to_lower() == "pmx":
+		return preload("res://scripts/AngelaPmx.gd").new().load_into(path,self)
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null or file.get_length() < 20 or file.get_length() > MAX_BYTES:
 		return false

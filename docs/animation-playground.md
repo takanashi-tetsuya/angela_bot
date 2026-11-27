@@ -1,9 +1,9 @@
 # Animation Playground
 
-在專案根目錄執行以下指令，開啟獨立的 Godot 4.7.2 動畫工作視窗。啟動器會選用工作副本中的私人 Angela VRM，找不到時會載入公開 GLB。右上角顯示實際載入的檔名與骨骼數。
+在專案根目錄執行以下指令，開啟獨立的 Godot 4.7.2 動畫工作視窗。啟動器預設選用工作副本中的 Angela PMX。未安裝時會依序尋找私人 Angela VRM 和公開 GLB。右上角顯示實際載入的檔名與骨骼數。
 
 ```bash
-.venv/bin/angela-desktop --playground
+./start --playground
 ```
 
 要比較模型，可用 `--avatar assets/characters/placeholder/observatory.glb` 或傳入其他相容的人形 GLB／VRM 1.0。也可以在 Godot 編輯器開啟 AnimationPlayground.tscn，按 **F6** 單獨執行該場景。直接從 Godot 啟動時，預設使用公開模型，可設定環境變數 `ANGELA_AVATAR_PATH` 指定私人模型。[場景入口](../apps/desktop/playground/AnimationPlayground.tscn)
@@ -12,6 +12,7 @@
 
 1. 在「動作」頁選「行走 · walk」，將上半身手勢設成「揮手 · wave」，按「播放一次」。播放期間拖動上半身權重，可比較相同步態下的揮手幅度。把滑鼠停在手勢名稱上可查看實際套用的骨骼遮罩。
 2. 到「表情」頁選「開心」，調整強度。選擇原始 Blend Shape 可查看當下權重；勾選「手動控制此形變」後可鎖定該通道。逐一解鎖或清除全部，可讓眨眼、口型或表情控制器接手。
+   載入 Angela PMX 時，「表情」頁另外列出 41 個日文形變和 3 個材質控制。要看裝甲發光，在「模型材質」選 `発光_AL用`，勾選「手動控制此材質」再拖動滑桿。取消勾選即可讓工作和提醒動作接手。
 3. 切換「上半身」視角看臉部，或在預覽上按住左鍵旋轉、中鍵平移、滾輪縮放。「桌寵視角」使用正式桌寵的正交鏡頭與 350 × 288 取景比例，隱藏測試用地面。這個比例可隨預覽區等比放大。
 4. 回到「動作」按暫停，再拖時間軸逐格附近來回看。暫停與停止只控制基礎動作，仍可查看疊加的單次手勢、呼吸和眨眼。停止會把基礎剪輯定位到開頭。取消上半身或頭部動作會讓該手勢淡出。
 
@@ -25,9 +26,19 @@
 | 品質 | 從當前模型已綁定的基礎、上身與頭部動作安排雙動作測試，指定接管時間或立即中斷。可以分別關閉慣性轉場、協調、IK、微動作及次級運動，並從固定初態重播 A～E。 |
 | 預覽 | 正面全身、側面、背面、上半身、桌寵取景、自由鏡頭、地面格線、FPS、模型與骨骼數。 |
 
-兩個驗收模型都可綁定 11 個基礎動作、9 個上半身手勢和 3 個頭部手勢。兩者均缺少轉身剪輯，選單會標示「未提供」。鏡頭轉到側面只改變觀察方向。私人 VRM 有 60 個原始形變，公開 GLB 有 7 個，兩者的「好奇」都借用驚訝形變。新增已授權的 `*.motion.json` 可沿用 `ANGELA_MOTION_LIBRARY_DIR`，重啟後即會列入選單。[動作來源、格式與授權](character-motion.md)
+Angela PMX、私人 VRM 和公開 GLB 都可綁定 14 個基礎動作、9 個上半身手勢和 3 個頭部手勢。三者均缺少轉身剪輯，選單會標示「未提供」。鏡頭轉到側面只改變觀察方向。PMX 的「好奇」使用她自己的抬眉和嘴角形變。私人 VRM 有 60 個原始形變，公開 GLB 有 7 個，兩者的「好奇」都借用驚訝形變。新增已授權的 `*.motion.json` 可沿用 `ANGELA_MOTION_LIBRARY_DIR`，重啟後即會列入選單。[動作來源、格式與授權](character-motion.md)
 
 工作臺只實例化正式 Avatar 場景。MotionPanel 讀取模型專用的 MotionLibrary，使用 AnimationController 與 MotionComposer 的原生狀態機、時間節點及 OneShot 遮罩。ExpressionPanel 走角色既有的高階事件接口，由 ExpressionController 統一寫入所有形變。舞台只控制鏡頭、地面與畫面更新。啟動器在暫存專案套用獨立視窗設定，直接進入 Godot，無須啟動聊天、語音、WebSocket 或 KWin Bridge。[啟動器](../apps/desktop/launcher.py) · [Godot 的專案設定覆寫](https://docs.godotengine.org/en/stable/classes/class_projectsettings.html)
+
+## 螢幕代理回放
+
+「螢幕代理」分頁會重播正式 Python 世界模型與規劃器匯出的觀察和決策。點「播放」可依時間重播，或用「單步」逐一查看。綠框顯示物件類別與信心，金色圓圈表示技能目標。角色使用正式的注視、轉身、檢視和觸碰反應控制器。接近目標的事件會顯示預期位置，實際桌面位移需由 KWin 確認。發言事件顯示意圖，離線工作臺保持安靜。切離分頁或點「重設」會釋放這次回放的角色控制。
+
+可以重新產生一份回放後按「載入回放」。這個流程使用模擬的高階場景資料，開啟工作臺不會請求螢幕擷取授權。[螢幕代理工作臺操作與驗收](screen-playground.md)
+
+```bash
+.venv/bin/python -m services.perception.replay --output /tmp/angela-screen-playground.json
+```
 
 ## 回歸與視覺驗收
 

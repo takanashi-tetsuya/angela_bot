@@ -6,13 +6,16 @@
 
 | 來源 | 實際內容 | 使用方式 |
 | --- | --- | --- |
+| 預設 Angela PMX 2.0 | 235 根骨骼、41 個臉部形變、3 組材質控制，包內沒有 VMD 或動畫剪輯 | 直接讀取原始 PMX 與貼圖，校正手臂的 A 字休息姿勢，再套用桌寵動作庫 |
 | 公開佔位 GLB | 17 個蒙皮關節、7 個表情目標，沒有動畫剪輯 | 以語意骨名綁定，缺少的眼骨、手掌或腳掌軌會跳過 |
 | 工作副本的 Angela VRM 1.0 | 157 個蒙皮關節、51 個 humanoid 映射、13 個預設表情、8 條 spring chain，沒有動畫剪輯 | 以 VRM humanoid 映射、表情綁定與彈簧鏈驅動 |
 | Quaternius Universal Animation Library [Standard] | 附件的原地版 GLB 有 43 段剪輯，包含一段 T-pose | 採用 6 段。角色模型與原始下載檔分開存放。[作者與 CC0 授權](https://quaternius.com/packs/universalanimationlibrary.html) |
 
-從附件匯入的基礎動作是 `idle`、`walk`、`formal_walk` 和 `seated`。上半身的 `explain` 與 `reach_forward` 取自交談和互動剪輯。其餘為項目內已有或新增的簡化姿態。兩個驗收模型的目錄均含 11 個基礎動作、9 個上身手勢和 3 個頭部手勢。坐姿可在沒有椅子的場景預覽。
+從附件匯入的基礎動作是 `idle`、`walk`、`formal_walk` 和 `seated`。上半身的 `explain` 與 `reach_forward` 取自交談和互動剪輯。其餘為項目內已有或新增的簡化姿態。目前桌寵的內建動作庫含 14 個基礎動作、9 個上身手勢和 3 個頭部手勢。坐姿可在沒有椅子的場景預覽。專案手作的 `stretch` 以雙側上臂、前臂和脊椎慢慢張開再放鬆，在 Playground 選取即可觀察；自主表演只會向具有脊椎和雙上臂映射的角色發布這個選項。
 
-可以用以下指令重建同一份動作資料。轉換工具以 15 Hz 取樣原剪輯的四元數，將未對應的中段脊椎旋轉併入下一個語意關節。髖部保留垂直位移，以模型靜止時的髖到頭距離換算高度。執行時 Godot 在取樣點間插值。這條路徑支援兩個驗收模型採用的 Y 向上、面向 +Z 的人形 T-pose。[轉換工具](../scripts/convert_quaternius.py)
+PMX 轉接器將眨眼與五個母音綁到原始日文形變。即時語音用音量驅動「あ」的張口幅度，工作臺可單獨試其他嘴型。工作及提醒會帶動 `発光_AL用` 的兩組綠色材質，`/線幅` 與 `/肌のつや` 可分別調整描邊與皮膚反光。八條長辮骨鏈由 Godot 彈簧驅動，SDEF 使用雙骨線性蒙皮近似。原檔的 MMD 剛體、關節碰撞及外部 AutoLuminous 特效沒有在桌寵內重播。[PMX 轉接器](../apps/desktop/scripts/AngelaPmx.gd)
+
+可以用以下指令重建同一份動作資料。轉換工具以 15 Hz 取樣原剪輯的四元數，將未對應的中段脊椎旋轉併入下一個語意關節。髖部保留垂直位移，以模型靜止時的髖到頭距離換算高度。執行時 Godot 在取樣點間插值。載入 Angela PMX 時，轉接器會把她的手臂換算到這套動作使用的人形 T-pose 基準。[轉換工具](../scripts/convert_quaternius.py)
 
 ```bash
 .venv/bin/python scripts/convert_quaternius.py \
@@ -43,7 +46,7 @@
 3. 全身協調先分配胸、肩和骨盆的轉動，接著 IK 解算可用的手腳鏈，最後可映射的 VRM 彈簧鏈由後置的 SpringBoneSimulator3D 接手。當前支援相連、無自訂中心與碰撞組的骨鏈。其餘已識別的獨立髮束、衣角可以使用限幅擺動。
 4. 表情控制器合併情緒、隨機眨眼、模型提供的形變權重及實際語音嘴型。能量較高的情緒可加快眨眼，專注狀態可延長間隔。選取模型提供的同一形變只寫入一次。角色隱藏時會暫停渲染和程序動作。[Godot 骨骼修改順序](https://docs.godotengine.org/en/stable/classes/class_skeletonmodifier3d.html) · [程序動作](../apps/desktop/scripts/ProceduralMotion.gd)
 
-Godot 在 WebSocket 握手宣告 `avatar.behavior, speech.performance`。朗讀時從實際播放時鐘、該段文字、情緒與最終 PCM 的能量曲線挑選動作；文字模式可直接由語意觸發。斷線後返回待機。舊客戶端收到原有格式。[協定](../packages/protocol/voice.schema.json) · [狀態轉接](../apps/desktop/scripts/AvatarBehaviorBridge.gd)
+Godot 在 WebSocket 握手宣告 `avatar.behavior, speech.performance, autonomy.v1`。朗讀時從實際播放時鐘、該段文字、情緒與最終 PCM 的能量曲線挑選動作；文字模式可直接由語意觸發。斷線後返回待機。舊客戶端收到原有格式。[協定](../packages/protocol/voice.schema.json) · [狀態轉接](../apps/desktop/scripts/AvatarBehaviorBridge.gd)
 
 ## 目前的開發入口
 

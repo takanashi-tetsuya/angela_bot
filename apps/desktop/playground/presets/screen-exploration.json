@@ -1,0 +1,225 @@
+{
+  "version": 1,
+  "frames": [
+    {
+      "at": 0.0,
+      "kind": "objects",
+      "data": {
+        "display": "SIM-1",
+        "objects": []
+      }
+    },
+    {
+      "at": 1.0,
+      "kind": "objects",
+      "data": {
+        "display": "SIM-1",
+        "objects": [
+          {
+            "id": "b8a1abcd1a6916c74da4f9fc3c6da5d7",
+            "kind": "chart",
+            "box": [
+              0.55,
+              0.5,
+              0.91,
+              0.82
+            ],
+            "confidence": 0.93
+          },
+          {
+            "id": "1710cf5327ac435a7a97c643656412a9",
+            "kind": "document",
+            "box": [
+              0.04,
+              0.05,
+              0.46,
+              0.9
+            ],
+            "confidence": 0.75
+          }
+        ]
+      }
+    },
+    {
+      "at": 1.0,
+      "kind": "skill",
+      "data": {
+        "id": "8ca5996666ceab360512bd1311072231",
+        "skill": "observe",
+        "duration": 1.3,
+        "target": {
+          "x": 0.73,
+          "y": 0.6599999999999999,
+          "display": "SIM-1",
+          "box": [
+            0.55,
+            0.5,
+            0.91,
+            0.82
+          ]
+        }
+      }
+    },
+    {
+      "at": 2.4,
+      "kind": "skill",
+      "data": {
+        "id": "fd724452ccea71ff4a14876aeaff1a09",
+        "skill": "approach",
+        "duration": 61.0,
+        "target": {
+          "x": 0.73,
+          "y": 0.6599999999999999,
+          "display": "SIM-1",
+          "box": [
+            0.55,
+            0.5,
+            0.91,
+            0.82
+          ]
+        }
+      }
+    },
+    {
+      "at": 4.5,
+      "kind": "skill",
+      "data": {
+        "id": "8534f45738d048ec0f1099c6c3e1b258",
+        "skill": "turn_toward",
+        "duration": 1.0,
+        "target": {
+          "x": 0.73,
+          "y": 0.6599999999999999,
+          "display": "SIM-1",
+          "box": [
+            0.55,
+            0.5,
+            0.91,
+            0.82
+          ]
+        }
+      }
+    },
+    {
+      "at": 5.6,
+      "kind": "skill",
+      "data": {
+        "id": "c79d679346d4ac7a5c3902b38963dc6e",
+        "skill": "crouch_and_examine",
+        "duration": 4.5,
+        "target": {
+          "x": 0.73,
+          "y": 0.6599999999999999,
+          "display": "SIM-1",
+          "box": [
+            0.55,
+            0.5,
+            0.91,
+            0.82
+          ]
+        }
+      }
+    },
+    {
+      "at": 7.6,
+      "kind": "touch",
+      "data": {
+        "kind": "tap",
+        "reaction": "startled",
+        "focused": true
+      }
+    },
+    {
+      "at": 7.6,
+      "kind": "cancel",
+      "data": {
+        "id": "c79d679346d4ac7a5c3902b38963dc6e"
+      }
+    },
+    {
+      "at": 10.6,
+      "kind": "skill",
+      "data": {
+        "id": "43000de01b2ed40ed3addccb2c33be0a",
+        "skill": "observe",
+        "duration": 1.3,
+        "target": {
+          "x": 0.73,
+          "y": 0.6599999999999999,
+          "display": "SIM-1",
+          "box": [
+            0.55,
+            0.5,
+            0.91,
+            0.82
+          ]
+        }
+      }
+    },
+    {
+      "at": 12.0,
+      "kind": "skill",
+      "data": {
+        "id": "06905269ed6f0b09f165c8ce36e2f24b",
+        "skill": "turn_toward",
+        "duration": 1.0,
+        "target": {
+          "x": 0.73,
+          "y": 0.6599999999999999,
+          "display": "SIM-1",
+          "box": [
+            0.55,
+            0.5,
+            0.91,
+            0.82
+          ]
+        }
+      }
+    },
+    {
+      "at": 13.1,
+      "kind": "skill",
+      "data": {
+        "id": "42a00403ce80c4b0a4042bb3d4341aad",
+        "skill": "crouch_and_examine",
+        "duration": 4.5,
+        "target": {
+          "x": 0.73,
+          "y": 0.6599999999999999,
+          "display": "SIM-1",
+          "box": [
+            0.55,
+            0.5,
+            0.91,
+            0.82
+          ]
+        }
+      }
+    },
+    {
+      "at": 15.2,
+      "kind": "skill",
+      "data": {
+        "id": "2a3187853184ff27459142deccea2645",
+        "skill": "turn_back_to_camera",
+        "duration": 1.0
+      }
+    },
+    {
+      "at": 16.3,
+      "kind": "skill",
+      "data": {
+        "id": "de08caa1a08179104a25e4664f5253a0",
+        "skill": "return_to_idle",
+        "duration": 1.0
+      }
+    },
+    {
+      "at": 17.3,
+      "kind": "speech",
+      "data": {
+        "intent": "visual_chart"
+      }
+    }
+  ]
+}

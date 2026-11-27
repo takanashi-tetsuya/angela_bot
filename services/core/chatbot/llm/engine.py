@@ -15,7 +15,7 @@ from services.core.chatbot.llm.codex_cli import CodexTimeout
 from services.core.chatbot.llm.openai_models import matches_response_model, prepare_chat_request
 from services.core.chatbot.llm.openrouter import SOL_MODEL, prepare_sol_request
 from services.core.chatbot.utils.logger import setup_logger
-from services.core.chatbot.trace.live import active as live_trace_active, emit as trace_emit, new_call_id
+from services.core.chatbot.trace.live import active as live_trace_active, emit as trace_emit, new_call_id, private_request
 
 logger = setup_logger(__name__)
 
@@ -48,7 +48,7 @@ def _trace_enabled() -> bool:
 def _trace_content_enabled() -> bool:
     # The popup trace already stores the full wire payload.  Keep the legacy
     # content logger for ordinary runs but avoid two full copies under -trace.
-    return _env_flag("ENABLE_TRACE_CONTENT_LOGGING") and not live_trace_active()
+    return _env_flag("ENABLE_TRACE_CONTENT_LOGGING") and not live_trace_active() and not private_request()
 
 
 def _content_chars(value: Any) -> int:

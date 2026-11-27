@@ -5,7 +5,7 @@ Luna 是此階段的音色基底。Qwen 負責文本、情緒與語調；RVC 以
 ## 匯入附件
 
 ```bash
-.venv/bin/python -m services.voice.rvc "/home/liu/Downloads/LunaJP_e450_s26550_RVCv2_RMVPE.zip"
+.venv/bin/python -m services.voice.rvc "/path/to/authorized-voice-package.zip"
 ```
 
 匯入器核對兩個成員的大小與 SHA256，再把完整檔案組放入私人目錄 `local_assets/voice/luna/`。這份 ZIP 包含第 450 epoch 的 RVC v2、40 kHz、F0 權重，以及 768 維、55,565 筆特徵的 FAISS 索引。附件未附授權文件或訓練音訊，模型及轉換音檔留在本機。[匯入器與校驗值](../services/voice/rvc.py)

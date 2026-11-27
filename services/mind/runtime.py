@@ -1,0 +1,338 @@
+"""One persistent character decision writer, independent of renderer connections."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+from pathlib import Path
+import sqlite3
+import time
+
+from services.autonomy.store import AutonomyStore
+
+from .capabilities import general_conditions, inventory
+from .deliberation import LocalThoughtModel, build_context, read_proposal, role_background
+from .store import MindStore
+
+LOG = logging.getLogger(__name__)
+
+
+class MindRuntime:
+    def __init__(self, home, *, mode="active", owner="desktop:local", provider=None, clock=time.time,
+                 timeout=45., min_interval=60., retry_delay=30.):
+        if mode not in {"legacy", "shadow", "active"}:
+            raise ValueError("Unknown character core mode")
+        if (not all(math.isfinite(v) for v in (timeout, min_interval, retry_delay))
+                or timeout <= 0 or min_interval < 0 or retry_delay <= 0):
+            raise ValueError("Invalid character clock policy")
+        self.home, self.owner, self.mode = Path(home), owner, mode
+        self.provider = provider if provider is not None else LocalThoughtModel()
+        self.clock, self.timeout = clock, timeout
+        self.min_interval, self.retry_delay = min_interval, retry_delay
+        self.store = self.budget = self._canonical = None
+        self._writer = self._closed = self._stepping = False
+        self.renderer = None
+        self._step_finished = asyncio.Event()
+        self._step_finished.set()
+        self._foreground = set()
+        self._listeners = set()
+        self._epoch = 0
+        self._changed = asyncio.Event()
+        self._worker = self._provider_job = None
+        self.last_outcome = "not_started"
+
+    @property
+    def active(self):
+        return self._writer and self.mode == "active" and not self._closed
+
+    async def start(self, *, background=True):
+        if self._closed:
+            raise RuntimeError("A closed character runtime cannot be restarted")
+        if self._writer:
+            return self.mode != "legacy"
+        self._canonical = MindStore(self.home / "mind.sqlite", owner=self.owner, clock=self.clock)
+        if not self._canonical.acquire_writer():
+            self.last_outcome = "standby"
+            return False
+        self._writer = True
+        try:
+            self._canonical.switch_mode(self.mode)
+            if self.mode == "legacy":
+                self.last_outcome = "legacy"
+                return False
+            self.store = self._canonical
+            if self.mode == "shadow":
+                self.store = MindStore(self.home / "mind-shadow.sqlite", owner=self.owner, clock=self.clock)
+                self.store.switch_mode("shadow")
+            self.budget = AutonomyStore(self.home / "state.sqlite", clock=self.clock)
+            if self.active:
+                try:
+                    self.store.import_legacy(self.budget.path)
+                except sqlite3.OperationalError as exc:
+                    LOG.warning("Character history import deferred (%s)", type(exc).__name__)
+            revision, background_text = role_background()
+            self.store.append_event("character.profile", revision, "identity.profile", background_text,
+                                    audience="shareable")
+            self.last_outcome = "ready"
+            if background:
+                self._worker = asyncio.create_task(self._run(), name="character-mind")
+        except BaseException:
+            self._canonical.release_writer()
+            self._writer = False
+            raise
+        return True
+
+    def attach_vision(self, screen):
+        if isinstance(self.provider, LocalThoughtModel):
+            self.provider.screen = screen
+
+    def detach_vision(self, screen):
+        if isinstance(self.provider, LocalThoughtModel) and self.provider.screen is screen:
+            self.provider.screen = None
+
+    def wake(self):
+        self._changed.set()
+
+    def self_capabilities(self):
+        if self.budget is None or self.store is None:
+            return {}
+        settings = self.budget.get_settings(self.owner)
+        remaining = self.budget.decision_calls_today(self.owner) < settings["daily_llm_budget"]
+        return inventory(settings, self.renderer, budget_available=remaining)
+
+    async def consider_feature(self, question, *, reconsider=False):
+        """Use the same character, budget and verified evidence for an explicit desktop question."""
+        if not self.active or question not in {"preference", "extension"}:
+            return None
+        while self._stepping:
+            await self._step_finished.wait()
+        extension_only = question == "extension"
+        existing = self.store.feature_preference(extension_only=extension_only)
+        if self._closed:
+            return None
+        if existing and not reconsider:
+            choice = existing.feature_preference
+            current = self.self_capabilities().get(choice.capability, {})
+            if choice.extension or current.get("status") in {"available", "conditional"}:
+                return existing
+        await self._run_step(question)
+        chosen = self.store.feature_preference(extension_only=extension_only)
+        # A failed or declined reconsideration cannot make the old choice look freshly reaffirmed.
+        return None if existing and chosen and chosen.id == existing.id else chosen
+
+    def on_commit(self, callback):
+        if callback not in self._listeners and len(self._listeners) >= 32:
+            raise RuntimeError("Too many character listeners")
+        self._listeners.add(callback)
+        return lambda: self._listeners.discard(callback)
+
+    def _notify_commit(self):
+        for listener in tuple(self._listeners):
+            try:
+                listener()
+            except Exception as error:
+                LOG.warning("Character listener unavailable (%s)", type(error).__name__)
+
+    def settings_changed(self, settings):
+        if not self._permitted(settings):
+            self._interrupt_inference()
+        self.wake()
+
+    def revoke_dialogue(self, source_id):
+        """Honor forgetting in every previously used mode, including a currently inactive journal."""
+        for store in self._journals():
+            store.revoke("desktop.dialogue", source_id)
+        self._interrupt_inference()
+        self._notify_commit()
+        self.wake()
+
+    def revoke_screen_activity(self):
+        for store in self._journals():
+            store.revoke_producer("desktop.activity")
+        self._interrupt_inference()
+        self._notify_commit()
+        self.wake()
+
+    def _journals(self):
+        for filename in ("mind.sqlite", "mind-shadow.sqlite"):
+            path = self.home / filename
+            if self.store is not None and self.store.path == path:
+                yield self.store
+            elif self._canonical is not None and self._canonical.path == path:
+                yield self._canonical
+            elif path.is_file():
+                yield MindStore(path, owner=self.owner, clock=self.clock)
+
+    def enter_foreground(self, session_id):
+        if session_id not in self._foreground:
+            self._foreground.add(session_id)
+            self._interrupt_inference()
+        self.wake()
+
+    def _interrupt_inference(self):
+        self._epoch += 1
+        if self._provider_job:
+            self._provider_job.cancel()
+
+    def leave_foreground(self, session_id):
+        self._foreground.discard(session_id)
+        self.wake()
+
+    def _may_run(self):
+        return self._writer and not self._closed and self.store is not None and not self._foreground
+
+    def _permitted(self, settings=None):
+        if settings is None:
+            settings = self.budget.get_settings(self.owner)
+        return settings["enabled"] and not settings["busy"] and settings["daily_llm_budget"] > 0
+
+    def _dispatch_if_authorized(self):
+        if self.active and self._may_run() and self._permitted():
+            return self.store.apply_board_effects()
+        return 0
+
+    async def step(self):
+        """Consume one due wake. No queued inference, renderer signal or new user input is required."""
+        if self._stepping or not self._may_run():
+            return False
+        return await self._run_step()
+
+    async def _run_step(self, feature_question=None):
+        self._stepping = True
+        self._step_finished.clear()
+        try:
+            return await self._step(feature_question)
+        finally:
+            self._stepping = False
+            self._step_finished.set()
+
+    async def _step(self, feature_question=None):
+        settings = self.budget.get_settings(self.owner)
+        if not self._permitted(settings):
+            self.last_outcome = "busy" if settings["busy"] else "disabled"
+            return False
+        # Recover local effects before model I/O, even when the model itself is unavailable.
+        if not feature_question and self._dispatch_if_authorized():
+            self._notify_commit()
+        now = self.clock()
+        snapshot = self.store.snapshot()
+        if not feature_question and snapshot.next_wake > now and snapshot.cursor <= snapshot.consumed_cursor:
+            self.last_outcome = "waiting"
+            return False
+        capabilities = self.self_capabilities()
+        interval = 0 if feature_question else self.min_interval
+        batch = self.budget.reserve(self.owner, settings["daily_llm_budget"], interval,
+                                    lease_seconds=self.timeout + 5., require_signals=False)
+        if batch is None:
+            self.last_outcome = "budget_or_backoff"
+            return False
+        epoch = self._epoch
+        success = False
+        try:
+            context = build_context(snapshot, now, self.budget.presentation_context(self.owner), feature_question=feature_question)
+            context.request["self_capabilities"] = capabilities if feature_question else general_conditions(capabilities)
+            # A non-remembered inspection may inform one local utterance. Never commit a thought,
+            # effect or transcript inferred from that view. Pending journal input gets serviced first.
+            renderer = self.renderer
+            view = None
+            if (self.active and renderer and not feature_question and not settings["remember_screen_activity"]
+                    and not snapshot.pending_events and not self.store.speech_note()):
+                view = renderer.live_speech_observation()
+            if view:
+                _, (_, kind, appearance) = view
+                context.refs["live"] = "temporary-inspection"
+                context.request["recent_inputs"].append("live")
+                context.request["sources"].append({"id": "live", "speaker": "perception",
+                    "evidence_type": "live_observation", "kind": kind, "appearance": appearance,
+                    "text": "今の共有範囲で確認した分類。内容や相手の意図は不明。"})
+            self._provider_job = asyncio.create_task(self.provider(context.request))
+            async with asyncio.timeout(self.timeout) as deadline:
+                raw = await self._provider_job
+            if deadline.expired():
+                raise TimeoutError
+            authorized = self.active if feature_question else self._may_run()
+            if not authorized or self._epoch != epoch or not self._permitted():
+                success = None
+                self.last_outcome = "interrupted"
+                return False
+            heard = {ref for event in snapshot.events if event.producer == "mind.renderer"
+                     and event.kind == "speech.result" and event.text == "speak: completed"
+                     and now - 86400 <= event.at <= now for ref in event.links}
+            recent_spoken = [note.utterance or note.text for note in snapshot.notes if note.id in heard]
+            proposal = read_proposal(raw, context, recent_notes=snapshot.notes, recent_spoken=recent_spoken)
+            success = True
+            if view:
+                if (self.renderer is not renderer or self.store.current_version() != snapshot.version
+                        or not renderer.finish_live_observation(view, proposal.note, snapshot.version)):
+                    self.last_outcome = "stale"
+                    return False
+                self.last_outcome = "live_observation"
+                return True
+            if feature_question:
+                if not proposal.note or not proposal.note.feature_preference:
+                    self.last_outcome = "undecided"
+                    return False
+                key = proposal.note.feature_preference.capability
+                if key.startswith(("body.", "screen.", "voice.")) and self.self_capabilities().get(key) != capabilities[key]:
+                    self.last_outcome = "stale"
+                    return False
+                committed = self.store.remember_requested_preference(context.snapshot, proposal)
+            else:
+                committed = self.store.commit(context.snapshot, proposal)
+            if not committed:
+                self.last_outcome = "stale"
+                return False
+            if not feature_question:
+                self._dispatch_if_authorized()
+            self._notify_commit()
+            self.last_outcome = "note" if proposal.note else "quiet"
+            return True
+        except asyncio.CancelledError:
+            self.last_outcome = "interrupted"
+            # Foreground cancelled the child call. Cancellation of step()/shutdown must propagate.
+            if asyncio.current_task().cancelling():
+                success = None
+                raise
+            if self._epoch != epoch:
+                success = None
+            return False
+        except Exception as exc:
+            self.last_outcome = "unavailable"
+            LOG.warning("Character inference deferred (%s)", type(exc).__name__)
+            return False
+        finally:
+            self._provider_job = None
+            self.budget.settle(self.owner, batch, success=success, retry_delay=self.retry_delay)
+
+    async def _run(self):
+        # Bounded polling also sees settings and handoffs written by another local process. Foreground
+        # speech and board edits notify immediately. Missed offline time causes only a single wake.
+        while not self._closed:
+            self._changed.clear()
+            try:
+                await self.step()
+                delay = 60.
+                if self.last_outcome in {"note", "quiet", "waiting"}:
+                    delay = max(1., min(delay, self.store.snapshot().next_wake - self.clock()))
+                await asyncio.wait_for(self._changed.wait(), delay)
+            except TimeoutError:
+                pass
+            except Exception as exc:
+                LOG.warning("Character scheduler deferred (%s)", type(exc).__name__)
+                await asyncio.sleep(5.)
+
+    async def close(self):
+        self._closed = True
+        self._epoch += 1
+        if self._provider_job:
+            self._provider_job.cancel()
+        if self._worker:
+            self._worker.cancel()
+        jobs = [job for job in (self._worker, self._provider_job) if job is not None]
+        try:
+            await asyncio.gather(*jobs, return_exceptions=True)
+        finally:
+            self._listeners.clear()
+            if self._writer:
+                self._canonical.release_writer()
+                self._writer = False

@@ -2,7 +2,7 @@
 
 ## 對話與插件
 
-桌面、console 與聊天平台透過適配器將訊息交給既有的 `AdapterRuntime`。對話協調器使用平台身分與會話範圍呼叫記憶插件，根據獲准讀取的證據請心理插件規劃反應，再交給模型產生回覆。送達後的資料提交由原有送達流程管理。維護對話流程可從 [chat_service.py](../services/core/chatbot/chat_service.py) 開始，兩個插件的建立入口在 [plugin_manager.py](../services/core/plugin_manager.py)。
+桌面、console 與聊天平台透過適配器將訊息交給既有的 `AdapterRuntime`。對話協調器使用平台身分與會話範圍呼叫記憶插件，根據獲准讀取的證據請心理插件規劃反應，再交給模型產生回覆。送達後的資料提交由原有送達流程管理。維護對話流程可從 [chat_service.py](../services/core/chatbot/chat_service.py) 開始，記憶、心理與桌面聲音插件的建立入口在 [plugin_manager.py](../services/core/plugin_manager.py)。
 
 桌面使用 `desktop:local` 身分，在相同 `ANGELA_HOME` 下重新啟動可沿用同一本機使用者資料。預設桌面專用儲存目錄為 `data/desktop/`。各平台保有自己的身分範圍與送達帳本。
 
@@ -20,7 +20,8 @@ Godot 使用原生 WebSocket。每個文字訊息是一個 UTF-8 JSON 物件，�
 | 對話 | `chat.send` | `avatar.state`、`avatar.action`、`avatar.emotion`。`speech.start` 和 `speech.end` 標示 `chat.reply` 文字開始送達與結束。 |
 | 工具 | `tool.request` | L0/L1 回傳 `tool.result`，L2 傳送 `tool.approval_requested`，附請求 ID 與固定參數 |
 | 決定 | `tool.approval` | `tool.result` |
-| 語音 | `voice.configure`、`voice.capture.*`、`voice.interrupt`、`voice.playback.ack` | `voice.transcript`、`voice.playback.*`、`voice.error` |
+| 語音輸出 | `voice.configure`、`voice.playback.ack`、`voice.playback.started` | `voice.playback.*`、`voice.error` |
+| 實驗麥克風輸入 | `voice.microphone`、`voice.capture.*`、`voice.interrupt` | `voice.transcript.partial`、`voice.transcript` |
 | 錯誤 | | `error` |
 
 事件結構見 [events.schema.json](../packages/protocol/events.schema.json)、[avatar.schema.json](../packages/protocol/avatar.schema.json)、[tools.schema.json](../packages/protocol/tools.schema.json) 和 [voice.schema.json](../packages/protocol/voice.schema.json)。
@@ -35,4 +36,12 @@ Gateway 在已驗證桌面連線的子程序中執行，詳見[開發工作區�
 
 ## 語音
 
-桌寵支援文字、按鍵錄音與連續日語語音。麥克風資料經本機 WebSocket 傳至 whisper.cpp，辨識結果與鍵盤輸入共用 Chatbot、人格及私人記憶。Open JTalk 合成日語 PCM，Godot 按實際播放位置更新嘴型並接受插話。啟動、授權與驗收方式見[語音說明](voice.md)。
+正式路徑由鍵盤或已授權的自主行為提供內容。Core 分句合成日語，Godot 回傳音訊接收進度，按播放時鐘更新字幕與嘴型。朗讀偏好和自主發言規則在正式路徑生效。
+
+`--experimental-microphone` 僅啟用當次工作階段的輸入模組。啟動器同步設定 Godot 音訊驅動、麥克風場景和 Core 的收音能力。實驗桌寵在 WebSocket 握手宣告 `voice.live.v2`，收到 Core 的 `voice.live.supported` 後才開放麥克風按鈕。使用者開麥後，Godot 才會偵測發話並傳送當句 PCM。Core 只將最終轉寫交給聊天服務。斷線時關閉裝置，重新連線需再次按鈕。[Godot 輸入控制](../apps/desktop/scripts/ExperimentalVoiceControls.gd) · [Core 收音工作階段](../services/core/desktop_microphone.py)
+
+變更辨識引擎或句尾偵測時，正式模式的驗收條件是在沒有 Whisper 與麥克風串流的環境下，鍵盤對話仍能朗讀，字幕與嘴型仍隨聲音播放。停用收音時收到舊客戶端的輸入事件，Core 應保持當前的對話與播放進度。實驗模式另驗收開關、轉寫、插話與裝置釋放。[語音引擎、設定與驗收](voice.md)
+
+## 桌面感知與認知週期
+
+已認證的 Godot 連線協商 `autonomy.v1`。Python 在使用者授權後接收 portal 限定的畫面，將物件與高階意圖轉成角色技能；Godot 和 KWin 回報實際完成或中斷。點擊反射在本機當幀發生。長期任務與 SENNMEM 只接受已核對的執行證據。[模組、權限與重放測試](screen-aware-runtime.md)

@@ -1,0 +1,20 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/VoiceControls.tscn" id="Base"]
+[ext_resource type="Script" path="res://scripts/ExperimentalVoiceControls.gd" id="Experiment"]
+[ext_resource type="Script" path="res://scripts/VoiceCapture.gd" id="2"]
+
+[node name="VoiceControls" instance=ExtResource("Base")]
+script = ExtResource("Experiment")
+
+[node name="Language" type="OptionButton" parent="."]
+disabled = true
+tooltip_text = "麥克風辨識語言，可在收音前選擇"
+
+[node name="Partial" type="Label" parent="."]
+size_flags_horizontal = 3
+text_overrun_behavior = 3
+tooltip_text = "聆聽中的暫定文字"
+
+[node name="Capture" type="Node" parent="."]
+script = ExtResource("2")

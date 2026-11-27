@@ -7,9 +7,11 @@ const Composer = preload("res://scripts/motion/MotionComposer.gd")
 
 const Transition = preload("res://scripts/motion/PoseTransition.gd")
 const Selector = preload("res://scripts/motion/PoseSelector.gd")
+const Gait = preload("res://scripts/motion/DesktopGait.gd")
 
 var transition := Transition.new()
 var selector := Selector.new()
+var desktop_gait := Gait.new()
 var _external_clock := false
 var _clock := 0.0
 var _base_from := ""
@@ -115,6 +117,15 @@ func seek_base(seconds: float) -> void:
 
 func set_playback_speed(ratio: float) -> void:
 	_speed = clampf(ratio, 0.1, 3.0)
+
+
+func set_native_walking(value: bool) -> void:
+	if value:
+		desktop_gait.begin()
+	else:
+		desktop_gait.end()
+	if _tree:
+		_tree.set("parameters/BaseSpeed/scale", 0.0 if value or not _playing else 1.0)
 
 
 func set_looping(enabled: bool) -> void:
@@ -293,6 +304,8 @@ func _process(delta: float) -> void:
 	if not _tree or not _tree.active:
 		return
 	var dt := clampf(delta, 0.0, 0.25) * _speed
+	if desktop_gait.active and action == "walk":
+		_tree.set("parameters/BaseSpeed/scale", desktop_gait.base_speed(dt))
 	_clock += dt
 	if not _external_clock:
 		_tree.advance(dt)

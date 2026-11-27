@@ -5,7 +5,9 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import shutil
 import wave
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -51,6 +53,8 @@ def installation(tmp_path, monkeypatch):
     ("zh", "Chinese", "sad", 1.0, "sad", "0.900"),
     ("en", "English", "angry", 0.0, None, None),
     ("ja", "Japanese", "relaxed", 0.5, None, "0.960"),
+    ("ja", "Japanese", "soft", 0.5, None, "0.960"),
+    ("ja", "Japanese", "excited", 0.5, "joy", "1.040"),
 ])
 def test_qwen_speaks_literal_text_with_female_voice(installation, language, expected_language, feeling, intensity,
                                                    expected_style, rate):
@@ -142,3 +146,96 @@ def test_interrupt_reaps_native_synthesis(installation):
             os.kill(int((installation / "running.pid").read_text()), 0)
 
     asyncio.run(interrupt())
+
+
+def test_trained_speaker_and_emotion_share_the_native_voice(installation, tmp_path):
+    import struct
+    from services.voice import desktop_audio
+
+    model = qwen.trained_luna_speaker()
+    model.parent.mkdir(parents=True)
+    model.write_bytes(struct.pack("<1024f", *([0.1] * 1024)))
+    with pytest.raises(FileNotFoundError, match="dir_joy"):
+        asyncio.run(qwen.synthesize("届いたわ。", language="ja", emotion="happy", speaker_embedding=model))
+    (installation / "presets/emovoice/dir_joy.bin").write_bytes(bytes(4096))
+    asyncio.run(desktop_audio.synthesize_segment("届いたわ。", japanese=True, emotion="happy",
+                                                intensity=0.8, backend="qwen-luna-trained"))
+    args = json.loads((installation / "argv.json").read_text())
+    assert "-s" not in args and args[args.index("--load-voice") + 1] == str(model)
+    assert args[args.index("--emotion-strength") + 1] == "0.200"
+    model.write_bytes(bytes(4096))
+    with pytest.raises(ValueError, match="Invalid Qwen speaker embedding"):
+        asyncio.run(qwen.synthesize("届いたわ。", language="ja", speaker_embedding=model))
+
+
+def test_direct_luna_uses_learned_emotion_once_and_never_starts_rvc(installation, tmp_path, monkeypatch):
+    from services.voice import desktop_audio, luna_emotion, rvc
+
+    assets = tmp_path / "local_assets/voice/luna-emotion-v1"
+    assets.mkdir(parents=True)
+    for name, pair in (("base", [1, 0]), ("happy", [0, 1])):
+        (assets / f"{name}.bin").write_bytes(luna_emotion.VECTOR.pack(*pair, *([0] * 1022)))
+    convert = AsyncMock(side_effect=AssertionError("Direct inference invoked RVC"))
+    monkeypatch.setattr(rvc, "convert", convert)
+    blended, applied = luna_emotion.condition("happy", 0.5, tmp_path)
+    assert applied
+    assert luna_emotion.read_vector(blended)[:2] == pytest.approx([2**-0.5, 2**-0.5])
+
+    for intensity, source in ((0, assets / "base.bin"), (0.5, None), (1, assets / "happy.bin")):
+        wav = asyncio.run(desktop_audio.synthesize_segment("届いたわ。", japanese=True, emotion="happy",
+                                                          intensity=intensity, backend="qwen-luna-direct"))
+        assert wav.startswith(b"RIFF")
+        args = json.loads((installation / "argv.json").read_text())
+        selected = Path(args[args.index("--load-voice") + 1])
+        if source is not None:
+            assert selected == source
+        else:
+            assert not selected.exists()  # Private intermediate released after the CLI exits.
+        assert "--emotion" not in args and "--emotion-strength" not in args
+    with pytest.raises(FileNotFoundError, match="angry.bin"):
+        asyncio.run(qwen.synthesize_luna_direct("えっ？", emotion="angry", intensity=1))
+    with pytest.raises(ValueError, match="Japanese"):
+        asyncio.run(qwen.synthesize_luna_direct("Hello", language="en"))
+    convert.assert_not_awaited()
+
+
+def test_custom_voice_uses_selected_model_and_neutral_endpoint(installation, tmp_path, monkeypatch):
+    from services.voice import desktop_audio, luna_emotion, rvc
+
+    model = tmp_path / "音声" / "0.6B-CustomVoice"
+    shutil.copytree(tmp_path / "weights", model)
+    (model / "config.json").write_text(json.dumps({"model_type": "qwen3_tts", "tts_model_size": "0b6",
+        "tts_model_type": "custom_voice", "talker_config": {"hidden_size": 1024}}))
+    endpoint = tmp_path / "音声" / "neutral.bin"
+    endpoint.write_bytes(luna_emotion.VECTOR.pack(1.0, *([0.0] * 1023)))
+    profile = tmp_path / "local_assets/voice/profile.toml"
+    profile.parent.mkdir(parents=True)
+    profile.write_text('backend = "qwen-custom"\n'
+                       f'qwen_custom_model = {json.dumps(str(model), ensure_ascii=False)}\n'
+                       f'qwen_custom_speaker = {json.dumps(str(endpoint), ensure_ascii=False)}\n')
+    for key in ("ANGELA_TTS_BACKEND", "ANGELA_QWEN_CUSTOM_MODEL", "ANGELA_QWEN_CUSTOM_SPEAKER"):
+        monkeypatch.delenv(key, raising=False)
+    (installation / "presets/emovoice/dir_joy.bin").write_bytes(bytes(4096))
+    convert = AsyncMock(side_effect=AssertionError("Previous voice converter was used"))
+    monkeypatch.setattr(rvc, "convert", convert)
+
+    for emotion in ("neutral", "happy"):
+        wav = asyncio.run(desktop_audio.synthesize_segment("よく聞こえるわ。", japanese=True,
+                                                           emotion=emotion, intensity=0.8))
+        argv = json.loads((installation / "argv.json").read_text())
+        assert argv[argv.index("-d") + 1] == str(model)
+        assert argv[argv.index("--load-voice") + 1] == str(endpoint)
+        assert argv[argv.index("-l") + 1] == "Japanese"
+        assert argv[argv.index("--seed") + 1] == "42"
+        assert float(argv[argv.index("-T") + 1]) == .75
+        assert "--xvector-only" in argv and "-s" not in argv
+        assert ("--emotion" in argv) == (emotion == "happy")
+        with wave.open(BytesIO(wav)) as audio:
+            assert audio.getframerate() == 24000 and audio.getnframes() > 0
+
+    endpoint.write_bytes(bytes(4096))
+    (installation / "argv.json").unlink()
+    with pytest.raises(desktop_audio.SynthesisError):
+        asyncio.run(desktop_audio.synthesize_segment("もう一度。", japanese=True))
+    assert not (installation / "argv.json").exists()
+    convert.assert_not_awaited()

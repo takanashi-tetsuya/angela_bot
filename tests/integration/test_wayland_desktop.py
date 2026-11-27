@@ -127,21 +127,46 @@ def test_launcher_window_has_no_compositor_frame_without_user_rules(tmp_path):
     env = wayland_environment(tmp_path)
     env.update(PYTHONPATH=str(ROOT), ANGELA_HOME=env["HOME"], GODOT_BIN=engine, LIBGL_ALWAYS_SOFTWARE="1",
                ALPHA_PROBE=str(Path(__file__).with_name("godot_compositor_alpha.gd")))
+    # Another native client can publish exactly the same app_id. Only the
+    # process spawned by the launcher should get the keep-above layer.
+    materialize_wayland_engine(engine, tmp_path)
+    control = tmp_path / "control"
+    control.mkdir()
+    (control / "project.godot").write_text('config_version=5\n[application]\nconfig/name="org.angela.Desktop"\n'
+                                          '[rendering]\nrenderer/rendering_method="gl_compatibility"\n')
+    (control / "control.gd").write_text('extends SceneTree\nfunc _initialize():\n\troot.title = "Stack control"\n')
     (tmp_path / "observe.js").write_text("""
 const timer = new QTimer();
 timer.interval = 100;
-let last = "", repeats = 0;
+let last = "", repeats = 0, testedLower = false, mapped = null;
 function rect(r) { return [r.x, r.y, r.width, r.height]; }
 timer.timeout.connect(() => {
-    const w = workspace.windowList().find(w => w.normalWindow && w.managed && !w.hidden && !w.minimized &&
+    const windows = workspace.windowList();
+    if (mapped) {
+        const other = windows.find(w => w.normalWindow && String(w.resourceClass) === "org.angela.Desktop" &&
+            w.pid !== mapped.pid);
+        if (other && !other.active) workspace.activeWindow = other;
+        if (other && other.active && !other.keepAbove && mapped.keepAbove &&
+            workspace.stackingOrder.indexOf(mapped) > workspace.stackingOrder.indexOf(other)) {
+            print("ANGELA_STACK_OK");
+            timer.stop();
+        }
+        return;
+    }
+    const w = windows.find(w => w.normalWindow && w.managed && !w.hidden && !w.minimized &&
         String(w.resourceClass) === "org.angela.Desktop" && String(w.resourceName) === "org.angela.Desktop");
-    if (!w || w.clientGeometry.width <= 0 || w.clientGeometry.height <= 0) return;
-    const sample = JSON.stringify({borderless: w.noBorder, frame: rect(w.frameGeometry), client: rect(w.clientGeometry)});
+    if (!w || w.clientGeometry.width <= 0 || w.clientGeometry.height <= 0 || !w.keepAbove) return;
+    if (!testedLower) {
+        testedLower = true;
+        w.keepAbove = false;
+        return;
+    }
+    const sample = JSON.stringify({above: w.keepAbove, frame: rect(w.frameGeometry), client: rect(w.clientGeometry)});
     repeats = sample === last ? repeats + 1 : 1;
     last = sample;
     if (repeats === 3) {
         print("ANGELA_LAUNCHER_FRAME " + sample);
-        timer.stop();
+        mapped = w;
     }
 });
 timer.start();
@@ -155,7 +180,7 @@ screen=$(kscreen-doctor -j | "$PYTHON" -c 'import json,sys; print(json.load(sys.
 kscreen-doctor "output.$screen.scale.1.25"
 script_id=$(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$PWD/observe.js" angela-border-check)
 qdbus6 org.kde.KWin "/Scripting/Script$script_id" org.kde.kwin.Script.run
-"$PYTHON" -m apps.desktop.launcher --standalone &
+"$PYTHON" -m apps.desktop.launcher --standalone --no-screen-gaze &
 pet=$!
 trap 'kill "$pet" 2>/dev/null || true; wait "$pet" || true' EXIT
 until grep -q 'ANGELA_LAUNCHER_FRAME ' kwin.log; do kill -0 "$pet"; sleep 0.1; done
@@ -164,6 +189,11 @@ until grep -q 'ANGELA_LAUNCHER_FRAME ' kwin.log; do kill -0 "$pet"; sleep 0.1; d
 for attempt in 1 2 3 4 5; do
     spectacle -b -n -a -o "$PWD/pet.png"
     if "$GODOT_BIN" --headless --path "$PWD" --script "$ALPHA_PROBE" -- "$PWD/pet.png"; then
+        "$PWD/org.angela.Desktop" --path control --display-driver wayland --audio-driver Dummy --script res://control.gd &
+        other=$!
+        until grep -q ANGELA_STACK_OK kwin.log; do kill -0 "$other"; sleep 0.1; done
+        kill "$other"
+        wait "$other" || true
         touch finished
         exit 0
     fi
@@ -186,4 +216,5 @@ exit 1
     # noBorder tracks a KWin decoration override. A client-decorated surface
     # can have no decoration while that flag is false.
     assert window["frame"] == pytest.approx(window["client"], abs=0.01), window
+    assert window["above"] and "ANGELA_STACK_OK" in log
     assert "ANGELA_ALPHA_OK" in log

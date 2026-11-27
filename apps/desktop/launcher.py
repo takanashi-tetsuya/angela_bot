@@ -1,5 +1,7 @@
 """Start the Godot Wayland desktop pet with the real, mock or standalone presentation."""
 
+from __future__ import annotations
+
 import argparse
 import asyncio
 from contextlib import AsyncExitStack
@@ -13,6 +15,10 @@ import sys
 import tempfile
 
 from packages.protocol.contracts.paths import application_home
+from packages.protocol.contracts.presentation import AVATAR_EMOTIONS
+
+
+GODOT_VERSION = "4.7.2"
 
 
 def find_godot(configured: str | None = None) -> str | None:
@@ -21,6 +27,10 @@ def find_godot(configured: str | None = None) -> str | None:
         if executable:
             return executable
     return None
+
+
+def godot_version(executable: str | Path) -> str:
+    return subprocess.check_output([executable, "--version"], timeout=10, text=True).strip()
 
 
 def materialize_wayland_engine(executable: str | Path, directory: Path) -> Path:
@@ -38,14 +48,48 @@ def materialize_wayland_engine(executable: str | Path, directory: Path) -> Path:
     return target
 
 
+ANGELA_PMX = Path("assets/characters/05)アンジェラ・バルザック/アンジェラ・バルザック/アンジェラ.pmx")
+
+
 def avatar_path(configured: str | None) -> Path | None:
     if configured:
         path = Path(configured).expanduser().resolve(strict=True)
-        if not path.is_file() or path.suffix.lower() not in {".glb", ".vrm"}:
-            raise ValueError("Select a self-contained GLB or VRM character file")
+        if not path.is_file() or path.suffix.lower() not in {".glb", ".vrm", ".pmx"}:
+            raise ValueError("Select the Angela PMX, a self-contained GLB or a VRM character file")
         return path
+    pmx = application_home() / ANGELA_PMX
+    if pmx.is_file():
+        return pmx
     private = application_home() / "local_assets" / "Angela-Balzac.vrm"
     return private if private.is_file() else None
+
+
+def enable_experimental_microphone(project: Path) -> None:
+    """Enable Godot's capture driver and microphone UI in this launch's temporary project."""
+    (project / "override.cfg").write_text(
+        "[audio]\ndriver/enable_input=true\n\n[angela]\nexperimental/microphone=true\n",
+        encoding="utf-8",
+    )
+
+
+def enable_windowed_mode(project: Path) -> None:
+    with (project / "override.cfg").open("a", encoding="utf-8") as config:
+        config.write("\n[display]\nwindow/size/borderless=false\nwindow/size/transparent=false\n"
+                     "window/per_pixel_transparency/allowed=false\nwindow/size/resizable=true\n")
+
+
+def has_chat_configuration() -> bool:
+    from dotenv import dotenv_values
+    from services.core.chatbot.settings import dotenv_paths
+
+    configuration = {}
+    for path in reversed(list(dotenv_paths())):
+        if path.is_file():
+            configuration.update((key, value) for key, value in dotenv_values(path).items() if value is not None)
+    return any(
+        (os.environ.get(name, configuration.get(name)) or "").strip()
+        for name in ("MODEL_CONFIG_PATH", "OPENAI_API_KEY", "SILICONFLOW_API_KEY", "AEVNEMA_CREDENTIAL_CONFIG")
+    )
 
 
 async def _run_godot(executable, arguments, env, on_started=None) -> int:
@@ -72,34 +116,51 @@ async def launch(executable: str, options: argparse.Namespace) -> int:
     for key in tuple(env):
         if key.startswith("ANGELA_DESKTOP_") or key in {"ANGELA_MOTION_DIR", "ANGELA_GAZE_DIR"}:
             del env[key]
+    env.pop("ANGELA_WAYLAND_INPUT_REQUIRED", None)
+    if options.mock:
+        env["ANGELA_DESKTOP_DEMO"] = "1"
     if avatar := avatar_path(options.avatar):
         env["ANGELA_AVATAR_PATH"] = str(avatar)
+    linux_gui = sys.platform.startswith("linux") and not options.headless
+    wayland = linux_gui and bool(env.get("WAYLAND_DISPLAY") or env.get("WAYLAND_SOCKET"))
+    overlay = False
     source = Path(__file__).resolve().parent
     with tempfile.TemporaryDirectory(prefix="angela-godot-") as work:
         project = Path(work)
         # Godot imports into a writable project, including after installation from a wheel.
         shutil.copy2(source / "project.godot", project)
-        for name in ("scenes", "scripts", "shaders", "addons", "assets"):
+        for name in ("scenes", "scripts", "shaders", "addons", "assets/animations", "assets/characters/placeholder"):
             if (source / name).is_dir():
                 shutil.copytree(source / name, project / name)
+        if options.experimental_microphone:
+            enable_experimental_microphone(project)
         if options.playground:
             shutil.copytree(source / "playground", project / "playground")
             shutil.copy2(source / "playground/window.override.cfg", project / "override.cfg")
-            env.pop("ANGELA_WAYLAND_INPUT_REQUIRED", None)
-        elif sys.platform.startswith("linux") and not options.headless:
-            from .wayland_input import prepare_input_region
-            prepare_input_region(executable, project)
+        elif linux_gui:
+            if wayland and not options.windowed:
+                from .wayland_input import prepare_input_region
+
+                try:
+                    prepare_input_region(executable, project, experimental_microphone=options.experimental_microphone)
+                except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                    print(f"Wayland input extension unavailable ({error}). Starting in a window.", file=sys.stderr)
+                    shutil.rmtree(project / "addons" / "angela_input", ignore_errors=True)
+                else:
+                    overlay = True
+            if not overlay:
+                enable_windowed_mode(project)
         base = ["--path", str(project)]
-        result = await _run_godot(executable, [*base, "--headless", "--import"], env)
+        result = await _run_godot(executable, [*base, "--headless", "--import", "--quiet"], env)
         if result:
             return result
         args = [*base, "--single-window"]
         if options.headless:
             args.append("--headless")
-        elif sys.platform.startswith("linux"):
-            env.pop("DISPLAY", None)
-            args.extend(["--display-driver", "wayland"])
-            if not options.playground:
+        elif linux_gui:
+            args.extend(["--display-driver", "wayland" if wayland else "x11"])
+            if overlay:
+                env.pop("DISPLAY", None)
                 # Negotiate the borderless surface directly with KWin from the first frame.
                 env["GODOT_WAYLAND_DISABLE_LIBDECOR"] = "1"
                 env["ANGELA_WAYLAND_INPUT_REQUIRED"] = "1"
@@ -118,18 +179,20 @@ async def launch(executable: str, options: argparse.Namespace) -> int:
                 from services.core.agent import DesktopAgent
 
                 token = secrets.token_urlsafe(32)
-                agent = DesktopAgent(token, mock=options.mock)
+                agent = DesktopAgent(token, mock=options.mock, experimental_microphone=options.experimental_microphone)
                 stack.push_async_callback(agent.close)
                 port = await agent.start(options.port)
                 env.update(ANGELA_DESKTOP_TOKEN=token, ANGELA_DESKTOP_PORT=str(port))
 
-            from services.desktop_bridge import BridgeUnavailable, GazeBridge, KWinBridge
+            from services.desktop_bridge import BridgeUnavailable, GazeBridge, KeepAbove, KWinBridge
 
             integrations = []
-            if sys.platform.startswith("linux") and not options.headless and options.screen_gaze:
-                integrations.append(GazeBridge())
-            if options.kwin_movement:
-                integrations.append(KWinBridge())
+            if overlay:
+                integrations.append(KeepAbove())
+                if options.screen_gaze:
+                    integrations.append(GazeBridge())
+                if options.kwin_movement is not False:
+                    integrations.append(KWinBridge())
             bridges = []
             for integration in integrations:
                 try:
@@ -139,6 +202,8 @@ async def launch(executable: str, options: argparse.Namespace) -> int:
                 else:
                     bridges.append(integration)
                     env.update(integration.environment)
+                    if not options.standalone and isinstance(integration, KWinBridge):
+                        agent.motion_surface = integration.observed_surface
 
             async def bind_window(pid):
                 for bridge in bridges:
@@ -154,20 +219,26 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--mock", action="store_true", help="use the local deterministic WebSocket mock")
+    mode.add_argument("--real", action="store_true", help="use the configured chat provider")
     mode.add_argument("--standalone", action="store_true", help="run without a chat server")
     mode.add_argument("--playground", action="store_true", help="open the offline 3D animation workbench")
-    parser.add_argument("--avatar", default=os.environ.get("ANGELA_AVATAR_PATH"), help="private VRM 1.0 or GLB file")
+    parser.add_argument("--avatar", default=os.environ.get("ANGELA_AVATAR_PATH"), help="Angela PMX, private VRM 1.0 or GLB file")
     parser.add_argument("--action", metavar="BASE_ID", help="initial standalone base pose from the motion library")
-    parser.add_argument("--emotion", choices=("neutral", "happy", "sad", "angry", "surprised", "confused"),
+    parser.add_argument("--emotion", choices=AVATAR_EMOTIONS,
                         help="initial standalone character expression")
     parser.add_argument("--no-screen-gaze", dest="screen_gaze", action="store_false",
                         help="track the pointer only while it is in the pet window")
-    parser.add_argument("--kwin-movement", action="store_true", help="enable Angela-only movement on KDE Wayland")
-    parser.add_argument("--godot", default=os.environ.get("GODOT_BIN"), help="path to the Godot 4.7.2 editor")
+    parser.add_argument("--kwin-movement", action=argparse.BooleanOptionalAction, default=None,
+                        help="allow bounded Angela-only movement on KDE Wayland (default on for the desktop pet)")
+    parser.add_argument("--godot", default=os.environ.get("GODOT_BIN"), help=f"path to the Godot {GODOT_VERSION} editor")
+    parser.add_argument("--windowed", action="store_true", help="use a conventional window on Linux")
     parser.add_argument("--port", type=int, default=os.environ.get("ANGELA_DESKTOP_PORT", 0),
                         help="core loopback port (default: choose an available port)")
     parser.add_argument("--headless", action="store_true", help="run without a graphical display")
+    parser.add_argument("--experimental-microphone", action="store_true",
+                        help="offer experimental microphone input for this session (press the mic to listen)")
     parser.add_argument("--quit-after", type=int, metavar="FRAMES", help="exit after this many Godot frames")
+    parser.epilog = "From the source checkout, ./start --setup-only installs the dependencies and exits."
     options = parser.parse_args(argv)
     if not 0 <= options.port <= 65535:
         parser.error("--port must be in 0..65535")
@@ -177,9 +248,14 @@ def main(argv=None) -> int:
         parser.error("use --standalone with --action or --emotion")
     if options.playground and options.kwin_movement:
         parser.error("--kwin-movement requires the desktop pet")
+    if options.experimental_microphone and (options.playground or options.standalone):
+        parser.error("--experimental-microphone requires the desktop pet with a real or mock Core")
     executable = find_godot(options.godot)
     if not executable:
-        parser.exit(1, "Install Godot 4.7.2 or specify its executable with --godot.\n")
+        parser.exit(1, f"Install Godot {GODOT_VERSION} or specify its executable with --godot.\n")
+    if not (options.real or options.mock or options.standalone or options.playground or has_chat_configuration()):
+        options.mock = True
+        print("Offline demo. Configure a chat provider in .env to enable model replies.", file=sys.stderr)
 
     async def run() -> int:
         loop = asyncio.get_running_loop()
@@ -194,9 +270,9 @@ def main(argv=None) -> int:
             loop.remove_signal_handler(signal.SIGTERM)
 
     try:
-        version = subprocess.check_output([executable, "--version"], timeout=10, text=True).strip()
-        if version.split(".")[:4] != ["4", "7", "2", "stable"]:
-            parser.exit(1, f"Angela requires Godot 4.7.2 stable, found {version}.\n")
+        version = godot_version(executable)
+        if not version.startswith(f"{GODOT_VERSION}.stable."):
+            parser.exit(1, f"Angela requires Godot {GODOT_VERSION} stable, found {version}.\n")
         return asyncio.run(run())
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         parser.exit(1, f"{error}\n")

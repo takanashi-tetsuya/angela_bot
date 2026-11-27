@@ -4,9 +4,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 import asyncio
 from dataclasses import dataclass
+import re
 from time import perf_counter
 
 from services.core.chatbot.call_options import accepts_keyword
+from services.core.chatbot.character_life import private_desktop
 from services.core.chatbot.reply import require_live_task
 from services.core.chatbot.trace.live import emit
 from services.core.chatbot.turn import RecalledTurn
@@ -28,6 +30,18 @@ class RoleGuidance:
     metadata: dict[str, Any]
 
 
+def relationship_dialogue_sources(turn: RecalledTurn) -> tuple[str, ...]:
+    """Track the actual history and recalled dialogue available to this appraisal."""
+    ids = {t.message_id if t.role == "user" else t.reply_to for t in turn.messages}
+    raw = turn.memory.raw_result
+    for group in ("events", "claims", "history", "clarifications"):
+        for row in raw.get(group, ()):
+            ids.update(row.get(key) for key in ("id", "source_id", "anchor_id", "question_id", "reply_id"))
+            ids.update(row.get("support_ids", ()))
+    ids.add(raw.get("current_address", {}).get("source_id"))
+    return tuple(sorted(value for value in ids if isinstance(value, str) and re.fullmatch("[a-f0-9]{32}", value)))
+
+
 async def plan_reaction(host: ConversationCoordinator, turn: RecalledTurn) -> RoleGuidance:
     identity, web_evidence, turn_needs = turn.request.identity, turn.request.web, turn.request.needs
     messages, memory = turn.messages, turn.memory
@@ -44,6 +58,11 @@ async def plan_reaction(host: ConversationCoordinator, turn: RecalledTurn) -> Ro
             if identity.platform == "desktop" and accepts_keyword(host.social_reasoner.plan, "present_avatar"):
                 state_options["present_avatar"] = True
             if host.role_state_store is not None:
+                if (private_desktop(identity, turn.request.session_key)
+                        and getattr(host.memory_system, "backend_name", None) == "sennmem-dialog"
+                        and hasattr(host.memory_system, "has_withdrawn_sources")):
+                    host.role_state_store.reconcile_legacy(identity, lambda:
+                        host.memory_system.has_withdrawn_sources(identity, turn.request.session_key))
                 role_snapshot = host.role_state_store.read(identity, persona)
                 previous_role_state = role_snapshot.to_prompt()
                 if previous_role_state is not None:

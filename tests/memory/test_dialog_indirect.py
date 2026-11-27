@@ -9,7 +9,7 @@ from packages.plugins.memory.dialog_backend import DialogBackend
 from packages.protocol.contracts.identity import PlatformIdentity
 
 
-pytestmark = pytest.mark.anyio
+pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("dialog_test_encoder")]
 OWNER = PlatformIdentity("matrix","method-owner")
 OTHER = PlatformIdentity("matrix","method-neighbor")
 

@@ -7,6 +7,7 @@ var _slot: Control
 var _note: Label
 var _notice_timer: Timer
 var _level := 0
+var _showing_turn_text := false
 
 
 func attach(voice, bubble: Control, note: Label) -> void:
@@ -19,6 +20,9 @@ func attach(voice, bubble: Control, note: Label) -> void:
 	add_child(_notice_timer)
 	_notice_timer.timeout.connect(_clear_notice)
 	voice.feedback.connect(_notice)
+	voice.provisional_transcript.connect(func(value): _show_turn_text("暫定", value))
+	voice.transcribed.connect(func(value): _show_turn_text("聽到", value))
+	voice.reply_ready.connect(func(value): _show_turn_text("準備朗讀", value))
 	voice.status_changed.connect(_sync)
 	voice.get_node("Capture").loudness.connect(_meter)
 	_bubble.visibility_changed.connect(_place)
@@ -27,9 +31,10 @@ func attach(voice, bubble: Control, note: Label) -> void:
 
 
 func _toggle(enabled: bool) -> void:
+	_showing_turn_text = false
 	_note.text = ""
 	_notice_timer.stop()
-	_voice.set_continuous(enabled, "zh")
+	_voice.set_microphone_enabled(enabled)
 
 
 func _place() -> void:
@@ -46,16 +51,20 @@ func _place() -> void:
 
 
 func _sync() -> void:
-	disabled = _voice.get_node("HandsFree").disabled
-	var listening: bool = _voice.get_node("HandsFree").button_pressed
+	disabled = not _voice.input_available
+	var listening: bool = _voice.microphone_enabled
+	if _showing_turn_text and (not listening or _voice.status in ["在聽", "說話"] or _bubble.visible):
+		_notice_timer.stop()
+		_showing_turn_text = false
+		_note.text = ""
 	set_pressed_no_signal(listening)
-	text = _voice.status if listening else ""
-	accessibility_name = "停止語音對話" if listening else "開啟麥克風並開始中文語音對話"
-	tooltip_text = "等待連接 Angela 語音服務" if disabled else accessibility_name
+	text = "實驗 · " + _voice.status if listening else "實驗"
+	accessibility_name = "關閉實驗性麥克風" if listening else "開啟實驗性麥克風並開始語音對話"
+	tooltip_text = "等待 Angela Core 啟用實驗性麥克風" if disabled else accessibility_name
 	var silent: bool = listening and _voice.quiet and _voice.status == "聆聽"
 	if silent:
-		text = "無聲"
-		tooltip_text = "收不到聲音，請檢查 KDE 麥克風靜音和輸入裝置。再次點擊可停止。"
+		text = "實驗 · 無聲"
+		tooltip_text = "實驗性麥克風收不到聲音，請檢查 KDE 麥克風靜音和輸入裝置。再次點擊可停止。"
 	_note.visible = not _bubble.visible and (silent or not _notice_timer.is_stopped())
 	if silent:
 		_note.text = "收不到聲音，請檢查 KDE 麥克風靜音和輸入裝置。"
@@ -65,19 +74,30 @@ func _sync() -> void:
 
 
 func _notice(message: String) -> void:
+	_showing_turn_text = false
 	_note.text = message
 	_notice_timer.start(8.0)
 	_sync()
 
 
+func _show_turn_text(prefix: String, text: String) -> void:
+	if not _voice.microphone_enabled or _bubble.visible:
+		return
+	var line := text.strip_edges().replace("\n", " ").replace("\r", " ").replace("\t", " ")
+	if not line.is_empty():
+		_notice("%s「%s」" % [prefix, line.left(24) + "…" if line.length() > 24 else line])
+		_showing_turn_text = true
+
+
 func _clear_notice() -> void:
+	_showing_turn_text = false
 	_note.text = ""
 	_sync()
 
 
 func _meter(rms: float) -> void:
 	# Quantize the meter so silence and tiny fluctuations avoid needless redraws.
-	var value := clampi(roundi(rms * 35.0), 0, 4)
+	var value := 0 if rms < 0.001 else clampi(1 + floori((linear_to_db(rms) + 60.0) / 12.0), 1, 4)
 	if button_pressed and value != _level:
 		_level = value
 		queue_redraw()

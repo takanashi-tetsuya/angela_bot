@@ -3,10 +3,36 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import re
 from time import perf_counter
 from typing import Any, Protocol, runtime_checkable
 
 from .identity import PlatformIdentity
+
+
+_VIEWING_ZH = re.compile(
+    r"(?:(?:你|妳)?(?:还|還)?(?:记得|記得|记不记得|記不記得))?"
+    r"(?:(?:我(?:今天|今日|昨天|昨日|前天)?|(?:今天|今日|昨天|昨日|前天)我)"
+    r"(?:[看觀观](?:了|過|过|的)?)(?:(?:哪(?:一)?[部齣出個个]?|[什甚][麼么啥]|啥)电影|"
+    r"(?:那[部個个]|的)?电影(?:叫[什甚][麼么]|[片名名子字]+(?:是|叫)?[什甚][麼么])))"
+    r"(?:嗎|吗|呢|呀|啊)?")
+_VIEWING_JA = re.compile(
+    r"(?:(?:今日|昨日|一昨日)(?:は|に)?(?:私|僕|わたし|ぼく)?(?:が|は)?|(?:私|僕|わたし|ぼく)(?:が|は)?(?:今日|昨日|一昨日)?)?"
+    r"(?:(?:どの|何の|なんの)映画を?(?:観|見)た(?:の|か|ん)?|(?:観|見)た映画(?:の(?:タイトル|題名|名前))?(?:は|って)?(?:何|なん))"
+    r"(?:(?:だ|でした)?っけ|覚えて(?:る|いる|ます)(?:か)?|だった(?:かな|か)|ですか|かな)?")
+_VIEWING_EN = re.compile(r"(?:do you (?:still )?remember )?(?:which|what)(?: movie| film) "
+                         r"(?:(?:did i (?:see|watch))|(?:i (?:saw|watched)))(?: today| yesterday| last night)?")
+
+
+def is_personal_viewing_recall(question: str) -> bool:
+    """An explicit question about the caller's past viewing, eligible for private-source retrieval."""
+    if len(question) > 140 or "\n" in question:
+        return False
+    text = question.strip().casefold().rstrip("？?！!。. ")
+    if _VIEWING_EN.fullmatch(" ".join(text.split())):
+        return True
+    compact = "".join(text.split()).replace("電影", "电影")
+    return bool(_VIEWING_ZH.fullmatch(compact) or _VIEWING_JA.fullmatch(compact))
 
 
 @dataclass(frozen=True, slots=True)

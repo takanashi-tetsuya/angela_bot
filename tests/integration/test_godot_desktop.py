@@ -13,7 +13,7 @@ from threading import Thread
 import pytest
 from websockets.sync.server import serve
 
-from apps.desktop.launcher import find_godot
+from apps.desktop.launcher import ANGELA_PMX, avatar_path, find_godot
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -27,7 +27,7 @@ def desktop_project(tmp_path_factory):
     work = tmp_path_factory.mktemp("godot")
     project = work / "apps/desktop"
     shutil.copytree(ROOT / "apps/desktop", project, symlinks=True, ignore=shutil.ignore_patterns(".godot"))
-    shutil.copytree(ROOT / "assets", work / "assets")
+    shutil.copytree(ROOT / "assets", work / "assets", ignore=shutil.ignore_patterns(ANGELA_PMX.parts[2]))
     command = [engine, "--headless", "--path", str(project)]
     env = {
         **os.environ,
@@ -57,6 +57,7 @@ def test_godot_desktop_event_flow(desktop_project):
         try:
             expect("session.hello", token="integration-test-token")
             emit("session.ready")
+            expect("voice.configure", epoch=1, enabled=True, stream=True)
             expect("chat.send", text="你好 Angela")
             emit("avatar.state", state="thinking")
             emit("avatar.action", action="walk")
@@ -107,14 +108,55 @@ def test_godot_desktop_event_flow(desktop_project):
             worker.join(timeout=3)
 
 
-@pytest.mark.parametrize("private_model", [False, True], ids=["public-glb", "local-vrm"])
-def test_standalone_avatar(desktop_project, private_model):
+@pytest.fixture(params=["public-glb", "local-vrm", "angela-pmx"])
+def avatar_project(desktop_project, request):
     command, env = desktop_project
-    if private_model:
-        source = Path(os.environ.get("ANGELA_TEST_VRM", ROOT / "local_assets/Angela-Balzac.vrm"))
-        if not source.is_file():
-            pytest.skip("Private VRM integration model is not installed.")
-        env = {**env, "ANGELA_AVATAR_PATH": str(source.resolve())}
+    if request.param == "public-glb":
+        return command, env
+    model = (ROOT / ANGELA_PMX if request.param == "angela-pmx"
+             else Path(os.getenv("ANGELA_TEST_VRM", ROOT / "local_assets/Angela-Balzac.vrm")))
+    if not model.is_file():
+        pytest.skip(f"{request.param} integration model is not installed")
+    return command, {**env, "ANGELA_AVATAR_PATH": str(model.resolve())}
+
+
+def test_avatar_default_and_override(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANGELA_HOME", str(tmp_path))
+    assert avatar_path(None) is None
+    vrm = tmp_path / "local_assets/Angela-Balzac.vrm"
+    vrm.parent.mkdir()
+    vrm.touch()
+    assert avatar_path(None) == vrm
+    pmx = tmp_path / ANGELA_PMX
+    pmx.parent.mkdir(parents=True)
+    pmx.touch()
+    assert avatar_path(None) == pmx
+    assert avatar_path(str(vrm)) == vrm
+    assert avatar_path(str(pmx)) == pmx
+
+
+def test_angela_pmx_fallback(desktop_project, tmp_path):
+    source = ROOT / ANGELA_PMX
+    if not source.is_file():
+        pytest.skip("The Angela PMX is not installed")
+    detached = tmp_path / "detached.pmx"
+    shutil.copyfile(source, detached)
+    altered = bytearray(source.read_bytes())
+    altered[-1] ^= 1
+    modified = tmp_path / "modified.pmx"
+    modified.write_bytes(altered)
+    command, env = desktop_project
+    result = subprocess.run(
+        [*command, "--script", str(HERE / "godot_avatar_fallback_probe.gd"), "--",
+         str(source), str(detached), str(modified)],
+        env=env, capture_output=True, text=True, timeout=20,
+    )
+    assert result.returncode == 0 and "Avatar attachment checks passed" in result.stdout, result.stderr
+    assert "ERROR:" not in result.stderr, result.stderr
+
+
+def test_standalone_avatar(avatar_project):
+    command, env = avatar_project
     result = subprocess.run(
         [*command, "--script", str(HERE / "godot_avatar_probe.gd"), "--", "--action=walk", "--emotion=happy"],
         env=env, capture_output=True, text=True, timeout=20,
@@ -285,22 +327,16 @@ def test_procedural_layers(desktop_project, private_model):
     assert "ERROR:" not in result.stderr, result.stderr
 
 
-@pytest.mark.parametrize("private_model", [False, True], ids=["source-glb", "source-vrm"])
-def test_quaternius_anatomical_retarget(desktop_project, private_model):
-    command, env = desktop_project
-    if private_model:
-        vrm = Path(os.getenv("ANGELA_TEST_VRM", ROOT / "local_assets/Angela-Balzac.vrm"))
-        if not vrm.is_file():
-            pytest.skip("Local VRM is unavailable")
-        env = dict(env, ANGELA_AVATAR_PATH=str(vrm.resolve()))
+def test_quaternius_anatomical_retarget(avatar_project):
+    command, env = avatar_project
     run = subprocess.run([*command, "--script", str(HERE / "godot_quaternius_probe.gd")],
                          env=env, capture_output=True, text=True, timeout=20)
     assert run.returncode == 0 and "Reference motions passed" in run.stdout and "ERROR:" not in run.stderr, run.stderr
 
 
-def test_private_pigtails_settle_after_sitting(desktop_project):
-    # This local fixture supplies long authored VRM spring chains and the seated retarget.
-    model = ROOT / "local_assets/Angela-Balzac.vrm"
+@pytest.mark.parametrize("source", [Path("local_assets/Angela-Balzac.vrm"), ANGELA_PMX], ids=["local-vrm", "angela-pmx"])
+def test_private_pigtails_settle_after_sitting(desktop_project, source):
+    model = ROOT / source
     if not model.is_file():
         pytest.skip("Private spring-rig fixture is not installed")
     command, env = desktop_project
@@ -309,3 +345,27 @@ def test_private_pigtails_settle_after_sitting(desktop_project):
         env={**env, "ANGELA_AVATAR_PATH": str(model)}, capture_output=True, text=True, timeout=15,
     )
     assert result.returncode == 0 and "Hair settled:" in result.stdout and "ERROR:" not in result.stderr, result.stderr
+
+
+def test_live_microphone_switch_and_echo(desktop_project, tmp_path):
+    command, env = desktop_project
+    from apps.desktop.launcher import enable_experimental_microphone
+
+    # Keep the normal fixture output-only for all the other scene tests.
+    project = tmp_path / "apps/desktop"
+    shutil.copytree(ROOT / "apps/desktop", project, ignore=shutil.ignore_patterns(".godot", "__pycache__"))
+    enable_experimental_microphone(project)
+    experiment = [command[0], "--headless", "--path", str(project)]
+    subprocess.run([*experiment, "--import"], env=env, check=True, capture_output=True, timeout=60)
+    result = subprocess.run([*experiment, "--script", str(HERE / "godot_live_mic_probe.gd")],
+                            env={**env, "XDG_DATA_HOME": str(tmp_path)}, capture_output=True,
+                            text=True, timeout=15)
+    assert result.returncode == 0 and "duplex VAD and echo guard passed" in result.stdout, result.stderr
+    assert "ERROR:" not in result.stderr, result.stderr
+
+
+def test_spoken_caption_tracks_audible_segments_and_interrupt(desktop_project):
+    command, env = desktop_project
+    run = subprocess.run([*command, "--script", str(HERE / "godot_speech_caption_probe.gd")],
+                         env=env, capture_output=True, text=True, timeout=18)
+    assert run.returncode == 0 and "Audible captions passed" in run.stdout and "ERROR:" not in run.stderr, run.stderr

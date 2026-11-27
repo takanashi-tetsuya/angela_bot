@@ -1,7 +1,6 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://scripts/VoiceControls.gd" id="1"]
-[ext_resource type="Script" path="res://scripts/VoiceCapture.gd" id="2"]
 [ext_resource type="Script" path="res://scripts/VoicePlayback.gd" id="3"]
 
 [node name="VoiceControls" type="HBoxContainer"]
@@ -10,21 +9,7 @@ script = ExtResource("1")
 [node name="Read" type="CheckBox" parent="."]
 text = "朗讀"
 disabled = true
-tooltip_text = "使用本機語音合成播放回覆"
-
-[node name="HandsFree" type="CheckBox" parent="."]
-text = "連續"
-disabled = true
-tooltip_text = "連續日語對話：戴耳機後啟用，可直接開口打斷朗讀。停頓即送出，再次點選即可停止收音。"
-
-[node name="Record" type="Button" parent="."]
-size_flags_horizontal = 3
-text = "日語錄音"
-disabled = true
-tooltip_text = "點擊開始，說完再次點擊或停頓送出。播放時可打斷並開始錄音。"
-
-[node name="Capture" type="Node" parent="."]
-script = ExtResource("2")
+tooltip_text = "以日語朗讀 Angela 的回覆"
 
 [node name="Playback" type="Node" parent="."]
 script = ExtResource("3")

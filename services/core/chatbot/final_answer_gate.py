@@ -20,7 +20,8 @@ from services.core.chatbot.prompts.final_answer_prompts import (
     build_natural_audit_prompt, build_natural_rewrite_prompt,
 )
 from services.core.chatbot.llm.engine import Message
-from services.core.chatbot.reply_notices import GENERATION_FAILURE_REPLY, SAFE_REPLY, UNSUPPORTED_REPLY, is_addressable_failure_notice
+from services.core.chatbot.reply_notices import GENERATION_FAILURE_REPLY, SAFE_REPLY, UNSUPPORTED_REPLY, is_addressable_failure_notice, localize_notice
+from services.core.chatbot.reply_language import JAPANESE_INSTRUCTION
 
 
 POLICY_VERSION = "final-answer-gate-f87-readable-json-v1"
@@ -552,6 +553,8 @@ class FinalAnswerGate:
                 instruction = build_natural_rewrite_prompt(
                     question=question, draft=draft, reason=reason,
                     readable=readable, persona_identity=persona_identity)
+            if output_language == "ja":
+                instruction += "\n" + JAPANESE_INSTRUCTION
             try:
                 rewritten, meta = await self._call(self.rewrite_engine, [Message(role="user", content=instruction)],
                                                    stage="final_rewrite", task_context=task_context,
@@ -570,6 +573,7 @@ class FinalAnswerGate:
                 state = "error"
                 reason = f"rewrite failed: {type(exc).__name__}"
         fallback = UNSUPPORTED_REPLY if state == "rejected" else SAFE_REPLY
+        fallback = localize_notice(fallback, output_language)
         address = persona_fallback_address.strip()[:32]
         if address and "\n" not in address:
             fallback = address + "，" + fallback

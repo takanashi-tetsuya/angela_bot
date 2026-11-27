@@ -11,10 +11,21 @@ PRIVATE_GUARD_UNVERIFIED = "老师，这轮没能核实您问的私人记忆，�
 PRIVATE_GUARD_CONFLICT = ("老师，这段记忆里直接说过的话和后来的推测混在一起了。"
                           "阿洛娜不想把它们说反，能让我先确认清楚吗？")
 
+JAPANESE_NOTICES = {
+    GENERATION_FAILURE_REPLY: "今回は返事をまとめられなかったわ。もう一度聞いてくれる？",
+    GENERATION_TIMEOUT_REPLY: "返事を待つ時間が切れたわ。もう一度言ってくれる？",
+    SAFE_REPLY: "根拠を確認しきれなかったわ。今ははっきり答えられないの。",
+    UNSUPPORTED_REPLY: "確かめられていない点があるわ。今は断言できないの。",
+}
+
+
+def localize_notice(text: str, language: str) -> str:
+    return JAPANESE_NOTICES.get(text, text) if language == "ja" else text
+
 
 def is_addressable_failure_notice(text: str) -> bool:
     addressable = (GENERATION_FAILURE_REPLY, GENERATION_TIMEOUT_REPLY, SAFE_REPLY, UNSUPPORTED_REPLY)
-    if text in addressable:
+    if text in addressable or text in JAPANESE_NOTICES.values():
         return True
     address, comma, body = text.partition("，")
     if not (address and comma and body in addressable):

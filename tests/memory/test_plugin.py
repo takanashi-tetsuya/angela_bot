@@ -10,6 +10,8 @@ from packages.plugins.memory import create_memory_backend
 from packages.plugins.memory.src.sennmem.cli import main
 from packages.plugins.memory.src.sennmem.store import MemoryStore
 
+pytestmark = pytest.mark.usefixtures("bge_m3")
+
 
 def async_test(function):
     @wraps(function)

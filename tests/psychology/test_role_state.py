@@ -79,12 +79,15 @@ def test_proposal_is_detached_json_and_never_writes_before_delivery(tmp_path):
 
 def test_delivered_state_reopens_across_sessions_but_isolates_user_platform_and_persona(tmp_path):
     path = tmp_path / "roles.sqlite"
+    assert RoleStateStore.existing_revision(path, USER, PERSONA) == 0 and not path.exists()
     store = RoleStateStore(path)
     value = propose(store)
     identity = store.storage_identity
     assert commit(store, value) == "applied"
     expected = store.read(USER, PERSONA)
     store.close()
+    assert RoleStateStore.existing_revision(path, USER, PERSONA) == 1
+    assert RoleStateStore.existing_revision(path, USER, "Another persona") == 0
     reopened = RoleStateStore(path)
     try:
         assert reopened.storage_identity == identity

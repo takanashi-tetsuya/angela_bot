@@ -43,13 +43,14 @@ def test_recognized_task_command_goes_only_to_chat(monkeypatch):
         monkeypatch.setattr(desktop_audio, "recognize", AsyncMock(return_value=recognized))
         handled = asyncio.Event()
 
-        async def chat_turn(text, *_):
-            assert text == recognized
+        async def chat_turn(text, *_, voice_turn):
+            assert text == recognized and voice_turn
             handled.set()
 
         bus, events = EventBus(), asyncio.Queue()
         bus.subscribe(events.put)
-        session = DesktopSession(Mock(handle=AsyncMock(side_effect=chat_turn)), Mock(), bus)
+        session = DesktopSession(Mock(handle=AsyncMock(side_effect=chat_turn)), Mock(), bus,
+                                 experimental_microphone=True)
         session.tasks.call = AsyncMock()
         try:
             for kind, payload in (("voice.capture.begin", {}), ("voice.capture.chunk", {"offset": 0, "data": "AAA="}),

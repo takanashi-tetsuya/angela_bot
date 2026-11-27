@@ -1,203 +1,194 @@
 extends HBoxContainer
+## Shared output path for typed replies and autonomous Japanese speech.
 
-signal transcribed(text: String)
 signal feedback(message: String)
 signal status_changed
 
+const PREFERENCES := "user://voice.cfg"
+const MICROPHONE_SETTING := "angela/experimental/microphone"
+
+var microphone_enabled := false
+var connected := false
+var status := ""
 var _client
 var _avatar
 var _epoch := 0
-var _offset := 0
 var _awaiting := false
-var _language := "ja"
-var _restore_read := false
-var status := ""
-var quiet := false
+var _read_preference := true
+var autonomous_id := ""
+var _ignore_cancelled_audio := false
+var _audible_performance := false
+
+
+static func input_experiment_enabled() -> bool:
+	return (ProjectSettings.get_setting(MICROPHONE_SETTING, false) == true
+			and ProjectSettings.get_setting("audio/driver/enable_input", false) == true)
 
 
 func setup(client, avatar) -> void:
 	_client = client
 	_avatar = avatar
+	var settings := ConfigFile.new()
+	if settings.load(PREFERENCES) == OK:
+		_read_preference = settings.get_value("voice", "read_aloud", true) == true
 	$Playback.attach(avatar)
 	client.received.connect(_on_event)
 	client.availability_changed.connect(_available)
-	$Capture.chunk_ready.connect(_upload)
-	$Capture.speech_started.connect(_start_utterance)
-	$Capture.ended.connect(_end_recording)
-	$Capture.device_failed.connect(func(): _fail("收不到麥克風資料，請檢查 KDE 音訊輸入裝置和權限。"))
-	$Capture.quiet_changed.connect(_quiet_changed)
 	$Playback.drained.connect(_drained)
-	$Playback.invalid_audio.connect(func(): _fail("收到無效音訊，已停止播放。"))
-	$Record.pressed.connect(_record_button)
+	$Playback.caption_changed.connect(_on_caption)
+	$Playback.segment_started.connect(_segment_started)
+	$Playback.invalid_audio.connect(func(): _voice_error("收到無效音訊，已停止播放。"))
 	$Read.toggled.connect(_read_toggled)
-	$HandsFree.toggled.connect(set_continuous)
 	_available(client.authenticated)
 
 
+func _segment_started(segment: int) -> void:
+	if segment > 0 and connected:
+		_client.send_event("voice.playback.started", {"epoch":_epoch, "segment":segment})
+
+
+func _on_caption(text: String) -> void:
+	if text.is_empty():
+		return
+	if not autonomous_id.is_empty() and not _audible_performance:
+		_audible_performance = true
+		_client.send_event("autonomy.result", {"id":autonomous_id, "status":"started"})
+	_set_status("說話")
+
+
 func _available(value: bool) -> void:
-	$Read.disabled = not value
-	$HandsFree.disabled = not value
-	$Record.disabled = not value
+	connected = value
 	if not value:
-		_avatar.voiced_gestures = false
-		var was_listening: bool = $Capture.active
-		$Read.set_pressed_no_signal(false)
-		$HandsFree.set_pressed_no_signal(false)
-		_reset()
+		_clear_reply()
 		_epoch = 0
-		if was_listening:
-			feedback.emit("Angela 語音服務已斷線，麥克風已關閉。")
+	_refresh_controls()
+	if value:
+		_configure()
+
+
+func _idle_status() -> String:
+	return ""
+
+
+func _refresh_controls() -> void:
+	$Read.disabled = not connected or microphone_enabled
+	$Read.set_pressed_no_signal(_read_preference or microphone_enabled)
+	_avatar.voiced_gestures = connected and $Read.button_pressed
 	status_changed.emit()
 
 
-func _set_status(value: String, record_caption: String) -> void:
-	status = value
-	$Record.text = record_caption
-	status_changed.emit()
+func _configure() -> void:
+	_ignore_cancelled_audio = false
+	_epoch += 1
+	_client.send_event("voice.configure", {"epoch": _epoch, "enabled": $Read.button_pressed, "stream":true})
 
 
-func _quiet_changed(value: bool) -> void:
-	quiet = value
-	status_changed.emit()
-
-
-func _reset() -> void:
+func _clear_reply() -> void:
+	_finish_autonomous("interrupted")
 	_awaiting = false
-	quiet = false
-	$Capture.stop()
 	$Playback.stop()
-	_set_status("", "日語錄音")
+	_set_status("")
+
+
+func _set_status(value: String) -> void:
+	status = value
+	status_changed.emit()
 
 
 func _read_toggled(enabled: bool) -> void:
-	_avatar.voiced_gestures = enabled
-	_epoch += 1
-	if not enabled:
-		$HandsFree.set_pressed_no_signal(false)
-	_reset()
-	_client.send_event("voice.configure", {"epoch": _epoch, "enabled": enabled})
+	_read_preference = enabled
+	var settings := ConfigFile.new()
+	settings.set_value("voice", "read_aloud", enabled)
+	if settings.save(PREFERENCES) != OK:
+		push_warning("無法儲存朗讀偏好，本次連線仍套用選擇。")
+	_clear_reply()
+	_refresh_controls()
+	_configure()
 
 
-func set_continuous(enabled: bool, language := "ja") -> void:
-	$HandsFree.set_pressed_no_signal(enabled)
-	if enabled:
-		_language = language
-		_restore_read = $Read.button_pressed
-		$Read.set_pressed_no_signal(true)
-		_read_toggled(true)
-		_listen()
-	else:
-		$Read.set_pressed_no_signal(_restore_read)
-		_read_toggled(_restore_read)
-
-
-func _listen() -> void:
-	# Keep only a short, local pre-roll while waiting. An utterance begins on speech.
-	if not $Capture.active:
-		quiet = false
-	if not $Capture.start(null, true):
-		_fail("無法開啟麥克風，請檢查 KDE 音訊輸入裝置與麥克風權限。")
-		return
-	_set_status("聆聽", "開始錄音")
-
-
-func _record_button() -> void:
-	if $Capture.active and not $Capture.watching:
-		$Capture.finish()
-	else:
-		if not $HandsFree.button_pressed:
-			_language = "ja"
-		_start()
-
-
-func _start(source: AudioStream = null) -> void:
-	_reset()
-	$Read.set_pressed_no_signal(true)
-	if not $Capture.start(source):
-		_fail("無法開啟麥克風，請檢查 KDE 音訊輸入裝置與麥克風權限。")
-		return
-	_start_utterance()
-
-
-func _start_utterance() -> void:
-	_avatar.voiced_gestures = true
-	# Keep the capture pre-roll when speech interrupts an earlier reply.
-	$Playback.stop()
-	_epoch += 1
-	_offset = 0
-	_awaiting = false
-	if not _client.send_event("voice.capture.begin", {"epoch": _epoch, "language": _language}):
-		_fail("未連接語音服務。")
-		return
-	_set_status("收音", "收音中 · 送出")
-
-
-func _upload(bytes: PackedByteArray) -> void:
-	if _client.send_event("voice.capture.chunk", {"epoch": _epoch, "offset": _offset,
-			"data": Marshalls.raw_to_base64(bytes)}):
-		_offset += bytes.size()
-	else:
-		_fail("麥克風資料未能傳送，請重試。")
-
-
-func _end_recording(has_voice: bool) -> void:
-	if not has_voice:
-		_fail("未偵測到語音，請檢查系統麥克風靜音或輸入裝置。")
-		return
-	_awaiting = true
-	_set_status("辨識", "辨識中 · 打斷")
-	if not _client.send_event("voice.capture.end", {"epoch": _epoch}):
-		_fail("未連接語音服務。")
-	elif $HandsFree.button_pressed and not $Capture.start(null, true):
-		_fail("無法重新開啟麥克風，請檢查輸入裝置。")
-
-
-func _fail(message: String) -> void:
-	var read_after_error: bool = _restore_read if $HandsFree.button_pressed else $Read.button_pressed
-	$HandsFree.set_pressed_no_signal(false)
-	$Read.set_pressed_no_signal(read_after_error)
-	_read_toggled(read_after_error)
+func _voice_error(message: String) -> void:
+	_finish_autonomous("failed")
+	_clear_reply()
+	_set_status(_idle_status())
 	feedback.emit(message)
 
 
 func _drained() -> void:
+	_finish_autonomous("completed" if _audible_performance else "failed")
 	_awaiting = false
-	if $HandsFree.button_pressed and _client.authenticated:
-		_listen()
-	else:
-		_set_status("", "日語錄音")
+	_set_status(_idle_status())
+
+
+func permits_autonomous_audio() -> bool:
+	return connected and _read_preference and $Read.button_pressed
+
+
+func occupied_by_conversation() -> bool:
+	return autonomous_id.is_empty() and (_awaiting or $Playback.busy())
+
+
+func interrupt_autonomous() -> void:
+	if autonomous_id.is_empty():
+		return
+	_finish_autonomous("interrupted")
+	$Playback.stop()
+	_set_status(_idle_status())
+
+
+func _finish_autonomous(outcome: String) -> void:
+	if autonomous_id.is_empty():
+		return
+	var id := autonomous_id
+	autonomous_id = ""
+	_audible_performance = false
+	_ignore_cancelled_audio = outcome != "completed"
+	if connected:
+		_client.send_event("autonomy.result", {"id":id, "status":outcome})
+
+
+func offer_autonomous(id: String, epoch: int, allowed: bool) -> void:
+	if id == autonomous_id:
+		return
+	if epoch != _epoch or not allowed or not permits_autonomous_audio() or occupied_by_conversation() or not autonomous_id.is_empty():
+		_client.send_event("autonomy.result", {"id":id, "status":"unavailable"})
+		if epoch == _epoch and autonomous_id.is_empty():
+			_ignore_cancelled_audio = true
+		return
+	_ignore_cancelled_audio = false
+	_audible_performance = false
+	autonomous_id = id
 
 
 func _on_event(kind: String, data: Dictionary) -> void:
-	if not $Read.button_pressed:
+	if not $Read.button_pressed or not connected:
 		return
 	if kind == "speech.start":
-		_avatar.set_voice_pending()
+		if not $Playback.busy():
+			_avatar.set_voice_pending()
 		return
 	if kind == "speech.end" and _awaiting:
-		_set_status("合成", "產生語音中 · 打斷")
+		if not $Playback.busy():
+			_set_status("合成")
 		return
 	if kind == "error" and _awaiting:
-		_fail(data.get("message", "語音回覆未完成。"))
+		_voice_error(data.get("message", "語音回覆未完成。"))
 		return
 	if int(data.get("epoch", -1)) != _epoch:
 		return
+	if kind == "voice.playback.reset":
+		interrupt_autonomous()
+		_ignore_cancelled_audio = false
+	elif _ignore_cancelled_audio and (kind.begins_with("voice.playback.") or kind == "voice.error"):
+		return
 	match kind:
-		"voice.transcript":
-			_set_status("思考", "思考中 · 打斷")
-			transcribed.emit(data.text)
 		"voice.playback.reset":
 			$Playback.stop()
-			if $Capture.active and not $Capture.watching:
-				$Capture.stop()
-				if $HandsFree.button_pressed and not $Capture.start(null, true):
-					_fail("無法重新開啟麥克風，請檢查輸入裝置。")
-					return
-			_set_status("思考", "思考中 · 打斷")
+			_set_status("思考")
 			_awaiting = true
 		"voice.playback.begin":
+			if not $Playback.busy():
+				_set_status("接收")
 			$Playback.begin(data)
-			_set_status("說話", "朗讀中 · 打斷")
 		"voice.playback.chunk":
 			var received: int = $Playback.append(data)
 			if received >= 0:
@@ -209,4 +200,4 @@ func _on_event(kind: String, data: Dictionary) -> void:
 				feedback.emit("語音已達長度上限，完整回覆請見文字。")
 			$Playback.all_received()
 		"voice.error":
-			_fail(data.message)
+			_voice_error(data.message)

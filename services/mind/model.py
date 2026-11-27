@@ -1,0 +1,142 @@
+"""Character records and the limited authority granted to a model proposal."""
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from packages.protocol.contracts.presentation import AvatarEmotion
+
+
+Audience = Literal["local", "shareable"]
+NoteKind = Literal["hypothesis", "imagination", "question", "preference", "commitment"]
+Identifier = Annotated[str, Field(min_length=1, max_length=192)]
+NoteText = Annotated[str, Field(min_length=1, max_length=480)]
+
+
+class Record(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True, allow_inf_nan=False)
+
+
+class MindEvent(Record):
+    id: Identifier
+    seq: int
+    producer: Identifier
+    source_id: Identifier
+    kind: Identifier
+    at: float
+    text: str
+    audience: Audience
+    links: list[Identifier] = Field(default_factory=list)
+
+
+class FeaturePreference(Record):
+    """An existing capability to explore, optionally with an imagined extension."""
+    capability: Identifier
+    extension: Annotated[str, Field(min_length=1, max_length=80)] | None = None
+
+    def expression(self, label):
+        if self.extension:
+            title = self.extension.translate(str.maketrans("「」", "『』"))
+            return f"これから作ってもらえるなら、「{title}」が欲しいわ。"
+        return f"私は「{label}」をもっと試してみたいわ。"
+
+    @field_validator("extension")
+    @classmethod
+    def readable_extension(cls, value):
+        if value is not None and (not value.strip() or not value.isprintable()
+                                  or value.strip().casefold() in {"null", "none", "n/a", "undefined", "なし", "未定"}):
+            raise ValueError("Expected a short feature idea")
+        return value.strip() if value is not None else None
+
+
+class Reflection(Record):
+    text: NoteText
+    links: list[Identifier] = Field(default_factory=list, max_length=12)
+    kind: NoteKind = "hypothesis"
+    feature_preference: FeaturePreference | None = None
+    activity: Literal["idle", "walk", "observe", "sit", "stretch", "rest"] | None = None
+    emotion: AvatarEmotion = "neutral"
+    audience: Audience = "local"
+
+    @field_validator("text")
+    @classmethod
+    def readable(cls, value: str) -> str:
+        if not value.strip() or any(not ch.isprintable() and ch not in "\n\t" for ch in value):
+            raise ValueError("Empty or invalid note")
+        return value.strip()
+
+    @field_validator("links")
+    @classmethod
+    def distinct_sources(cls, value: list[str]) -> list[str]:
+        if len(set(value)) != len(value):
+            raise ValueError("Repeated source")
+        return value
+
+
+class NoteDraft(Reflection):
+    # Older proposals explicitly shared the note itself. New decisions address the owner separately.
+    speak: bool = False
+    utterance: NoteText | None = None
+
+    @field_validator("utterance")
+    @classmethod
+    def spoken_japanese(cls, value):
+        if value is None:
+            return None
+        from services.core.chatbot.reply_language import looks_like_japanese
+        if not value.strip() or not value.isprintable() or not looks_like_japanese(value):
+            raise ValueError("Expected a Japanese line addressed to the desktop owner")
+        return value.strip()
+
+
+class MindNote(NoteDraft):
+    id: Identifier
+    at: float
+    revisit_at: float
+
+
+class BoardCard(Record):
+    id: Identifier
+    label: str
+    color: str = Field(pattern=r"^#[0-9a-f]{6}$")
+
+
+class BoardState(Record):
+    version: int
+    cards: list[BoardCard]
+    last_editor: Literal["seed", "user", "angela"]
+    event_id: Identifier
+
+
+class MindSnapshot(Record):
+    owner: Identifier
+    version: int
+    consumed_cursor: int
+    cursor: int
+    next_wake: float
+    focus: str | None
+    events: list[MindEvent]
+    notes: list[MindNote]
+    board: BoardState
+    pending_events: list[Identifier] = Field(default_factory=list)
+    revisit: Identifier | None = None
+
+
+class ActionIntent(Record):
+    capability: Literal["board.reorder"] = "board.reorder"
+    version: int = Field(ge=1, le=2**53)
+    order: list[Identifier] = Field(min_length=2, max_length=32)
+
+
+class ThoughtDraft(Record):
+    note: NoteDraft | None = None
+    intent: ActionIntent | None = None
+    board_receipt: Identifier | None = None
+    revisit_after: float = Field(default=600, ge=1, le=604800)
+
+    @model_validator(mode="after")
+    def effect_has_origin(self):
+        if self.intent is not None and self.note is None:
+            raise ValueError("An effect requires an originating note")
+        return self
