@@ -30,7 +30,7 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 
 ## 選用模型與素材
 
-可用 `./start --avatar /path/to/character.glb` 載入有權使用的 GLB、VRM 1.0 或本機支援的 PMX。專案內建公開佔位角色，讀取 PMX 時會在原路徑找貼圖。預設查找路徑見[角色資料](docs/desktop-character.md)。
+若本機已有 Angela PMX 和同目錄的貼圖，`./start` 會自動載入。也可用 `./start --avatar /path/to/character.glb` 指定有權使用的 GLB、VRM 1.0 或本機支援的 PMX。乾淨 clone 會顯示內建的公開角色。 [角色模型路徑與授權](docs/desktop-character.md#人物模型)
 
 | 功能 | `./start` 的預設配置 |
 | --- | --- |

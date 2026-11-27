@@ -2,6 +2,17 @@
 
 桌寵以《樂園追放 -Expelled from Paradise-》2014 年電影中的安潔拉·巴爾扎克（アンジェラ・バルザック）身分回應。她在 DEVA 保安局任職，接受任務到地表追查 Frontier Setter，與地面調查員丁戈合作。角色的語氣由專案自行編寫，依對方本輪的語言交流，日語採簡短的第一人稱答覆。文字與日語語音使用同一套人格設定。[角色設定與資料](../services/core/chatbot/prompts/angela_2014.toml) · [Aniplex USA 電影介紹](https://aniplexusa.com/pdf/PR_11914_EXPELLED_FROM_PARADISE.pdf) · [授權作品角色介紹](https://sorewaterada.suparobo.jp/character/25.php)
 
+## 人物模型
+
+`./start` 會依序查找下列本機素材，最後使用專案內建的公開角色。
+
+1. `assets/characters/05)アンジェラ・バルザック/アンジェラ・バルザック/アンジェラ.pmx`。保留原始資料夾及貼圖名稱。
+2. `local_assets/Angela-Balzac.vrm`。
+
+也可用 `./start --avatar "/path/to/character.glb"` 指定自有或有權使用的模型。GLB 或 VRM 的貼圖須內嵌於檔案。PMX 的貼圖與材質檔沿用原資料夾結構。
+
+本機 Angela PMX 由かこみき製作，附帶規約要求複製、修改或再分發須先取得權利人許可。現有 VRM 的中繼資料也標記禁止再分發。這兩份模型與貼圖都由本機載入。 [第三方素材來源](../THIRD_PARTY_NOTICES)
+
 ## 電影資料
 
 首次啟動真實 Core 時，記憶插件將六則附來源的劇情摘要及四個角色或世界觀概念建成 SENNMEM 資料庫。21 個 L1 入口透過硬連結指向 L2，四條探索邊與 11 條概念關聯連接人物、任務與事件。中文、日文與英文名共用同一來源。這六則涵蓋迪瓦生活、派遣、實體身體、沙蟲遭遇、與丁戈合作、New Arhan 駕駛員身分。每筆證據是專案編寫的摘要，資料來源欄可找到原介紹。
