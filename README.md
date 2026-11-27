@@ -32,6 +32,9 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 
 若本機已有 Angela PMX 和同目錄的貼圖，`./start` 會自動載入。也可用 `./start --avatar /path/to/character.glb` 指定有權使用的 GLB、VRM 1.0 或本機支援的 PMX。乾淨 clone 會顯示內建的公開角色。 [角色模型路徑與授權](docs/desktop-character.md#人物模型)
 
+您可以嘗試在這裏下載模型 https://vrcmods.com/item?action=dl&id=585 該鏈接爲建議，並非必須，模型發佈者與我本人沒有任何聯繫。
+
+
 | 功能 | `./start` 的預設配置 |
 | --- | --- |
 | 日語朗讀 | Qwen3-TTS-12Hz-0.6B-CustomVoice 與 Git 內的 Luna 聲線和情緒向量。已有完整 Stellar 聲音包時會沿用該包。 [語音部署](docs/voice.md#angela-日語聲線) |
@@ -88,5 +91,7 @@ uv sync --locked --extra dev
 ## 授權
 
 Angela 專案程式採用 [AGPL-3.0-only](LICENSE)。保留的第三方程式、動畫和資料各自適用其授權，詳見 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)。專案為非官方同人作品，原作人物和素材的權利歸各自權利人。
+
+如果您認爲該項目某一部分侵犯到您的權益，或者您是相關權利人，或者只是想提醒我某個地方可能在未經授權的情況下發佈了內容，請與我聯繫：isenasakujp@gmail.com 
 
 部署聊天平台適配器時，可把對應原始碼的 HTTPS 網址填入 `ANGELA_SOURCE_URL`，供使用者透過 `/source` 取得。也請在平台的機器人簡介中列出該連結。
