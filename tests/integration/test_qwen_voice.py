@@ -152,9 +152,10 @@ def test_trained_speaker_and_emotion_share_the_native_voice(installation, tmp_pa
     import struct
     from services.voice import desktop_audio
 
-    model = qwen.trained_luna_speaker()
+    model = tmp_path / "local_assets/voice/luna-ja-training/speaker.bin"
     model.parent.mkdir(parents=True)
     model.write_bytes(struct.pack("<1024f", *([0.1] * 1024)))
+    assert qwen.trained_luna_speaker() == model
     with pytest.raises(FileNotFoundError, match="dir_joy"):
         asyncio.run(qwen.synthesize("届いたわ。", language="ja", emotion="happy", speaker_embedding=model))
     (installation / "presets/emovoice/dir_joy.bin").write_bytes(bytes(4096))
