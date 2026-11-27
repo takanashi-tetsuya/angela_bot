@@ -59,10 +59,11 @@ def encode_png(rgb):
 
 
 class LocalQwenVision:
-    def __init__(self, *, directory=None, binary=None, text_only=False):
+    def __init__(self, *, directory=None, binary=None, text_only=False, context_tokens=3072):
         self.directory = Path(directory or application_home() / "data/models/qwen3-vl")
         self.binary = binary or os.environ.get("ANGELA_VISION_SERVER") or shutil.which("llama-server") or self.directory / "llama-server"
         self._text_only = text_only
+        self._context_tokens = context_tokens
         self.child = self.client = self.folder = None
         self._spawn = self._cleanup = None
         self._start_lock = asyncio.Lock()
@@ -102,7 +103,7 @@ class LocalQwenVision:
         projector = [] if self._text_only else ["--mmproj", str(self.directory / PROJECTOR)]
         self._spawn = asyncio.create_task(asyncio.create_subprocess_exec(str(self.binary), "-m", str(self.directory / MODEL),
             *projector, "--host", socket, "--alias", "local", "--offline", "--no-webui",
-            "--log-disable", "--no-warmup", "-c", "3072", "-np", "1", "-t", "4", env=env,
+            "--log-disable", "--no-warmup", "-c", str(self._context_tokens), "-np", "1", "-t", "4", env=env,
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL))
         proc = await asyncio.shield(self._spawn)
         if self._closed:
@@ -123,6 +124,11 @@ class LocalQwenVision:
     async def _observe(self, image, prompt, schema, max_tokens):
         content = [{"type":"image_url", "image_url":{"url":image}}, {"type":"text", "text":prompt}]
         return await self._completion([{"role":"user", "content":content}], schema, max_tokens)
+
+    async def chat_completion(self, *, json, timeout):
+        async with self._inference_lock:
+            await self._start()
+            return await self.client.post("/v1/chat/completions", json=json, timeout=timeout)
 
     async def choose_focus(self, situation):
         from services.autonomy.visual_reasoning import VisualDecision

@@ -7,6 +7,7 @@ from packages.protocol.contracts.paths import application_home
 
 
 VECTOR = struct.Struct("<1024f")
+PACKAGED_VOICES = Path(__file__).resolve().parents[2] / "packages/plugins/voice/assets"
 # Curious and confused use the existing surprise style with their own speech rate.
 ENDPOINT = {"happy": "happy", "sad": "sad", "angry": "angry", "surprised": "surprised",
             "curious": "surprised", "confused": "surprised", "excited": "happy"}
@@ -26,6 +27,8 @@ def read_vector(path: Path) -> tuple[float, ...]:
 def condition(emotion: str, intensity: float, temporary_dir: Path) -> tuple[Path, bool]:
     """Return a speaker file and whether it already applies the requested emotional style."""
     assets = application_home() / "local_assets/voice/luna-emotion-v1"
+    if not (assets / "base.bin").is_file():
+        assets = PACKAGED_VOICES / "luna-emotion-v1"
     neutral = assets / "base.bin"
     if intensity == 0 or emotion not in ENDPOINT:
         return neutral, False

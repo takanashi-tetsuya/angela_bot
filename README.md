@@ -10,13 +10,13 @@ Angela 是以 Godot 製作的 Linux 桌面角色，也提供本機文字介面�
 ./start
 ```
 
-首次啟動需要 Python 3.10 以上、系統 CA 憑證與網路。啟動器會重用相容的工具，缺少時下載經 SHA-256 驗證的 uv 和 Godot 4.7.2，由 uv 準備 Python 3.12、`.venv/` 和鎖定的依賴。安裝檔放在倉庫下的 `.cache/bootstrap/`，以目前使用者身分執行。
+首次啟動需要 Python 3.10 以上、系統 CA 憑證與網路。啟動器會驗證下載內容，準備 Godot 4.7.2、Python 3.12、鎖定的依賴，以及對話、圖片辨識和語音所需的推理器與權重。公開模型和推理器合計約 5.7 GB。首次編譯 `whisper-cli` 需要 CMake、C/C++ 編譯器與建置工具。下載的 Qwen 語音執行檔需要 glibc 2.38 以上和 OpenBLAS runtime。Ubuntu 24.04 可使用 `cmake`、`build-essential` 和 `libopenblas0-pthread`。
 
-乾淨環境會使用內建角色與離線示範回覆。點一下角色開啟對話框，輸入任意訊息或試試 `/emotion happy`。再點角色、按 × 或按 Esc 可收起對話框。按 F3 可預覽角色動作。
+乾淨環境會使用內建角色，透過本機 Qwen3-VL 對話與辨識圖片，並用 Luna 聲線朗讀日語。點一下角色開啟對話框。再點角色、按 × 或按 Esc 可收起對話框。按 F3 可預覽角色動作。只想試桌寵時，用 `./start --no-models --mock` 即可跳過模型配置。
 
 ```bash
-./start --playground
-./start --standalone --action walk --emotion happy
+./start --no-models --playground
+./start --no-models --standalone --action walk --emotion happy
 ./start --headless --quit-after 30
 ```
 
@@ -24,7 +24,7 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 
 ## 連接對話模型
 
-將 `.env.example` 複製為 `.env`，填入 `OPENAI_API_KEY` 並啟用範例中的 `MODEL_CONFIG_PATH=config/desktop_openai.toml`。下次 `./start` 會使用該模型設定。`./start --mock` 可切回離線示範，`./start --real` 可明確要求使用正式核心。內建的 `config/openai_tiered.toml` 路由使用 OpenAI 與 SiliconFlow。
+桌面預設使用本機 Qwen3-VL-4B-Instruct。若要改用 OpenAI，可將 `.env.example` 複製為 `.env`，填入 `OPENAI_API_KEY` 並啟用範例中的 `MODEL_CONFIG_PATH=config/desktop_openai.toml`。內建的 `config/openai_tiered.toml` 路由使用 OpenAI 與 SiliconFlow。
 
 其他入口包括 `.venv/bin/angela-console` 和 `.venv/bin/angela-bot`。聊天平台金鑰和允許名單在 `.env` 設定，平台程序獨立啟動。其他平台的依賴可用 `uv sync --locked --extra adapters` 安裝。設定優先順序為程序環境、應用目錄內的 `services/core/chatbot/.env`、應用目錄根下的 `.env`。
 
@@ -32,15 +32,13 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 
 可用 `./start --avatar /path/to/character.glb` 載入有權使用的 GLB、VRM 1.0 或本機支援的 PMX。專案內建公開佔位角色，讀取 PMX 時會在原路徑找貼圖。預設查找路徑見[角色資料](docs/desktop-character.md)。
 
-`./start` 的自動安裝範圍為桌面執行環境與 Python 依賴。下列模型和本機素材需各自準備。
-
-| 功能 | 所需的模型或素材 |
+| 功能 | `./start` 的預設配置 |
 | --- | --- |
-| 日語朗讀 | 由 Qwen3-TTS-12Hz-0.6B-Base、參考音和情緒權重組成的 Stellar 聲音包，放在 `local_assets/voice/stellar/`。 [語音部署](docs/voice.md#angela-日語聲線) |
-| 麥克風辨識 | 本機 `whisper-cli` 與 Whisper 多語 `.bin` 權重。啟動時使用 `./start --experimental-microphone`，再點麥克風開始收音。 [語音部署](docs/voice.md) |
+| 日語朗讀 | Qwen3-TTS-12Hz-0.6B-CustomVoice 與 Git 內的 Luna 聲線和情緒向量。已有完整 Stellar 聲音包時會沿用該包。 [語音部署](docs/voice.md#angela-日語聲線) |
+| 麥克風辨識 | 本機 `whisper-cli` 與 Whisper 多語 small、tiny Q5_1 權重。啟動時使用 `./start --experimental-microphone`，再點麥克風開始收音。 [語音部署](docs/voice.md) |
 | 螢幕圖片辨識 | Qwen3-VL-4B-Instruct 的 Q4_K_M 權重、Q8_0 投影及 `llama-server`。 [視覺模型安裝](docs/screen-aware-runtime.md#模型與研究取捨) |
 
-本機的 `.bin` 模型、角色美術、私人記憶與劇情資料庫由使用者自行管理。 [動畫工作臺](docs/animation-playground.md)
+換到同機器的新 clone 時，可用 `ANGELA_MODEL_SOURCE=/path/to/previous/checkout ./start` 複製並驗證舊目錄裡已備妥的權重。安裝器會下載缺少的公開檔案。私人 Stellar 聲音包、角色美術、私人記憶與劇情資料庫由使用者自行管理。
 
 ## 螢幕探索
 
@@ -80,7 +78,7 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 ## 開發與測試
 
 ```bash
-./start --setup-only
+./start --setup-only --no-models
 uv sync --locked --extra dev
 .venv/bin/python -m pytest
 ```

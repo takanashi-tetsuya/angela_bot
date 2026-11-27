@@ -142,6 +142,7 @@ class LLMEngine:
         retry_delay: float = 1.0,
         request_deadline_seconds: float | None = None,
         async_http: bool = False,
+        local_model=None,
     ):
         """
         初始化 LLM 引擎
@@ -154,6 +155,7 @@ class LLMEngine:
             raise ValueError("A Codex CLI route must select one model without fallbacks")
         self.configs = fallback_configs
         self.async_http = async_http
+        self._local_model = local_model
         self.max_retries = max(1, int(max_retries))
         self.retry_delay = max(0.0, float(retry_delay))
         self.request_deadline_seconds = (
@@ -335,8 +337,11 @@ class LLMEngine:
 
     async def _call_http_async(self, config, messages, system_prompt):
         with self._http_request(config, messages, system_prompt) as (url, options, call_id):
-            async with httpx.AsyncClient(follow_redirects=False) as client:
-                response = await client.post(url, **options)
+            if self._local_model is not None:
+                response = await self._local_model.chat_completion(json=options["json"], timeout=options["timeout"])
+            else:
+                async with httpx.AsyncClient(follow_redirects=False) as client:
+                    response = await client.post(url, **options)
             return self._read_http_reply(response, config, call_id)
 
     async def _call_gemini(self, config: LLMConfig, messages: List[Message], system_prompt: Optional[str] = None) -> str:

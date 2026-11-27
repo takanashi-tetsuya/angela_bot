@@ -179,7 +179,10 @@ async def launch(executable: str, options: argparse.Namespace) -> int:
                 from services.core.agent import DesktopAgent
 
                 token = secrets.token_urlsafe(32)
-                agent = DesktopAgent(token, mock=options.mock, experimental_microphone=options.experimental_microphone)
+                if options.local_model is not None:
+                    stack.push_async_callback(options.local_model.close)
+                agent = DesktopAgent(token, mock=options.mock, experimental_microphone=options.experimental_microphone,
+                                     local_model=options.local_model)
                 stack.push_async_callback(agent.close)
                 port = await agent.start(options.port)
                 env.update(ANGELA_DESKTOP_TOKEN=token, ANGELA_DESKTOP_PORT=str(port))
@@ -238,7 +241,8 @@ def main(argv=None) -> int:
     parser.add_argument("--experimental-microphone", action="store_true",
                         help="offer experimental microphone input for this session (press the mic to listen)")
     parser.add_argument("--quit-after", type=int, metavar="FRAMES", help="exit after this many Godot frames")
-    parser.epilog = "From the source checkout, ./start --setup-only installs the dependencies and exits."
+    parser.epilog = ("Source checkout options: --setup-only installs and exits. "
+                     "--no-models skips downloading the models and inference runtimes.")
     options = parser.parse_args(argv)
     if not 0 <= options.port <= 65535:
         parser.error("--port must be in 0..65535")
@@ -253,9 +257,17 @@ def main(argv=None) -> int:
     executable = find_godot(options.godot)
     if not executable:
         parser.exit(1, f"Install Godot {GODOT_VERSION} or specify its executable with --godot.\n")
-    if not (options.real or options.mock or options.standalone or options.playground or has_chat_configuration()):
-        options.mock = True
-        print("Offline demo. Configure a chat provider in .env to enable model replies.", file=sys.stderr)
+    options.local_model = None
+    if not (options.mock or options.standalone or options.playground or has_chat_configuration()):
+        from services.perception.vision import LocalQwenVision
+
+        local_model = LocalQwenVision(context_tokens=8192)
+        if local_model.installed:
+            options.local_model = local_model
+            print("Using local Qwen3-VL-4B-Instruct for chat.", file=sys.stderr)
+        elif not options.real:
+            options.mock = True
+            print("Offline demo. Run ./start to install the local model.", file=sys.stderr)
 
     async def run() -> int:
         loop = asyncio.get_running_loop()

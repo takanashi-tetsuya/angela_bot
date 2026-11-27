@@ -32,7 +32,9 @@ def _project_path(env_name: str, default: str) -> Path:
     return configured if configured.is_absolute() else PROJECT_ROOT / configured
 
 
-async def create_runtime(runtime_type, *, memory_factory: Callable[[Path], MemoryPlugin], psychology_factory, character_life=None):
+async def create_runtime(runtime_type, *, memory_factory: Callable[[Path], MemoryPlugin], psychology_factory,
+                         character_life=None, engine_factory=None):
+    engine_factory = engine_factory or EngineFactory.create
     batch_exchanges = int(os.getenv("MEMORY_CONVERSATION_BATCH_EXCHANGES", "4"))
     batch_chars = int(os.getenv("MEMORY_CONVERSATION_BATCH_CHARS", "3000"))
     working_memory_window = int(os.getenv("WORKING_MEMORY_WINDOW", "20"))
@@ -64,8 +66,8 @@ async def create_runtime(runtime_type, *, memory_factory: Callable[[Path], Memor
         request_planner = ChatRequestPlanner(
             sessions=sessions, supports_documents=memory.supports_documents,
         )
-        chat_engine = EngineFactory.create("chat")
-        fast_chat_engine = EngineFactory.create("chat_fast")
+        chat_engine = engine_factory("chat")
+        fast_chat_engine = engine_factory("chat_fast")
         role_state_path = _project_path("AEVNEMA_ROLE_STATE_PATH", "data/role_state.sqlite")
         psychology = psychology_factory(fast_chat_engine, role_state_path)
         role_state_store = psychology.store if psychology else None
@@ -103,7 +105,7 @@ async def create_runtime(runtime_type, *, memory_factory: Callable[[Path], Memor
             coordinator=coordinator,
             psychology_plugin=psychology,
             role_state_path=role_state_path,
-            vision_engine=EngineFactory.create("vision"),
+            vision_engine=engine_factory("vision"),
             semaphore=asyncio.Semaphore(max_concurrency),
             event_deduplicator=event_deduplicator,
             delivery_ledger=delivery_ledger,

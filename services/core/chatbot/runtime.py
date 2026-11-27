@@ -113,10 +113,10 @@ class AdapterRuntime:
     @classmethod
     async def create(
         cls, *, memory_factory: Callable[[Path], MemoryPlugin] = load_memory,
-        psychology_factory=load_psychology, character_life=None,
+        psychology_factory=load_psychology, character_life=None, engine_factory=None,
     ) -> "AdapterRuntime":
         return await create_runtime(cls, memory_factory=memory_factory, psychology_factory=psychology_factory,
-                                    character_life=character_life)
+                                    character_life=character_life, engine_factory=engine_factory)
 
     async def close(self) -> None:
         if self._closed:

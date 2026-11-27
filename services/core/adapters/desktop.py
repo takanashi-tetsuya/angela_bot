@@ -25,7 +25,7 @@ def desktop_profile() -> Path:
     return resource_path("prompts/angela_2014.toml")
 
 
-async def create_desktop_runtime(*, character_life=None):
+async def create_desktop_runtime(*, character_life=None, local_model=None):
     from services.core.plugin_manager import load_memory
     from services.core.chatbot.settings import configure_local_storage, load_environment
 
@@ -33,16 +33,24 @@ async def create_desktop_runtime(*, character_life=None):
     configure_local_storage(Path("data/desktop"))
     from services.core.chatbot.runtime import AdapterRuntime
 
+    def engine_factory(task):
+        from services.core.chatbot.llm.engine import LLMConfig, LLMEngine
+
+        config = LLMConfig(provider="openai", model_name="local", base_url="http://localhost/v1",
+                           timeout_seconds=120, max_tokens=512 if task == "vision" else 768)
+        return LLMEngine([config], max_retries=1, async_http=True, local_model=local_model)
+
     profile = desktop_profile()
     with use_persona(profile):
         return await AdapterRuntime.create(memory_factory=partial(load_memory, character_profile=profile),
-                                           character_life=character_life)
+                                           character_life=character_life,
+                                           engine_factory=engine_factory if local_model is not None else None)
 
 
 class DesktopChat:
     """Share a lazily initialized runtime and a stable local identity across reconnects."""
 
-    def __init__(self, runtime_factory=create_desktop_runtime) -> None:
+    def __init__(self, runtime_factory=create_desktop_runtime, *, local_model=None) -> None:
         self._factory = runtime_factory
         self._runtime = None
         self._lock = asyncio.Lock()
@@ -50,6 +58,7 @@ class DesktopChat:
         self._last_spoken_receipt = None
         self._feature_topic = None
         self._life = None
+        self._local_model = local_model
 
     def bind_mind(self, mind) -> None:
         """Connect before opening/recovering the delivery ledger."""
@@ -59,10 +68,12 @@ class DesktopChat:
 
     async def _open_runtime(self):
         if self._runtime is None:
+            options = {}
             if self._life and accepts_keyword(self._factory, "character_life"):
-                self._runtime = await self._factory(character_life=self._life)
-            else:
-                self._runtime = await self._factory()
+                options["character_life"] = self._life
+            if self._local_model and accepts_keyword(self._factory, "local_model"):
+                options["local_model"] = self._local_model
+            self._runtime = await self._factory(**options)
         return self._runtime
 
     async def recover_character_handoffs(self) -> None:

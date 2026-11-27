@@ -79,7 +79,8 @@ def assets_ready() -> bool:
 
 
 def trained_luna_speaker() -> Path:
-    return application_home() / "local_assets/voice/luna-ja-training/speaker.bin"
+    private = application_home() / "local_assets/voice/luna-ja-training/speaker.bin"
+    return private if private.is_file() else luna_emotion.PACKAGED_VOICES / "luna-ja-training/speaker.bin"
 
 
 def custom_voice_paths() -> tuple[Path, Path]:

@@ -53,6 +53,7 @@ include = [
 namespaces = false
 
 [tool.setuptools.package-data]
+"packages.plugins.voice" = ["assets/*/*.bin"]
 "services.core.chatbot" = ["config/*.toml", "prompts/*.toml"]
 "apps.desktop" = [
     "project.godot", "playground/**/*", "scenes/**/*", "scripts/**/*", "shaders/**/*", "addons/**/*", "assets/animations/*", "assets/audio/**/*", "assets/characters/placeholder/*", "native/*",

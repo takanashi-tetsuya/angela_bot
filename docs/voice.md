@@ -57,6 +57,8 @@ ANGELA_TEST_VOICE_DEVICES=1 ANGELA_TEST_VOICE_CONVERSATION=1 .venv/bin/python -m
 
 ## Angela 日語聲線
 
+新 clone 的 `./start` 會準備 Qwen3-TTS-12Hz-0.6B-CustomVoice，並用套件內的 Luna `.bin` 聲線向量做直接合成。已有完整 Stellar 聲音包時，`./start` 會沿用該包。兩種後端皆可用 `ANGELA_TTS_BACKEND` 或本機語音設定指定。
+
 在已準備好的專案根目錄執行 `./start`。桌寵連線並啟用朗讀時會檢查本機聲音包的清單與檔案。第一次發言才校驗模型內容並執行推理。若缺少資源，聊天框會顯示語音錯誤，文字對話仍可使用。
 
 Core 的心理規劃器為本輪選擇 Angela 自己的情緒。省略情緒、規劃逾時或走本機快速回覆時，本輪從中性開始。主動分享使用寫下該想法時記錄的情緒，舊手記預設中性。舊呈現模式的固定台詞依事件選擇語氣，例如歡迎回來用開心，提醒休息用輕聲，預製的視覺問句用中性。每一段文字、情緒和強度一起交給語音插件。播放器依同一段表演資料控制臉部，以最終 PCM 的播放位置同步嘴型與字幕。
@@ -149,7 +151,7 @@ make -C .cache/voice/qwen3-tts blas
 (cd .cache/voice/qwen3-tts && bash download_model.sh --model small)
 ```
 
-本機的 `local_assets/voice/profile.toml` 選擇語音後端，可用 `ANGELA_TTS_BACKEND` 覆蓋。Stellar 預設使用專案聲音包內的獨立 Python，會自行選擇 CUDA 或 CPU。使用舊版 Qwen 原生執行檔時，`qwen_device` 和 `ANGELA_QWEN_DEVICE` 控制推理裝置。未指定後端時使用 Stellar。
+本機的 `local_assets/voice/profile.toml` 選擇語音後端，可用 `ANGELA_TTS_BACKEND` 覆蓋。Stellar 使用聲音包內的獨立 Python，會自行選擇 CUDA 或 CPU。使用 Qwen 原生執行檔時，`qwen_device` 和 `ANGELA_QWEN_DEVICE` 控制推理裝置。
 
 | 後端 | 聲線與情緒來源 | 推理輸出 |
 | --- | --- | --- |
@@ -174,7 +176,7 @@ stellar_model_dir = "local_assets/voice/stellar"
 
 一般模式只需配置選用的語音**輸出**引擎。Qwen 與 Luna 的設定見上節。使用系統聲線時，Debian 或 Ubuntu 可安裝 `open-jtalk`、`open-jtalk-mecab-naist-jdic`、`hts-voice-nitech-jp-atr503-m001` 及 `espeak-ng`。`ANGELA_JTALK_DICTIONARY` 與 `ANGELA_JTALK_VOICE` 可指定已取得使用權的本機詞典和聲線。[Open JTalk](https://open-jtalk.sourceforge.net/) · [授權與歸屬](../THIRD_PARTY_NOTICES)
 
-實驗麥克風另需 `whisper-cli`，可放在 PATH 或虛擬環境的 bin。Whisper 優先使用應用目錄下的 `data/models/whisper/ggml-small-q5_1.bin`，缺少時使用同目錄的 `ggml-tiny-q5_1.bin`。可用 `ANGELA_WHISPER_MODEL` 指定多語 GGML 模型。Core 收到已啟用的麥克風發話事件時才載入辨識流程。[收音工作階段](../services/core/desktop_microphone.py) · [Whisper 模型](https://huggingface.co/ggerganov/whisper.cpp)
+`./start` 會重用 PATH 或虛擬環境內的 `whisper-cli`，缺少時編譯固定版本，並配置多語 small、tiny Q5_1 權重。可用 `ANGELA_WHISPER_MODEL` 指定其他多語 GGML 模型。Core 收到已啟用的麥克風發話事件時才載入辨識流程。 [收音工作階段](../services/core/desktop_microphone.py) · [Whisper 模型](https://huggingface.co/ggerganov/whisper.cpp)
 
 ## 音訊與同步
 

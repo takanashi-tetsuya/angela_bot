@@ -59,7 +59,7 @@ ANGELA_TEST_LUNA_VOICE=1 GODOT_BIN="$PWD/.venv/bin/godot" .venv/bin/python -m py
 
 ## 模型與研究取捨
 
-使用官方 Qwen3-VL-4B-Instruct Q4_K_M 與 Q8_0 視覺投影，本機權重約 2.95 GB。準備工具會核對固定修訂與兩個 SHA-256。安裝支援多模態及 Unix socket 的 llama-server 後，可把它加入 PATH 或設定 ANGELA_VISION_SERVER。[官方模型與授權](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF) · [llama.cpp 多模態](https://github.com/ggml-org/llama.cpp/blob/master/tools/mtmd/README.md)
+使用官方 Qwen3-VL-4B-Instruct Q4_K_M 與 Q8_0 視覺投影，本機權重約 2.95 GB。`./start` 會配置推理器及權重，並核對固定修訂與 SHA-256。已有支援多模態及 Unix socket 的 llama-server 時，可把它加入 PATH 或設定 `ANGELA_VISION_SERVER`。 [官方模型與授權](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF) · [llama.cpp 多模態](https://github.com/ggml-org/llama.cpp/blob/master/tools/mtmd/README.md)
 
 RTX 4070 Laptop 上的合成驗收使用相同的本機服務。第一次載入並辨認長條圖耗時 2.844 秒，暖機後辨認程式編輯器 1.361 秒、重看長條圖 1.191 秒。兩張測試圖的內容佔滿畫面，模型皆回報全幅框及 0.98 信心。登入表單在 0.410 秒被略過，含惡意指令的文件在 1.087 秒只得到「文件」類別。推理程序佔用 3,532 MiB 顯存。這組數據只量到指定合成畫面的效果。小物件定位、真實桌面上的召回率和敏感視窗漏判率仍缺成套標註驗證。[真模型驗收](../tests/perception/test_qwen_vision.py)
 
@@ -67,10 +67,9 @@ RTX 4070 Laptop 上的合成驗收使用相同的本機服務。第一次載入�
 
 ```bash
 ./start --setup-only
-.venv/bin/python scripts/prepare_visual_model.py
 ```
 
-安裝上述 `llama-server` 後，執行 `./start` 並從「感知」授權分享。已安裝開發依賴時，可用下列指令確認本機權重能辨識合成圖表和編輯器。
+配置完成後，執行 `./start` 並從「感知」授權分享。從其他入口啟動時，可以把 `ANGELA_VISION_SERVER` 指向 `.cache/bootstrap/media/llama-b11387/llama-server`。已安裝開發依賴時，可用下列指令確認本機權重能辨識合成圖表和編輯器。
 
 ```bash
 ANGELA_TEST_VISION_MODEL=1 .venv/bin/python -m pytest -s tests/perception/test_qwen_vision.py

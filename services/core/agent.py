@@ -255,7 +255,7 @@ class DesktopSession:
 class DesktopAgent:
     def __init__(self, token: str, *, runtime_factory=create_desktop_runtime, gateway_factory=create_gateway,
                  mock: bool = False, transport: Transport = "websocket", experimental_microphone: bool = False,
-                 mind_mode: str | None = None, mind_provider=None) -> None:
+                 mind_mode: str | None = None, mind_provider=None, local_model=None) -> None:
         if not token.strip() or len(token) > 512:
             raise ValueError("ANGELA_DESKTOP_TOKEN must be a non-empty token of at most 512 characters")
         if mock:
@@ -269,7 +269,7 @@ class DesktopAgent:
         self.motion_surface = None
         self._agent_events = transport == "websocket"
         self._token = token.encode("utf-8")
-        self._chat = DesktopChat(runtime_factory)
+        self._chat = DesktopChat(runtime_factory, local_model=local_model)
         self._gateway_factory = gateway_factory
         self._listener = DesktopListener(self._serve_client, transport, experimental_microphone=experimental_microphone)
 

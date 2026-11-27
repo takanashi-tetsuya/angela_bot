@@ -108,7 +108,6 @@ def main() -> int:
         return launcher_main(["--help"])
 
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
-    parser.add_argument("--setup-only", action="store_true")
     parser.add_argument("--godot")
     options, desktop_args = parser.parse_known_args(args)
     arch = platform.machine()
@@ -122,10 +121,8 @@ def main() -> int:
     env.setdefault("UV_CACHE_DIR", str(CACHE / "uv-cache"))
     env.setdefault("UV_PYTHON_INSTALL_DIR", str(CACHE / "python"))
     subprocess.run([uv, "sync", "--locked", "--inexact", "--python", "3.12"], cwd=ROOT, env=env, check=True)
-    if options.setup_only:
-        return 0
     python = VENV / "bin/python"
-    os.execv(python, [str(python), "-m", "apps.desktop.launcher", "--godot", str(godot), *desktop_args])
+    os.execv(python, [str(python), "-m", "scripts.bootstrap_media", "--godot", str(godot), *desktop_args])
 
 
 if __name__ == "__main__":
