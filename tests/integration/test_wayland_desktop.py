@@ -75,7 +75,7 @@ def test_native_wayland_desktop():
         project = work / "project"
         project.mkdir()
         shutil.copy2(source / "project.godot", project)
-        for name in ("scripts", "scenes", "assets"):
+        for name in ("scripts", "scenes", "shaders", "assets/animations", "assets/characters/placeholder"):
             shutil.copytree(source / name, project / name)
         shutil.copy2(Path(__file__).with_name("godot_wayland_probe.gd"), project / "probe.gd")
         imported = subprocess.run([env["GODOT"], "--headless", "--path", project, "--import"], env=env,
