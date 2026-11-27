@@ -32,11 +32,19 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 
 可用 `./start --avatar /path/to/character.glb` 載入有權使用的 GLB、VRM 1.0 或本機支援的 PMX。專案內建公開佔位角色，讀取 PMX 時會在原路徑找貼圖。預設查找路徑見[角色資料](docs/desktop-character.md)。
 
-語音模型、角色美術、私人記憶與劇情資料庫由使用者自行提供。語音模型可安裝到 `local_assets/voice/stellar/`。需要麥克風時執行 `./start --experimental-microphone`，再點麥克風開始收音。[語音選項與部署](docs/voice.md) · [動畫工作臺](docs/animation-playground.md)
+`./start` 的自動安裝範圍為桌面執行環境與 Python 依賴。下列模型和本機素材需各自準備。
+
+| 功能 | 所需的模型或素材 |
+| --- | --- |
+| 日語朗讀 | 由 Qwen3-TTS-12Hz-0.6B-Base、參考音和情緒權重組成的 Stellar 聲音包，放在 `local_assets/voice/stellar/`。 [語音部署](docs/voice.md#angela-日語聲線) |
+| 麥克風辨識 | 本機 `whisper-cli` 與 Whisper 多語 `.bin` 權重。啟動時使用 `./start --experimental-microphone`，再點麥克風開始收音。 [語音部署](docs/voice.md) |
+| 螢幕圖片辨識 | Qwen3-VL-4B-Instruct 的 Q4_K_M 權重、Q8_0 投影及 `llama-server`。 [視覺模型安裝](docs/screen-aware-runtime.md#模型與研究取捨) |
+
+本機的 `.bin` 模型、角色美術、私人記憶與劇情資料庫由使用者自行管理。 [動畫工作臺](docs/animation-playground.md)
 
 ## 螢幕探索
 
-點角色 →「感知」選擇分享來源。Angela 會在本機找出值得注意的物件，視情況靠近、轉身或蹲看；專注時點她會立刻嚇一跳。「自主」可切換安靜模式、調整時段和發言頻率。執行 `./start --playground` 可離線重播同一套技能。[感知、隱私與驗收](docs/screen-aware-runtime.md) · [工作臺操作](docs/screen-playground.md)
+部署本機視覺模型後，點角色 →「感知」選擇分享來源。Angela 會在本機找出值得注意的物件，視情況靠近、轉身或蹲看。專注時點她會立刻嚇一跳。「自主」可切換安靜模式、調整時段和發言頻率。執行 `./start --playground` 可離線重播同一套技能。 [感知、隱私與驗收](docs/screen-aware-runtime.md) · [工作臺操作](docs/screen-playground.md)
 
 ## 自主任務
 

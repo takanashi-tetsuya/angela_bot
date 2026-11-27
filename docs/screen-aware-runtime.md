@@ -66,7 +66,13 @@ RTX 4070 Laptop 上的合成驗收使用相同的本機服務。第一次載入�
 早期單次定位漏掉合成登入表單。現在每批先讓本機模型查看整個已授權、已遮罩的範圍，判定為普通畫面才對變化區域定位。一旦標為敏感，會清除目標並中止探索。後續模型失效時會維持略過，直到全幅重判通過。高變動畫面每兩批間至少相隔 12 秒，正常至少 5 秒。款式或語言不同的登入介面仍可能漏判，範圍與應用排除條件可在分享前設定。[感知迴圈](../services/perception/session.py) · [敏感畫面與節流回歸](../tests/perception/test_inference_rate.py)
 
 ```bash
+./start --setup-only
 .venv/bin/python scripts/prepare_visual_model.py
+```
+
+安裝上述 `llama-server` 後，執行 `./start` 並從「感知」授權分享。已安裝開發依賴時，可用下列指令確認本機權重能辨識合成圖表和編輯器。
+
+```bash
 ANGELA_TEST_VISION_MODEL=1 .venv/bin/python -m pytest -s tests/perception/test_qwen_vision.py
 ```
 
