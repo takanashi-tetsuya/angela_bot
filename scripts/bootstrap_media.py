@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
 import fcntl
 import hashlib
 import os
@@ -33,7 +32,20 @@ QWEN_RELEASES = {
     "aarch64": "7c3a6a6844f4a3a5896d3ef3a486a960f3da16596d6c9aff13e53f3b11dab8bb",
 }
 QWEN_PRESETS = "ef339be58a778b062e1c14382347964552eae007"
-QWEN_PRESETS_HASH = "0a413283be0b51b7c055d8fc3d4f4c2306e09142d0fed6425d06a6e3010d4b76"
+QWEN_PRESET_HASHES = {
+    "dir_ang.bin": "014b9298fb7638339da07db47dd4c700d25a8d81b42f31ce608418ea2eba1b68",
+    "dir_disgust.bin": "3fe47d27e9d0d23c4d87af46d6519e747dd8fe01b8d919299d9e820ca2ebedb5",
+    "dir_fear.bin": "0f730b18cf3e27d5c16aaf822364232626de696ca96bb653ff3da6e5ac8a2c90",
+    "dir_joy.bin": "7923f56f61b367c22883791d34900c6e9e984da6a890a9772c757d09b42851a0",
+    "dir_sad.bin": "f3c87d8fd9ac6b54b1682c6df8e28ba4d0d8a0fcb744257ed337483ee3da36a3",
+    "dir_surprise.bin": "7228cd9d2e11e2b54ed41a7b648a7a61f7cd4aafd381de9b030474c522299e05",
+    "ono_anna_ang.bin": "3b42ae61ea03a125a3b0c26c84e38d23771cf26f67a811e397b3b56a0ba2855d",
+    "ono_anna_disgust.bin": "6479287e354c01c1e3a0e20850e1c01d71b5d7beebb4bbf3f47b809a31b99ef7",
+    "ono_anna_fear.bin": "e8cf233298ccf147cdd5c7e8c60a3a3b8993a2dabf4acf8fdea85106b22911c6",
+    "ono_anna_joy.bin": "891e30766cd17bbe6c450c95bdcf732c753cc4c37be9cc2a929dc2c3e698b286",
+    "ono_anna_sad.bin": "b74a317111b5080e3094de560ba9d7b22ec7abfcef3769901b51a1b78ad2ff7d",
+    "ono_anna_surprise.bin": "dd8a53e267517acd2ff64d2a8360a601ed9a8fc5b609ab3139e2478501c0f1bb",
+}
 QWEN_REVISION = "85e237c12c027371202489a0ec509ded67b5e4b5"
 QWEN_FILES = {
     "config.json": (4908, "81aca2b6fac304944d8acf345272d8a9a727d5fc2e2e66b222ab4729340c7455"),
@@ -161,7 +173,7 @@ def vision_server(cache: Path, models: Path, arch: str) -> Path | str:
     return binary
 
 
-def qwen_tts(cache: Path, arch: str) -> None:
+def qwen_tts(arch: str) -> None:
     binary, assets, model = qwen._paths()
     if not binary.is_file():
         if os.getenv("ANGELA_QWEN_BIN"):
@@ -176,19 +188,12 @@ def qwen_tts(cache: Path, arch: str) -> None:
         raise RuntimeError(f"Qwen3-TTS could not start. The bundled binary needs glibc and OpenBLAS "
                            f"(libopenblas0-pthread on Debian or Ubuntu). Set ANGELA_QWEN_BIN to use "
                            f"another build. {detail}") from error
-    names = [f"presets/emovoice/{speaker}_{emotion}.bin"
-             for speaker in ("dir", qwen.SPEAKER) for emotion in qwen.EMOTION_FILES]
-    missing = [name for name in names if not (assets / name).is_file()]
-    if missing:
-        url = f"https://codeload.github.com/gabriele-mastrapasqua/qwen3-tts/tar.gz/{QWEN_PRESETS}"
-        archive = download(url, cache / "qwen-presets.tar.gz", QWEN_PRESETS_HASH)
-        with tarfile.open(archive, "r:gz") as bundle:
-            for name in missing:
-                member = bundle.getmember(f"qwen3-tts-{QWEN_PRESETS}/{name}")
-                target = assets / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with closing(bundle.extractfile(member)) as source, target.open("wb") as stream:
-                    shutil.copyfileobj(source, stream)
+    base = f"https://raw.githubusercontent.com/gabriele-mastrapasqua/qwen3-tts/{QWEN_PRESETS}/presets/emovoice"
+    presets = assets / "presets/emovoice"
+    for name, checksum in QWEN_PRESET_HASHES.items():
+        path = presets / name
+        if not path.is_file():
+            download(f"{base}/{name}", path, checksum, 4096)
     if not os.getenv("ANGELA_QWEN_MODEL"):
         weights("Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice", QWEN_REVISION, QWEN_FILES, model)
     qwen._check_installation(binary, assets, model, qwen.EMOTION_FILES)
@@ -249,7 +254,7 @@ def prepare() -> None:
             backend = "stellar" if load_voice().status()["available"] else "qwen-luna-direct"
             os.environ["ANGELA_TTS_BACKEND"] = backend
         if backend.startswith("qwen") and backend != "qwen-custom":
-            qwen_tts(cache, arch)
+            qwen_tts(arch)
         weights("Qwen/Qwen3-VL-4B-Instruct-GGUF", VISION_REVISION, VISION_FILES, vision)
         if not os.getenv("ANGELA_WHISPER_MODEL"):
             weights("ggerganov/whisper.cpp", WHISPER_REVISION, WHISPER_FILES, home / "data/models/whisper")
