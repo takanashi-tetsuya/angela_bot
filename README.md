@@ -37,7 +37,7 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 
 | 功能 | `./start` 的預設配置 |
 | --- | --- |
-| 日語朗讀 | Qwen3-TTS-12Hz-0.6B-CustomVoice 與 Git 內的 Luna 聲線和情緒向量。已有完整 Stellar 聲音包時會沿用該包。 [語音部署](docs/voice.md#angela-日語聲線) |
+| 日語朗讀 | Qwen3-TTS-12Hz-0.6B-CustomVoice [語音部署](docs/voice.md#angela-日語聲線) |
 | 麥克風辨識 | 本機 `whisper-cli` 與 Whisper 多語 small、tiny Q5_1 權重。啟動時使用 `./start --experimental-microphone`，再點麥克風開始收音。 [語音部署](docs/voice.md) |
 | 螢幕圖片辨識 | Qwen3-VL-4B-Instruct 的 Q4_K_M 權重、Q8_0 投影及 `llama-server`。 [視覺模型安裝](docs/screen-aware-runtime.md#模型與研究取捨) |
 
