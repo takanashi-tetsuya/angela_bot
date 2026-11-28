@@ -52,3 +52,8 @@ dist/
 /local_assets/*
 !/local_assets/.gitkeep
 /infra/codex_guardian/target/
+
+# Private voice model weights
+/packages/plugins/voice/assets/luna-emotion-ranked/*.bin
+/packages/plugins/voice/assets/luna-emotion-v1/*.bin
+/packages/plugins/voice/assets/luna-ja-training/*.bin
