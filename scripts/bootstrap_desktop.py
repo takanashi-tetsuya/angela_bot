@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import platform
@@ -91,6 +92,28 @@ def bootstrap_godot(arch: str, configured: str | None) -> str | Path:
     return install_binary(url, GODOT_HASHES[arch], member, fallback)
 
 
+def desktop_platforms_requested(args) -> bool:
+    """Never connect messaging platforms for offline previews or setup-only runs."""
+    return not any(flag in args for flag in (
+        "--no-bot", "--mock", "--standalone", "--playground", "--headless", "--setup-only", "--vision-only",
+    ))
+
+
+def configured_adapters(python):
+    # Load the configuration in a separate interpreter: no platform credentials or
+    # bot-specific environment variables are copied into the desktop process.
+    probe = (
+        "import json\n"
+        "from services.core.chatbot.settings import load_environment\n"
+        "from services.core.chatbot.adapter_registry import enabled_adapters\n"
+        "load_environment()\n"
+        "specs = enabled_adapters()\n"
+        "print(json.dumps({'enabled': [s.name for s in specs], "
+        "'extras': [s.name.replace('_', '-') for s in specs if s.requires_extra]}))\n"
+    )
+    return json.loads(subprocess.check_output([python, "-c", probe], cwd=ROOT, text=True))
+
+
 def main() -> int:
     if sys.version_info < (3, 10):
         raise RuntimeError("Angela's first-time setup needs Python 3.10 or newer.")
@@ -130,17 +153,14 @@ def main() -> int:
     sync_args = [uv, "sync", "--locked", "--inexact", "--python", "3.12"]
     subprocess.run(sync_args, cwd=ROOT, env=env, check=True)
     python = VENV / "bin/python"
-    if bot:
-        probe = (
-            "from services.core.chatbot.settings import load_environment\n"
-            "from services.core.chatbot.adapter_registry import enabled_adapters\n"
-            "load_environment()\n"
-            "print(' '.join(spec.name.replace('_', '-') for spec in enabled_adapters() if spec.requires_extra))\n"
-        )
-        extras = subprocess.check_output([python, "-c", probe], cwd=ROOT, text=True).split()
+    if bot or desktop_platforms_requested(args):
+        platforms = configured_adapters(python)
+        extras = platforms["extras"]
         if extras:
             subprocess.run([*sync_args, *(arg for extra in extras for arg in ("--extra", extra))],
                            cwd=ROOT, env=env, check=True)
+        if not bot and platforms["enabled"]:
+            entrypoint.append("--start-configured-bot")
     os.execv(python, [str(python), "-m", *entrypoint])
 
 

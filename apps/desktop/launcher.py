@@ -96,6 +96,8 @@ async def _run_godot(executable, arguments, env, on_started=None) -> int:
 
 async def launch(executable: str, options: argparse.Namespace) -> int:
     env = os.environ.copy()
+    # Save before DesktopAgent changes process-local storage and identity settings.
+    bot_env = env.copy()
     # Standalone and mock sessions must not attach to another core or movement bridge.
     for key in tuple(env):
         if key.startswith("ANGELA_DESKTOP_") or key in {"ANGELA_MOTION_DIR", "ANGELA_GAZE_DIR"}:
@@ -170,6 +172,11 @@ async def launch(executable: str, options: argparse.Namespace) -> int:
                 stack.push_async_callback(agent.close)
                 port = await agent.start(options.port)
                 env.update(ANGELA_DESKTOP_TOKEN=token, ANGELA_DESKTOP_PORT=str(port))
+                if (getattr(options, "start_configured_bot", False)
+                        and not (options.mock or options.headless or getattr(options, "no_bot", False))):
+                    from .platform_session import configured_bot_session
+
+                    await stack.enter_async_context(configured_bot_session(bot_env))
 
             from services.desktop_bridge import BridgeUnavailable, GazeBridge, KeepAbove, KWinBridge
 
@@ -209,6 +216,9 @@ def main(argv=None) -> int:
     mode.add_argument("--real", action="store_true", help="use the configured chat provider")
     mode.add_argument("--standalone", action="store_true", help="run without a chat server")
     mode.add_argument("--playground", action="store_true", help="open the offline 3D animation workbench")
+    bot_mode = parser.add_mutually_exclusive_group()
+    bot_mode.add_argument("--no-bot", action="store_true", help="launch the desktop without messaging platforms")
+    bot_mode.add_argument("--start-configured-bot", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--avatar", default=os.environ.get("ANGELA_AVATAR_PATH"), help="Angela PMX, private VRM 1.0 or GLB file")
     parser.add_argument("--action", metavar="BASE_ID", help="initial standalone base pose from the motion library")
     parser.add_argument("--emotion", choices=AVATAR_EMOTIONS,
@@ -225,7 +235,7 @@ def main(argv=None) -> int:
     parser.add_argument("--experimental-microphone", action="store_true",
                         help="offer experimental microphone input for this session (press the mic to listen)")
     parser.add_argument("--quit-after", type=int, metavar="FRAMES", help="exit after this many Godot frames")
-    parser.epilog = ("Source checkout options: --bot runs the configured messaging platforms. "
+    parser.epilog = ("Source checkout options: ./start also starts enabled messaging platforms; --bot runs only platforms. "
                      "--setup-only installs and exits. "
                      "--no-models skips media; --no-vision-models skips vision setup; --vision-only prepares vision only. --offline only uses local setup files.")
     options = parser.parse_args(argv)

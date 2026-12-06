@@ -30,7 +30,7 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 
 ## 聊天平台
 
-在 `config.toml` 啟用平台及填寫允許名單，在 `.env` 填入憑證。Aevnema 移植的 14 個平台共用 Angela 的對話核心。
+在 `config.toml` 啟用平台及填寫允許名單，在 `.env` 填入憑證。Aevnema 移植的 14 個平台共用 Angela 的對話核心。一般 `./start` 會同時啟動桌寵與已啟用的平台，關閉桌寵時會一併停止由它啟動的 Bot。只開桌寵用 `./start --no-bot`，只開 Bot 用 `./start --bot`。
 
 ```bash
 ./start --bot --check
