@@ -168,8 +168,6 @@ class DesktopSession:
             provider = mock_behavior_decision
         self.autonomy = DesktopAutonomy(home / "state.sqlite", self.bus, self.voice,
                                         provider=provider, psychology=self.chat.relationship_revision, mind=self.mind)
-        if self.mind:
-            self.mind.attach_vision(self.autonomy.screen)
         self.autonomy.screen.motion_surface = self.motion_surface
         self.autonomy.screen.defer_model = self.voice.prioritizes_conversation
         from services.core.chatbot.persona import load_persona, use_persona
@@ -235,7 +233,6 @@ class DesktopSession:
                 if self.autonomy:
                     if self.mind.renderer is self.autonomy:
                         self.mind.renderer = None
-                    self.mind.detach_vision(self.autonomy.screen)
             cleanup.push_async_callback(asyncio.to_thread, self.gateway.close)
             if self._tool_worker:
                 worker = self._tool_worker

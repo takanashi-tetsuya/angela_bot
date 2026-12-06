@@ -382,55 +382,48 @@ def _board_recollection(alias, context, cited, text):
 
 
 class LocalThoughtModel:
-    """Use the private local socket. An attached screen session may lend its model, never its images."""
-    def __init__(self):
-        self.screen = None
+    """Use the configured local text backend, never the screen model."""
+    def __init__(self, model=None):
+        from .local_text import LocalThoughtText
+        self.model = model if model is not None else LocalThoughtText()
 
     async def __call__(self, data):
-        from services.perception.vision import LocalQwenVision
+        model = self.model
+        if data.get("feature_question"):
+            return await _choose_feature(model, data)
+        # The board is an optional capability. Its automatic seed is not an ongoing topic.
+        sources = data["sources"]
+        if any(row["evidence_type"] in {"user_report", "observed_event", "live_observation", "authored_note"}
+               for row in sources) and not any(row["evidence_type"] in {"user_edit_receipt", "angela_edit_receipt"}
+                   or _BOARD_SUBJECT.search(row["text"]) for row in sources
+                   if row["evidence_type"] != "initial_configuration"):
+            omitted = {row["id"] for row in sources if row["evidence_type"] == "initial_configuration"}
+            data = {k: v for k, v in data.items() if k != "board"}
+            data["sources"] = [dict(row, links=[ref for ref in row.get("links", []) if ref not in omitted])
+                               for row in sources if row["id"] not in omitted]
+            data["recent_inputs"] = [ref for ref in data["recent_inputs"] if ref not in omitted]
+        instructions = INSTRUCTIONS + (BOARD_INSTRUCTIONS if "board" in data else "")
+        # Put newly delivered words last so an older reflection or capability list cannot
+        # bury the user's latest contribution. Keep each piece of evidence in the prompt once.
+        recent = {ref: i for i, ref in enumerate(data["recent_inputs"])}
+        sources = sorted(data["sources"], key=lambda row: recent.get(row["id"], -1))
+        data = {**{k: v for k, v in data.items() if k != "sources"}, "sources": sources}
+        messages = [{"role": "system", "content": instructions},
+                    {"role": "user", "content": json.dumps(data, ensure_ascii=False)}]
+        schema = _decision_schema(data)
+        result = schema.model_validate(await model.complete_local_text(messages, schema, 512))
+        note = result.note
+        if note is None:
+            return ThoughtDraft(revisit_after=result.revisit_after)
+        if not set(note.links) <= {row["id"] for row in data["sources"]} or (note.experiment and "board" not in data):
+            raise ValueError("Decision refers to evidence outside this prompt")
+        from services.core.chatbot.reply_language import looks_like_japanese
+        if not looks_like_japanese(note.text):
+            raise ValueError("Expected a Japanese character note")
+        return ThoughtDraft(note=NoteDraft.model_validate(note.model_dump(exclude={"experiment", "board_receipt"})),
+                            intent=note.experiment, board_receipt=note.board_receipt,
+                            revisit_after=result.revisit_after)
 
-        model = getattr(self.screen, "vision", None)
-        borrowed = getattr(self.screen, "state", None) == "active" and hasattr(model, "complete_local_text")
-        if not borrowed:
-            model = LocalQwenVision(text_only=True)
-        try:
-            if data.get("feature_question"):
-                return await _choose_feature(model, data)
-            # The board is an optional capability. Its automatic seed is not an ongoing topic.
-            sources = data["sources"]
-            if any(row["evidence_type"] in {"user_report", "observed_event", "live_observation", "authored_note"}
-                   for row in sources) and not any(row["evidence_type"] in {"user_edit_receipt", "angela_edit_receipt"}
-                       or _BOARD_SUBJECT.search(row["text"]) for row in sources
-                       if row["evidence_type"] != "initial_configuration"):
-                omitted = {row["id"] for row in sources if row["evidence_type"] == "initial_configuration"}
-                data = {k: v for k, v in data.items() if k != "board"}
-                data["sources"] = [dict(row, links=[ref for ref in row.get("links", []) if ref not in omitted])
-                                   for row in sources if row["id"] not in omitted]
-                data["recent_inputs"] = [ref for ref in data["recent_inputs"] if ref not in omitted]
-            instructions = INSTRUCTIONS + (BOARD_INSTRUCTIONS if "board" in data else "")
-            # Put newly delivered words last so an older reflection or capability list cannot
-            # bury the user's latest contribution. Keep each piece of evidence in the prompt once.
-            recent = {ref: i for i, ref in enumerate(data["recent_inputs"])}
-            sources = sorted(data["sources"], key=lambda row: recent.get(row["id"], -1))
-            data = {**{k: v for k, v in data.items() if k != "sources"}, "sources": sources}
-            messages = [{"role": "system", "content": instructions},
-                        {"role": "user", "content": json.dumps(data, ensure_ascii=False)}]
-            schema = _decision_schema(data)
-            result = schema.model_validate(await model.complete_local_text(messages, schema, 512))
-            note = result.note
-            if note is None:
-                return ThoughtDraft(revisit_after=result.revisit_after)
-            if not set(note.links) <= {row["id"] for row in data["sources"]} or (note.experiment and "board" not in data):
-                raise ValueError("Decision refers to evidence outside this prompt")
-            from services.core.chatbot.reply_language import looks_like_japanese
-            if not looks_like_japanese(note.text):
-                raise ValueError("Expected a Japanese character note")
-            return ThoughtDraft(note=NoteDraft.model_validate(note.model_dump(exclude={"experiment", "board_receipt"})),
-                                intent=note.experiment, board_receipt=note.board_receipt,
-                                revisit_after=result.revisit_after)
-        finally:
-            if not borrowed:
-                await model.close()
 
 
 async def quiet_mock_thought(_data):

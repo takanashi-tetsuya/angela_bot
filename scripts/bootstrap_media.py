@@ -189,7 +189,7 @@ def whisper_cli(cache: Path) -> None:
     partial.replace(target)
 
 
-def prepare() -> None:
+def prepare(*, vision_enabled=True, audio_enabled=True) -> None:
     from dotenv import dotenv_values
     from services.core.chatbot.settings import dotenv_paths
     from services.voice.stellar import load_voice
@@ -209,7 +209,11 @@ def prepare() -> None:
         fcntl.flock(lock, fcntl.LOCK_EX)
         arch = platform.machine()
         vision = home / "data/models/qwen3-vl"
-        os.environ["ANGELA_VISION_SERVER"] = str(vision_server(cache, vision, arch))
+        if vision_enabled:
+            os.environ["ANGELA_VISION_SERVER"] = str(vision_server(cache, vision, arch))
+            weights("Qwen/Qwen3-VL-4B-Instruct-GGUF", VISION_REVISION, VISION_FILES, vision)
+        if not audio_enabled:
+            return
         whisper_cli(cache)
 
         backend = option("backend", "ANGELA_TTS_BACKEND", "")
@@ -218,7 +222,6 @@ def prepare() -> None:
             os.environ["ANGELA_TTS_BACKEND"] = backend
         if backend.startswith("qwen") and backend != "qwen-custom":
             qwen_tts(arch)
-        weights("Qwen/Qwen3-VL-4B-Instruct-GGUF", VISION_REVISION, VISION_FILES, vision)
         if not os.getenv("ANGELA_WHISPER_MODEL"):
             weights("ggerganov/whisper.cpp", WHISPER_REVISION, WHISPER_FILES, home / "data/models/whisper")
 
@@ -226,10 +229,13 @@ def prepare() -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument("--setup-only", action="store_true")
-    parser.add_argument("--no-models", action="store_true")
+    media = parser.add_mutually_exclusive_group()
+    media.add_argument("--no-models", action="store_true")
+    media.add_argument("--no-vision-models", action="store_true")
+    media.add_argument("--vision-only", action="store_true")
     options, args = parser.parse_known_args()
     if not options.no_models:
-        prepare()
+        prepare(vision_enabled=not options.no_vision_models, audio_enabled=not options.vision_only)
     if options.setup_only:
         return 0
     from apps.desktop.launcher import main as launch

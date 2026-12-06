@@ -82,14 +82,6 @@ class MindRuntime:
             raise
         return True
 
-    def attach_vision(self, screen):
-        if isinstance(self.provider, LocalThoughtModel):
-            self.provider.screen = screen
-
-    def detach_vision(self, screen):
-        if isinstance(self.provider, LocalThoughtModel) and self.provider.screen is screen:
-            self.provider.screen = None
-
     def wake(self):
         self._changed.set()
 

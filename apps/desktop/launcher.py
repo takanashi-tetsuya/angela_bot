@@ -227,7 +227,7 @@ def main(argv=None) -> int:
     parser.add_argument("--quit-after", type=int, metavar="FRAMES", help="exit after this many Godot frames")
     parser.epilog = ("Source checkout options: --bot runs the configured messaging platforms. "
                      "--setup-only installs and exits. "
-                     "--no-models skips the media installation. --offline only uses local setup files.")
+                     "--no-models skips media; --no-vision-models skips vision setup; --vision-only prepares vision only. --offline only uses local setup files.")
     options = parser.parse_args(argv)
     if not 0 <= options.port <= 65535:
         parser.error("--port must be in 0..65535")
