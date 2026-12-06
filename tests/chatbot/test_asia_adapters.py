@@ -390,7 +390,7 @@ class QQAdapterTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch.dict(os.environ, {"QQ_APP_ID": "test-app", "QQ_CLIENT_SECRET": "test-secret"}, clear=True),
-            patch.object(qq_module, "load_dotenv"),
+            patch.object(qq_module, "load_environment"),
             patch.object(qq_module, "QQApiClient", return_value=api),
             patch.object(qq_module, "QQWebSocket", side_effect=make_socket),
             self.assertLogs(qq_module.logger, level="INFO") as logs,

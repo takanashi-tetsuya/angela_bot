@@ -79,7 +79,7 @@ async def synthesize_segment(text: str, *, japanese: bool, emotion: str = "neutr
     language = _language(text, japanese)
     if backend == "stellar":
         from packages.protocol.contracts.voice import SpeechRequest, VoiceAssetError
-        from services.core.plugin_manager import load_voice
+        from services.voice.stellar import load_voice
         try:
             plugin = voice_plugin or load_voice()
             return await plugin.synthesize(SpeechRequest(text, language, emotion, intensity))

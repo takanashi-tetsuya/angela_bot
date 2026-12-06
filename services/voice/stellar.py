@@ -1,7 +1,17 @@
-"""Compatibility entry point for the Stellar speech plugin."""
-from packages.plugins.voice import EMOTIONS, generation_style
+"""Construction and synthesis for the local Stellar speech plugin."""
+from pathlib import Path
+
+from packages.plugins.voice import EMOTIONS, StellarVoice, generation_style
+from packages.protocol.contracts.paths import application_home
 from packages.protocol.contracts.voice import SpeechRequest
-from services.core.plugin_manager import load_voice
+from services.voice.settings import option
+
+
+def load_voice() -> StellarVoice:
+    from services.voice import run_local
+
+    directory = option("stellar_model_dir", "ANGELA_STELLAR_MODEL_DIR", "local_assets/voice/stellar")
+    return StellarVoice((application_home() / Path(directory).expanduser()).resolve(), run_process=run_local)
 
 
 def model_dir():

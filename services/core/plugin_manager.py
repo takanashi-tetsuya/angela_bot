@@ -1,21 +1,18 @@
 """Bind local plugins to the application data and model transport."""
 from pathlib import Path
-from typing import TYPE_CHECKING
-
 from packages.protocol.contracts.memory import MemoryPlugin
-
-if TYPE_CHECKING:
-    from packages.plugins.voice import StellarVoice
 
 
 def load_memory(project_root: Path, *, character_profile: Path | None = None) -> MemoryPlugin:
-    if character_profile is not None:
-        from packages.plugins.memory.character_library import character_memory
+    import os
 
-        return character_memory(project_root, character_profile)
-    from packages.plugins.memory import create_memory_backend
+    from packages.plugins.memory.mem0_backend import Mem0Backend
+    from services.core.chatbot.deployment import read_deployment
 
-    return create_memory_backend(project_root)
+    deployment = read_deployment(project_root)
+    directory = project_root / os.getenv("AEVNEMA_DIALOG_DIR", "data/sennmem-dialog")
+    return Mem0Backend(directory, os.getenv("AEVNEMA_DIALOG_TIMEZONE", "Asia/Tokyo"),
+                       profile=character_profile, embedding=deployment.embedding, libraries=deployment.libraries)
 
 
 def load_psychology(chat_engine, state_path: Path):
@@ -58,14 +55,3 @@ def forget_inactive_relationship(path: Path, identity, source_id: str, *, known_
     if path.is_file():
         with closing(RoleStateStore(path)) as store:
             store.forget_source(identity, source_id, known_source=known_source)
-
-
-def load_voice() -> "StellarVoice":
-    """Discover the local voice pack. Weights are opened only for synthesis."""
-    from packages.plugins.voice import StellarVoice
-    from packages.protocol.contracts.paths import application_home
-    from services.voice import run_local
-    from services.voice.settings import option
-
-    directory = option("stellar_model_dir", "ANGELA_STELLAR_MODEL_DIR", "local_assets/voice/stellar")
-    return StellarVoice((application_home() / Path(directory).expanduser()).resolve(), run_process=run_local)

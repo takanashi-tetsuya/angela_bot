@@ -53,7 +53,7 @@ def _custom_key(text):
 
 def _stellar_key(text, plugin):
     from packages.protocol.contracts.voice import SpeechRequest
-    from services.core.plugin_manager import load_voice
+    from services.voice.stellar import load_voice
 
     return ("stellar", text, (plugin or load_voice()).cache_identity(SpeechRequest(text)))
 

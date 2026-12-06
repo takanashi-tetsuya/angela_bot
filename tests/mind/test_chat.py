@@ -130,8 +130,7 @@ def test_delivered_handoff_recovers_without_resend_and_forgetting_removes_deriva
         def make_runtime(life):
             model = SimpleNamespace(generate_response=AsyncMock(return_value=GenerationText(
                 "覚えておくわ。", finish_reason="stop")))
-            return AdapterRuntime(memory=memory, journal=None, ingestion_worker=None, growth_worker=None,
-                                  model_settings_store=None, vision_engine=None, event_deduplicator=None,
+            return AdapterRuntime(memory=memory, journal=None, model_settings_store=None, vision_engine=None, event_deduplicator=None,
                                   semaphore=asyncio.Semaphore(1),
                                   coordinator=ConversationCoordinator(sessions=ConversationSessionBuffer(),
                                       chat_engine=model, memory_system=memory, system_prompt_factory=lambda _: ""),
@@ -330,8 +329,7 @@ def test_pending_delivered_exchange_forgotten_in_legacy_cannot_restore_session_o
         legacy = MindRuntime(active_home, mode="legacy")
         await legacy.start(background=False)
         try:
-            rt = AdapterRuntime(memory=memory, journal=None, ingestion_worker=None, growth_worker=None,
-                                model_settings_store=None, vision_engine=None, event_deduplicator=None,
+            rt = AdapterRuntime(memory=memory, journal=None, model_settings_store=None, vision_engine=None, event_deduplicator=None,
                                 coordinator=SimpleNamespace(sessions=sessions), semaphore=asyncio.Semaphore(1),
                                 delivery_ledger=ledger, character_life=CharacterLife(legacy))
             await rt.command_reply(OWNER, "/forget_episode " + source, conversation_key=SESSION)

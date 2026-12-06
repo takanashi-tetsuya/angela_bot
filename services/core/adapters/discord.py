@@ -5,12 +5,11 @@ import os
 import re
 from typing import Any
 
-from dotenv import load_dotenv
+from services.core.chatbot.settings import load_environment
 
 from services.core.chatbot.adapter_support import (
     AdapterRuntime,
     DebouncedDispatcher,
-    PROJECT_ROOT,
     require_access_policy,
     split_message,
     whitelist_values,
@@ -270,7 +269,8 @@ class DiscordAdapter(_DiscordClient):  # type: ignore[misc]
 async def start_discord_adapter(runtime: AdapterRuntime | None = None) -> None:
     """Start a Discord Gateway client until it is cancelled or disconnected."""
 
-    load_dotenv(PROJECT_ROOT / ".env")
+    if runtime is None:
+        load_environment()
     if not _DISCORD_AVAILABLE:
         raise RuntimeError(
             "Discord adapter requires discord.py; install discord.py>=2.7,<3"

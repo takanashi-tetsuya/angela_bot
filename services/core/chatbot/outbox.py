@@ -21,6 +21,7 @@ from services.core.chatbot.trace.live import emit
 from services.core.chatbot.utils.logger import setup_logger
 from packages.protocol.contracts.delivery import exchange_turn_id
 from packages.protocol.contracts.identity import PlatformIdentity
+from packages.protocol.contracts.memory import SOURCE_LEDGER_BACKENDS, uses_source_ledger
 
 logger = setup_logger(__name__)
 SendText = Callable[[str], Awaitable[None]]
@@ -94,7 +95,6 @@ class DeliveryOutbox:
     coordinator: Any
     journal: Any
     memory: Any
-    has_legacy_workers: bool = False
     character_life: CharacterLife | None = None
     _session_deliveries: set[str] = field(default_factory=set, init=False)
 
@@ -115,7 +115,7 @@ class DeliveryOutbox:
             payload["role_state_proposal"] = proposal
             payload["role_state_user_text"] = source_user_text
         backend = getattr(self.memory, "backend_name", "sennmem")
-        if backend == "sennmem-dialog":
+        if uses_source_ledger(self.memory):
             payload["memory_backend"] = backend
             storage_identity = getattr(self.memory, "storage_identity", None)
             if not storage_identity:
@@ -148,7 +148,7 @@ class DeliveryOutbox:
         session = payload["conversation_key"]
         erased = getattr(self.memory, "source_was_forgotten", None)
         if (private_desktop(identity, session) and erased is not None
-                and payload.get("memory_backend") == "sennmem-dialog"):
+                and payload.get("memory_backend") in SOURCE_LEDGER_BACKENDS):
             if payload.get("memory_store_identity") != getattr(self.memory, "storage_identity", None):
                 raise RuntimeError("Pending desktop chat belongs to a different source store")
             return erased(identity, session, exchange_turn_id(delivery_id, "user"))
@@ -169,6 +169,15 @@ class DeliveryOutbox:
         if row["state"] != "delivered":
             raise ValueError("only confirmed delivery may commit conversation state")
         payload = json.loads(row["payload"])
+        backend = getattr(self.memory, "backend_name", "sennmem")
+        target_backend = payload.get("memory_backend", "sennmem")
+        has_source = target_backend in SOURCE_LEDGER_BACKENDS
+        if payload["commit"]:
+            if not has_source and target_backend != "sennmem":
+                raise ValueError("delivery names an unknown memory backend")
+            if has_source and (not uses_source_ledger(self.memory) or not payload.get("memory_store_identity")
+                               or payload["memory_store_identity"] != getattr(self.memory, "storage_identity", None)):
+                raise RuntimeError(f"pending {target_backend} delivery requires its original source ledger")
         erased = payload["commit"] and self._exchange_was_forgotten(payload, delivery_id)
         if payload["commit"] and not erased:
             # Delivery is already confirmed. Keep the actual exchange visible
@@ -185,30 +194,18 @@ class DeliveryOutbox:
                 store.commit(proposal, identity=PlatformIdentity(**payload["identity"]),
                     user_text=payload["role_state_user_text"], reply_text=payload["reply_text"],
                     delivery_id=row["id"])
-            backend = getattr(self.memory, "backend_name", "sennmem")
-            target_backend = payload.get("memory_backend", "sennmem")
-            if target_backend not in {"sennmem", "sennmem-dialog"}:
-                raise ValueError("delivery names an unknown memory backend")
-            if target_backend == "sennmem-dialog" and backend != target_backend:
-                raise RuntimeError(f"pending {target_backend} delivery requires its original memory backend")
-            if target_backend == "sennmem-dialog":
-                expected_store = payload.get("memory_store_identity")
-                if not expected_store or expected_store != getattr(self.memory, "storage_identity", None):
-                    raise RuntimeError(f"pending {target_backend} delivery requires its original memory store")
-            if self.has_legacy_workers:
-                raise RuntimeError("durable delivery supports journal/session commits only")
             if self.journal is not None:
                 write_exchange(self.journal.root, row["id"], payload)
             commit_exchange = getattr(self.memory, "commit_delivered_exchange", None)
             user_text = payload.get("memory_user_text", payload["user_text"])
-            if commit_exchange is not None and target_backend == backend and user_text:
+            if commit_exchange is not None and (has_source or target_backend == backend) and user_text:
                 await commit_exchange(
                     PlatformIdentity(**payload["identity"]),
                     user_text, payload["reply_text"],
                     delivery_id=row["id"], session_id=payload["conversation_key"],
-                    **({"recorded_at": payload["memory_recorded_at"]} if backend == "sennmem-dialog" else {}),
+                    **({"recorded_at": payload["memory_recorded_at"]} if has_source else {}),
                     **({"clarification_of": payload["dialog_clarification_of"]}
-                       if backend == "sennmem-dialog" and payload.get("dialog_clarification_of") else {}),
+                       if has_source and payload.get("dialog_clarification_of") else {}),
                 )
         if row["answer_status"] == "pending":
             record = self._answer_receipts.get(row["id"])
@@ -236,7 +233,7 @@ class DeliveryOutbox:
             try:
                 payload = json.loads(row["payload"])
                 if (payload.get("commit") and payload.get("memory_user_text")
-                        and payload.get("memory_backend") == "sennmem-dialog"
+                        and payload.get("memory_backend") in SOURCE_LEDGER_BACKENDS
                         and payload.get("mind_handoff_mode") == life.mode):
                     life.project(self.memory, PlatformIdentity(**payload["identity"]), payload["conversation_key"],
                                  row["id"], payload.get("memory_store_identity"))

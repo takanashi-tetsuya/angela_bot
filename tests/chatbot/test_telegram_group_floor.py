@@ -105,8 +105,7 @@ async def chat(monkeypatch,tmp_path):
     coordinator = ConversationCoordinator(chat_engine=engine, fast_chat_engine=engine, memory_system=memory,
         system_prompt_factory=lambda context: context,sessions=ConversationSessionBuffer(),journal=journal)
     ledger = PersistentEventDeduplicator(tmp_path/"events.sqlite")
-    runtime = AdapterRuntime(memory=memory,journal=journal,ingestion_worker=None,growth_worker=None,
-        model_settings_store=UserModelSettingsStore(tmp_path/"settings"),coordinator=coordinator,vision_engine=engine,
+    runtime = AdapterRuntime(memory=memory,journal=journal,model_settings_store=UserModelSettingsStore(tmp_path/"settings"),coordinator=coordinator,vision_engine=engine,
         semaphore=asyncio.Semaphore(2),event_deduplicator=ledger)
     fixture = Chat(runtime,engine)
     try:

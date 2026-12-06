@@ -4,8 +4,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from dotenv import load_dotenv
-
 from packages.protocol.contracts.paths import application_home
 
 PACKAGE_ROOT = Path(__file__).resolve().parent
@@ -26,8 +24,43 @@ def dotenv_paths():
 
 def load_environment() -> None:
     """Explicit environment values take precedence over the two local files."""
-    for path in dotenv_paths():
-        load_dotenv(path)
+    from dotenv import load_dotenv
+
+    from .deployment import read_deployment
+
+    if not (PROJECT_ROOT / "config.toml").is_file():
+        for path in dotenv_paths():
+            load_dotenv(path)
+        return
+    deployment = read_deployment(PROJECT_ROOT)
+    load_dotenv(PROJECT_ROOT / ".env", interpolate=False)
+    for key, value in deployment.environment:
+        if value.startswith("$"):
+            os.environ.setdefault(key, os.getenv(value[1:], ""))
+        else:
+            os.environ[key] = value
+
+
+def has_chat_configuration() -> bool:
+    from dotenv import dotenv_values
+    from .deployment import read_deployment
+
+    deployment = read_deployment(PROJECT_ROOT)
+    if deployment.model_mode != "auto":
+        return deployment.model_mode == "configured"
+    if deployment.model_profile:
+        return True
+
+    configuration = {}
+    paths = ((PROJECT_ROOT / ".env",) if (PROJECT_ROOT / "config.toml").is_file()
+             else tuple(reversed(list(dotenv_paths()))))
+    for path in paths:
+        if path.is_file():
+            configuration.update((key, value) for key, value in dotenv_values(path).items() if value is not None)
+    return any(
+        (os.environ.get(name, configuration.get(name)) or "").strip()
+        for name in ("MODEL_CONFIG_PATH", "OPENAI_API_KEY", "SILICONFLOW_API_KEY", "AEVNEMA_CREDENTIAL_CONFIG")
+    )
 
 
 def resource_path(value: str | Path, *, home: Path = PROJECT_ROOT) -> Path:

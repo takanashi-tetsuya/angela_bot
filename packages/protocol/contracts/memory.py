@@ -10,6 +10,13 @@ from typing import Any, Protocol, runtime_checkable
 from .identity import PlatformIdentity
 
 
+SOURCE_LEDGER_BACKENDS = frozenset({"mem0", "sennmem-dialog"})
+
+
+def uses_source_ledger(memory) -> bool:
+    return getattr(memory, "backend_name", None) in SOURCE_LEDGER_BACKENDS
+
+
 _VIEWING_ZH = re.compile(
     r"(?:(?:你|妳)?(?:还|還)?(?:记得|記得|记不记得|記不記得))?"
     r"(?:(?:我(?:今天|今日|昨天|昨日|前天)?|(?:今天|今日|昨天|昨日|前天)我)"

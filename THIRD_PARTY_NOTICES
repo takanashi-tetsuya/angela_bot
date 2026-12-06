@@ -13,6 +13,9 @@ has its own provenance in packages/plugins/memory/schemas/tei_p5/PROVENANCE.json
 The TEI import pipeline incorporates bounded streaming design from RootMem.
 Its original AGPL-3.0 license is retained in licenses/RootMem-AGPL-3.0.txt.
 
+Mem0 OSS 2.2.1 is vendored under third_party/mem0 under Apache-2.0.
+See third_party/mem0/LICENSE and third_party/mem0/PROVENANCE.md.
+
 The desktop client runs in a separately installed Godot Engine (MIT).
 https://godotengine.org/license/
 

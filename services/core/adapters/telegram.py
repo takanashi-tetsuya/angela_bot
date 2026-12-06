@@ -13,7 +13,7 @@ import re
 from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING
 
-from dotenv import load_dotenv
+from services.core.chatbot.settings import load_environment
 from telegram import Update
 from telegram.ext import (
     ApplicationBuilder,
@@ -42,6 +42,7 @@ from services.core.chatbot.llm.user_settings import (
     UserModelSettingsStore,
 )
 from packages.protocol.contracts.identity import PlatformIdentity
+from packages.protocol.contracts.memory import SOURCE_LEDGER_BACKENDS, uses_source_ledger
 from services.core.chatbot.settings import PROJECT_ROOT
 from services.core.chatbot.utils.logger import setup_logger
 
@@ -294,7 +295,7 @@ def _confirmed_dialog_source(runtime, room, event):
     payload = json.loads(row["payload"])
     identity = payload["identity"]
     if (not payload["commit"] or identity["platform"] != "telegram" or identity["platform_user_id"] != str(room.user_id)
-            or payload["conversation_key"] != room.session or payload.get("memory_backend") != "sennmem-dialog"
+            or payload["conversation_key"] != room.session or payload.get("memory_backend") not in SOURCE_LEDGER_BACKENDS
             or payload.get("memory_store_identity") != runtime.memory.storage_identity
             or not payload.get("memory_user_text") or is_known_failure_notice(payload["reply_text"])):
         return False
@@ -735,7 +736,8 @@ async def _handle_admitted_message(update, context, *, floor=None, focus_turn=No
 
 
 async def start_telegram_adapter(runtime: AdapterRuntime | None = None) -> None:
-    load_dotenv(PROJECT_ROOT / ".env")
+    if runtime is None:
+        load_environment()
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     if not token:
         raise ValueError("TELEGRAM_BOT_TOKEN is not configured")
@@ -759,8 +761,6 @@ async def start_telegram_adapter(runtime: AdapterRuntime | None = None) -> None:
         {
             "coordinator": active_runtime.coordinator,
             "memory_system": active_runtime.memory,
-            "ingestion_worker": active_runtime.ingestion_worker,
-            "growth_worker": active_runtime.growth_worker,
             "vision_engine": active_runtime.vision_engine,
             "model_settings_store": active_runtime.model_settings_store,
             "chat_semaphore": active_runtime.semaphore,
@@ -779,11 +779,9 @@ async def start_telegram_adapter(runtime: AdapterRuntime | None = None) -> None:
     try:
         checkins = Checkins(PROJECT_ROOT / os.getenv("AEVNEMA_CHECKIN_DB", "data/telegram-checkins.sqlite"),
                             timezone=os.getenv("AEVNEMA_CHECKIN_TIMEZONE", "Asia/Tokyo"),
-                            dialog_backend=(active_runtime.memory if getattr(active_runtime.memory, "backend_name", None)
-                                            == "sennmem-dialog" else None),
+                            dialog_backend=active_runtime.memory if uses_source_ledger(active_runtime.memory) else None,
                             delivered_source_for=(lambda room,event: _confirmed_dialog_source(active_runtime, room, event))
-                            if (getattr(active_runtime.memory, "backend_name", None) == "sennmem-dialog"
-                                and active_runtime.delivery_ledger is not None) else None,
+                            if uses_source_ledger(active_runtime.memory) and active_runtime.delivery_ledger is not None else None,
                             role_state_for=lambda room: private_checkin_role_state(active_runtime, room))
         application.bot_data["checkins"] = checkins
         if group_mode == "attention":

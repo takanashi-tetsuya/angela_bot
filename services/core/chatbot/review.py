@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 import hashlib
 from time import perf_counter
 from dataclasses import dataclass
+from packages.protocol.contracts.memory import SOURCE_LEDGER_BACKENDS, uses_source_ledger
 
 from services.core.chatbot import evidence
 from services.core.chatbot.answer_consolidator import (ConsolidationDecision, derive_evidence_bridge_candidate,
@@ -41,8 +42,7 @@ def ground_draft(host: ConversationCoordinator, turn: RecalledTurn, writer: Writ
     web_evidence, mentioned_evidence = turn.request.web, writer.mentioned
     cached_recall = writer.cached
     sourced_draft = None
-    if (getattr(host.memory_system, "backend_name", None) == "sennmem-dialog"
-            or memory.raw_result.get("backend") == "sennmem-dialog"):
+    if uses_source_ledger(host.memory_system) or memory.raw_result.get("backend") in SOURCE_LEDGER_BACKENDS:
         # These providers learn from the original human turn. Literal reply
         # text, including tagged content, belongs to the conversation.
         reply = str(raw_reply)

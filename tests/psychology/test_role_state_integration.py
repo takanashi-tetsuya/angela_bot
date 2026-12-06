@@ -64,8 +64,7 @@ def make_runtime(path, *, ledger=True, memory=None, persona=PERSONA):
         system_prompt_factory=lambda context: "Writer persona " + persona + context,
         persona_prompt_factory=lambda: persona, sessions=ConversationSessionBuffer(),
         journal=journal, social_reasoner=planner, role_state_store=store)
-    runtime = AdapterRuntime(memory=memory, journal=journal, ingestion_worker=None,
-        growth_worker=None, model_settings_store=UserModelSettingsStore(path / "settings.json"),
+    runtime = AdapterRuntime(memory=memory, journal=journal, model_settings_store=UserModelSettingsStore(path / "settings.json"),
         coordinator=coordinator, vision_engine=writer, semaphore=asyncio.Semaphore(2),
         event_deduplicator=PersistentEventDeduplicator(path / "events.sqlite"),
         delivery_ledger=DeliveryLedger(path / "delivery.sqlite") if ledger else None)

@@ -5,12 +5,11 @@ import os
 import re
 from typing import Any
 
-from dotenv import load_dotenv
+from services.core.chatbot.settings import load_environment
 
 from services.core.chatbot.adapter_support import (
     AdapterRuntime,
     DebouncedDispatcher,
-    PROJECT_ROOT,
     require_access_policy,
     split_message,
     whitelist_values,
@@ -383,7 +382,8 @@ def _teams_app_options() -> dict[str, Any]:
 async def start_teams_adapter(runtime: AdapterRuntime | None = None) -> None:
     """Start the official Teams SDK's authenticated ``/api/messages`` server."""
 
-    load_dotenv(PROJECT_ROOT / ".env")
+    if runtime is None:
+        load_environment()
     if not _TEAMS_AVAILABLE:
         raise RuntimeError(
             "Teams adapter requires Microsoft's Teams SDK; "

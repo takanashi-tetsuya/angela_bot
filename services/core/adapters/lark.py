@@ -4,12 +4,11 @@ import asyncio
 import os
 from typing import Any
 
-from dotenv import load_dotenv
+from services.core.chatbot.settings import load_environment
 
 from services.core.chatbot.adapter_support import (
     AdapterRuntime,
     DebouncedDispatcher,
-    PROJECT_ROOT,
     require_access_policy,
     split_message,
     whitelist_values,
@@ -140,7 +139,8 @@ async def start_lark_adapter(runtime: AdapterRuntime | None = None) -> None:
 
     if not _LARK_AVAILABLE:
         raise RuntimeError("请先安装官方依赖：pip install lark-channel-sdk")
-    load_dotenv(PROJECT_ROOT / ".env")
+    if runtime is None:
+        load_environment()
     app_id = os.getenv("LARK_APP_ID", "").strip()
     app_secret = os.getenv("LARK_APP_SECRET", "").strip()
     if not app_id or not app_secret:

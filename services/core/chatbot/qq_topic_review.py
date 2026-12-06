@@ -42,13 +42,16 @@ QQ_TOPIC_POLICY_ID = hashlib.sha256(json.dumps(
 
 
 class QQTopicReviewer:
-    def __init__(self, engine=None, *, timeout_seconds: float | None = None):
+    def __init__(self, engine=None, *, timeout_seconds: float | None = None, local_model=None):
         if timeout_seconds is not None and (
             isinstance(timeout_seconds, bool) or not math.isfinite(timeout_seconds) or timeout_seconds <= 0
         ):
             raise ValueError("QQ topic review needs a finite positive timeout")
-        self._engine = engine
-        self._timeout = timeout_seconds
+        if engine is not None and local_model is not None:
+            raise ValueError("Select one QQ review engine")
+        self._local = local_model is not None
+        self._engine = EngineFactory.local("chat_fast", model=local_model) if self._local else engine
+        self._timeout = (timeout_seconds or 60.0) if self._local else timeout_seconds
 
     async def allows(self, *, user_text: str, reply_text: str, history: list[dict[str, str]]) -> bool:
         if not isinstance(user_text, str) or not isinstance(reply_text, str) or not reply_text.strip():
@@ -75,7 +78,7 @@ class QQTopicReviewer:
                 budget = self._timeout or 22.0
                 self._engine = streaming_route(configs, total_timeout=budget, first_output_timeout=budget,
                                                idle_timeout=budget, max_output_bytes=8192)
-            if getattr(self._engine, "progress_streaming", False) is not True:
+            if not self._local and getattr(self._engine, "progress_streaming", False) is not True:
                 return False
             async with asyncio.timeout(self._timeout or 22.0) as deadline:
                 raw = await self._engine.generate_response(

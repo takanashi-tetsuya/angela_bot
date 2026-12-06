@@ -6,12 +6,11 @@ from contextlib import AsyncExitStack
 import os
 from typing import Any
 
-from dotenv import load_dotenv
+from services.core.chatbot.settings import load_environment
 
 from services.core.chatbot.adapter_support import (
     AdapterRuntime,
     DebouncedDispatcher,
-    PROJECT_ROOT,
     require_access_policy,
     split_message,
     whitelist_values,
@@ -320,7 +319,8 @@ def build_qq_callbacks(
 async def start_qq_adapter(runtime: AdapterRuntime | None = None) -> None:
     if not _QQ_AVAILABLE:
         raise RuntimeError("请先安装官方依赖：pip install qqbot-agent-sdk")
-    load_dotenv(PROJECT_ROOT / ".env")
+    if runtime is None:
+        load_environment()
     app_id = os.getenv("QQ_APP_ID", "").strip()
     client_secret = os.getenv("QQ_CLIENT_SECRET", "").strip()
     if not app_id or not client_secret:

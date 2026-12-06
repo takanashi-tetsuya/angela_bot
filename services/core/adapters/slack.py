@@ -4,12 +4,11 @@ import os
 import re
 from typing import Any
 
-from dotenv import load_dotenv
+from services.core.chatbot.settings import load_environment
 
 from services.core.chatbot.adapter_support import (
     AdapterRuntime,
     DebouncedDispatcher,
-    PROJECT_ROOT,
     require_access_policy,
     split_message,
     whitelist_values,
@@ -253,7 +252,8 @@ class SlackAdapter:
 async def start_slack_adapter(runtime: AdapterRuntime | None = None) -> None:
     """Start Slack Bolt using its official asyncio Socket Mode handler."""
 
-    load_dotenv(PROJECT_ROOT / ".env")
+    if runtime is None:
+        load_environment()
     if not _SLACK_AVAILABLE:
         raise RuntimeError(
             "Slack adapter requires slack-bolt with aiohttp; "

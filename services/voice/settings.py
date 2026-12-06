@@ -6,9 +6,15 @@ from packages.protocol.contracts.paths import application_home
 
 
 def option(key: str, env_name: str, default: str) -> str:
+    from services.core.chatbot.deployment import read_deployment
+
+    home = application_home()
+    settings = dict(read_deployment(home).environment)
+    if env_name in settings:
+        return settings[env_name]
     if env_name in os.environ:
         return os.environ[env_name]
-    path = application_home() / "local_assets/voice/profile.toml"
+    path = home / "local_assets/voice/profile.toml"
     try:
         with path.open("rb") as stream:
             value = tomllib.load(stream).get(key, default)

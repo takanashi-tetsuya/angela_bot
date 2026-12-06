@@ -6,12 +6,11 @@ import os
 import time
 from typing import Any
 
-from dotenv import load_dotenv
+from services.core.chatbot.settings import load_environment
 
 from services.core.chatbot.adapter_support import (
     AdapterRuntime,
     DebouncedDispatcher,
-    PROJECT_ROOT,
     require_access_policy,
     split_message,
     whitelist_values,
@@ -237,7 +236,8 @@ async def _close_dingtalk_transport(client: Any, task: asyncio.Task[Any]) -> Non
 async def start_dingtalk_adapter(runtime: AdapterRuntime | None = None) -> None:
     if not _DINGTALK_AVAILABLE:
         raise RuntimeError("请先安装官方依赖：pip install dingtalk-stream")
-    load_dotenv(PROJECT_ROOT / ".env")
+    if runtime is None:
+        load_environment()
     client_id = os.getenv("DINGTALK_CLIENT_ID", "").strip()
     client_secret = os.getenv("DINGTALK_CLIENT_SECRET", "").strip()
     if not client_id or not client_secret:

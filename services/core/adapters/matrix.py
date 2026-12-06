@@ -5,12 +5,11 @@ import os
 import time
 from typing import Any
 
-from dotenv import load_dotenv
+from services.core.chatbot.settings import load_environment
 
 from services.core.chatbot.adapter_support import (
     AdapterRuntime,
     DebouncedDispatcher,
-    PROJECT_ROOT,
     require_access_policy,
     split_message,
     whitelist_values,
@@ -296,7 +295,8 @@ async def _authenticate_matrix_client(client: Any) -> None:
 async def start_matrix_adapter(runtime: AdapterRuntime | None = None) -> None:
     """Start the Matrix adapter and sync until cancelled."""
 
-    load_dotenv(PROJECT_ROOT / ".env")
+    if runtime is None:
+        load_environment()
     if not _NIO_AVAILABLE:
         raise RuntimeError("Matrix adapter requires matrix-nio>=0.26,<0.27")
     homeserver = os.getenv("MATRIX_HOMESERVER", "").strip()

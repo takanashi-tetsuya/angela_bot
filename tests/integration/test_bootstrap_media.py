@@ -4,6 +4,7 @@ import hashlib
 import pytest
 
 from scripts import bootstrap_media
+from services.perception import vision
 from services.voice import luna_emotion, qwen
 
 
@@ -38,3 +39,20 @@ def test_packaged_voice_works_without_private_assets(tmp_path, monkeypatch):
     assert not applied and mixed
     assert luna_emotion.read_vector(neutral) == luna_emotion.read_vector(qwen.trained_luna_speaker())
     assert luna_emotion.read_vector(happy) != luna_emotion.read_vector(neutral)
+
+
+def test_platform_can_discover_vision_prepared_by_desktop_bootstrap(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANGELA_HOME", str(tmp_path))
+    monkeypatch.delenv("ANGELA_VISION_SERVER", raising=False)
+    monkeypatch.setattr(vision.shutil, "which", lambda binary: None)
+    binary = tmp_path / f".cache/bootstrap/media/llama-{vision.LLAMA_VERSION}/llama-server"
+    binary.parent.mkdir(parents=True)
+    binary.touch(mode=0o700)
+    models = tmp_path / "data/models/qwen3-vl"
+    models.mkdir(parents=True)
+    for name in (vision.MODEL, vision.PROJECTOR):
+        (models / name).touch()
+
+    local = vision.LocalQwenVision()
+    assert local.binary == binary
+    assert local.installed

@@ -6,6 +6,7 @@ import asyncio
 from dataclasses import dataclass
 import re
 from time import perf_counter
+from packages.protocol.contracts.memory import uses_source_ledger
 
 from services.core.chatbot.call_options import accepts_keyword
 from services.core.chatbot.character_life import private_desktop
@@ -59,7 +60,7 @@ async def plan_reaction(host: ConversationCoordinator, turn: RecalledTurn) -> Ro
                 state_options["present_avatar"] = True
             if host.role_state_store is not None:
                 if (private_desktop(identity, turn.request.session_key)
-                        and getattr(host.memory_system, "backend_name", None) == "sennmem-dialog"
+                        and uses_source_ledger(host.memory_system)
                         and hasattr(host.memory_system, "has_withdrawn_sources")):
                     host.role_state_store.reconcile_legacy(identity, lambda:
                         host.memory_system.has_withdrawn_sources(identity, turn.request.session_key))

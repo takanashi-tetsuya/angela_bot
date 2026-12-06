@@ -2,7 +2,7 @@
 
 ## 對話與插件
 
-桌面、console 與聊天平台透過適配器將訊息交給既有的 `AdapterRuntime`。對話協調器使用平台身分與會話範圍呼叫記憶插件，根據獲准讀取的證據請心理插件規劃反應，再交給模型產生回覆。送達後的資料提交由原有送達流程管理。維護對話流程可從 [chat_service.py](../services/core/chatbot/chat_service.py) 開始，記憶、心理與桌面聲音插件的建立入口在 [plugin_manager.py](../services/core/plugin_manager.py)。
+桌面、console 與聊天平台透過適配器將訊息交給 `AdapterRuntime`。對話協調器以平台身分與會話範圍向 Mem0 召回記憶，根據獲准讀取的證據請心理插件規劃反應，再交給模型產生回覆。確認送達後，來源帳本保存使用者原話，Mem0 索引引用同一來源 ID。聊天核心透過記憶契約呼叫它。 [對話核心](../services/core/chatbot/chat_service.py) · [Mem0 適配器](../packages/plugins/memory/mem0_backend.py) · [集中配置](deployment.md)
 
 桌面使用 `desktop:local` 身分，在相同 `ANGELA_HOME` 下重新啟動可沿用同一本機使用者資料。預設桌面專用儲存目錄為 `data/desktop/`。各平台保有自己的身分範圍與送達帳本。
 

@@ -8,12 +8,11 @@ import hmac
 import os
 from typing import Any
 
-from dotenv import load_dotenv
+from services.core.chatbot.settings import load_environment
 
 from services.core.chatbot.adapter_support import (
     AdapterRuntime,
     DebouncedDispatcher,
-    PROJECT_ROOT,
     require_access_policy,
     split_message,
     whitelist_values,
@@ -275,7 +274,8 @@ class LineAdapter:
 async def start_line_adapter(runtime: AdapterRuntime | None = None) -> None:
     if not _LINE_AVAILABLE:
         raise RuntimeError("请先安装官方依赖：pip install line-bot-sdk")
-    load_dotenv(PROJECT_ROOT / ".env")
+    if runtime is None:
+        load_environment()
     channel_secret = os.getenv("LINE_CHANNEL_SECRET", "").strip()
     access_token = os.getenv("LINE_CHANNEL_ACCESS_TOKEN", "").strip()
     if not channel_secret or not access_token:

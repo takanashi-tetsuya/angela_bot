@@ -7,7 +7,7 @@ from time import monotonic
 import wave
 
 from packages.protocol.contracts.voice import SpeechRequest, VoiceAssetError
-from services.core.plugin_manager import load_voice
+from services.voice.stellar import load_voice
 from services.voice import desktop_audio as audio
 
 

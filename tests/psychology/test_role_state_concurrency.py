@@ -73,8 +73,7 @@ def runtime_at(path, *, ledger=True, role_state=True):
         journal=journal, system_prompt_factory=lambda context: PERSONA + context,
         persona_prompt_factory=lambda: PERSONA,
         social_reasoner=planner if role_state else None, role_state_store=store)
-    runtime = AdapterRuntime(memory=memory, journal=journal, ingestion_worker=None, growth_worker=None,
-        model_settings_store=UserModelSettingsStore(path / "settings.json"), coordinator=coordinator,
+    runtime = AdapterRuntime(memory=memory, journal=journal, model_settings_store=UserModelSettingsStore(path / "settings.json"), coordinator=coordinator,
         vision_engine=writer, semaphore=asyncio.Semaphore(4),
         event_deduplicator=PersistentEventDeduplicator(path / "events.sqlite"),
         delivery_ledger=DeliveryLedger(path / "delivery.sqlite") if ledger else None)

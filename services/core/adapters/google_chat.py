@@ -8,12 +8,11 @@ import os
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Mapping, Protocol
 
-from dotenv import load_dotenv
+from services.core.chatbot.settings import load_environment
 
 from services.core.chatbot.adapter_support import (
     AdapterRuntime,
     DebouncedDispatcher,
-    PROJECT_ROOT,
     require_access_policy,
     split_message,
     whitelist_values,
@@ -352,7 +351,8 @@ async def start_google_chat_adapter(
     oidc_verifier: OidcVerifier | None = None,
     sender: ChatMessageSender | None = None,
 ) -> None:
-    load_dotenv(PROJECT_ROOT / ".env")
+    if runtime is None:
+        load_environment()
     audience = required_env("GOOGLE_CHAT_OIDC_AUDIENCE")
     require_access_policy(
         "google_chat",

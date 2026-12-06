@@ -637,6 +637,12 @@ class LLMEngine:
 
 class EngineFactory:
     @staticmethod
+    def local(task_type: str, *, model) -> LLMEngine:
+        config = LLMConfig(provider="openai", model_name="local", base_url="http://localhost/v1",
+                           timeout_seconds=120, max_tokens=512 if task_type == "vision" else 768)
+        return LLMEngine([config], max_retries=1, async_http=True, local_model=model)
+
+    @staticmethod
     def _merge_config(*layers: dict[str, Any]) -> dict[str, Any]:
         merged: dict[str, Any] = {}
         extra_body: dict[str, Any] = {}

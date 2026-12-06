@@ -7,12 +7,11 @@ import os
 import re
 from typing import Any, Awaitable, Callable, Mapping
 
-from dotenv import load_dotenv
+from services.core.chatbot.settings import load_environment
 
 from services.core.chatbot.adapter_support import (
     AdapterRuntime,
     DebouncedDispatcher,
-    PROJECT_ROOT,
     require_access_policy,
     split_message,
     whitelist_values,
@@ -314,7 +313,8 @@ async def start_whatsapp_adapter(
     server_starter: ServerStarter | None = None,
     poster: JsonPoster | None = None,
 ) -> None:
-    load_dotenv(PROJECT_ROOT / ".env")
+    if runtime is None:
+        load_environment()
     app_secret = required_env("WHATSAPP_APP_SECRET", "META_APP_SECRET")
     verify_token = required_env("WHATSAPP_VERIFY_TOKEN")
     access_token = required_env("WHATSAPP_ACCESS_TOKEN")

@@ -31,8 +31,7 @@ def make_runtime(draft, platform="telegram", ledger=None):
     sessions.add("room", "user", "private-history")
     coordinator = ConversationCoordinator(chat_engine=writer, memory_system=memory, sessions=sessions,
                                          system_prompt_factory=lambda ctx: "persona " + ctx, social_reasoner=social)
-    rt = AdapterRuntime(memory=memory, journal=None, ingestion_worker=None, growth_worker=None,
-                              model_settings_store=None, coordinator=coordinator, vision_engine=Mock(),
+    rt = AdapterRuntime(memory=memory, journal=None, model_settings_store=None, coordinator=coordinator, vision_engine=Mock(),
                               semaphore=asyncio.Semaphore(1), event_deduplicator=Mock(),
                               delivery_ledger=ledger, web_term_engine=Mock(),
                               qq_topic_reviewer=SimpleNamespace(allows=AsyncMock(return_value=True)))

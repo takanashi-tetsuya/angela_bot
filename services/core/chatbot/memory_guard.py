@@ -2,20 +2,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from hashlib import sha256
-import json
 from time import perf_counter
 from typing import Any, Callable
 from types import SimpleNamespace
 
 from services.core.chatbot.prompts import (
-    PRIVATE_MEMORY_AUDIT_SYSTEM,
-    private_memory_audit_prompt,
     private_memory_contract_policy,
     private_memory_prompt_addendum,
-    private_memory_rewrite_instruction,
 )
 from services.core.chatbot.prompts.system_prompt_config import system_prompt_value
-from services.core.chatbot.llm.engine import Message
 from services.core.chatbot.final_answer_gate import FinalAnswerGate
 from services.core.chatbot.reply_notices import PRIVATE_GUARD_CONFLICT, PRIVATE_GUARD_UNVERIFIED
 from packages.protocol.contracts.memory import MemoryRoute, RetrievedMemory
@@ -57,25 +52,6 @@ PRIVATE_TEACHING_MARKERS = (
     "告诉你：",
     "告诉你:",
 )
-
-
-def _parse_json_object(value: str) -> dict[str, Any]:
-    text = str(value or "").strip()
-    if text.startswith("```"):
-        text = text.split("\n", 1)[1] if "\n" in text else text
-        text = text.rsplit("```", 1)[0]
-    start = text.find("{")
-    end = text.rfind("}")
-    if start < 0 or end < start:
-        return {"passed": False, "violations": ["审计器没有返回合法 JSON"]}
-    try:
-        payload = json.loads(text[start : end + 1])
-    except json.JSONDecodeError:
-        return {"passed": False, "violations": ["审计器返回的 JSON 无法解析"]}
-    return payload if isinstance(payload, dict) else {
-        "passed": False,
-        "violations": ["审计器返回值不是对象"],
-    }
 
 
 def _generation_metadata(response: Any, stage: str) -> dict[str, Any]:
@@ -158,14 +134,10 @@ class PrivateMemoryResponseGuard:
         audit_engine: Any,
         rewrite_engine: Any,
         emergency_reply_factory: Callable[[], str],
-        natural_protocol: bool = True,
     ):
-        if not natural_protocol:
-            raise ValueError("legacy structured audit prompts are disabled")
         self.audit_engine = audit_engine
         self.rewrite_engine = rewrite_engine
         self.emergency_reply_factory = emergency_reply_factory
-        self.natural_protocol = natural_protocol
 
     @staticmethod
     def applies(question: str, route: MemoryRoute) -> bool:
@@ -322,171 +294,43 @@ class PrivateMemoryResponseGuard:
         contract: PrivateMemoryContract,
         task_context: str,
     ) -> dict[str, Any]:
-        if self.natural_protocol:
-            # The shared local renderer/validator handles source classes and
-            # quotes. The private guard never sends its contract dictionary.
-            private_rows = [
-                {"id": row["id"], "text": row["text"],
-                 "evidence_origin": row["origin"],
-                 "epistemic_status": row["status"],
-                 "generation": row["generation"]}
-                for row in contract.evidence
-            ]
-            lore_rows = [
-                {"id": row["id"], "text": row["text"],
-                 "evidence_origin": row["origin"],
-                 "epistemic_status": row["status"],
-                 "generation": row["generation"]}
-                for row in contract.non_private_evidence
-            ]
-            snapshot_memory = SimpleNamespace(raw_result={"domains": {
-                "user": {"evidence_episodes": private_rows},
-                "knowledge": {"evidence_episodes": lore_rows},
-            }})
-            snapshot_route = SimpleNamespace(user=True, public=False, knowledge=True)
-            result = await FinalAnswerGate(audit_engine=self.audit_engine,
-                                            natural_protocol=True).enforce(
-                question=question, draft=draft, memory=snapshot_memory,
-                route=snapshot_route, task_context=f"{task_context}:private-memory-audit")
-            last = result.generation_attempts[-1] if result.generation_attempts else {}
-            return {
-                "passed": result.state == "approved",
-                "private_claims": [], "lore_claims": [],
-                "violations": [] if result.state == "approved" else [result.reason or result.state],
-                "reason": result.reason, "audits": result.audits,
-                "draft_sha256": result.draft_sha256,
-                "generation": {"stage": "private_audit",
-                               "model": last.get("model", ""),
-                               "finish_reason": last.get("finish_reason", "local"),
-                               "usage": last.get("usage"),
-                               "text_sha256": last.get("text_sha256", "")},
-            }
-        prompt = private_memory_audit_prompt(
-            question=question,
-            draft=draft,
-            contract=contract.as_dict(),
-        )
-        try:
-            response = await self.audit_engine.generate_response(
-                [Message(role="user", content=prompt)],
-                system_prompt=PRIVATE_MEMORY_AUDIT_SYSTEM,
-                max_retries=1,
-                task_context=f"{task_context}:private-memory-audit",
-            )
-        except TypeError:
-            response = await self.audit_engine.generate_response(
-                [Message(role="user", content=prompt)],
-                system_prompt=PRIVATE_MEMORY_AUDIT_SYSTEM,
-            )
-        except Exception as exc:
-            return {
-                "passed": False,
-                "memory_claims": [],
-                "violations": [f"审计调用失败：{type(exc).__name__}"],
-                "reason": str(exc),
-                "draft_sha256": sha256(draft.encode("utf-8")).hexdigest(),
-                "generation": {"stage": "private_audit", "finish_reason": "error", "model": "", "usage": None},
-            }
-        generation = _generation_metadata(response, "private_audit")
-        parsed = _parse_json_object(response)
-        parsed["generation"] = generation
-        parsed["draft_sha256"] = sha256(draft.encode("utf-8")).hexdigest()
-        parsed["passed"] = parsed.get("passed") is True
-        violations = parsed.get("violations")
-        if not isinstance(violations, list):
-            parsed["violations"] = [str(violations or "审计结果格式错误")]
-            parsed["passed"] = False
-        else:
-            parsed["violations"] = [str(value) for value in violations if str(value)]
-        if _incomplete_generation(generation):
-            parsed["violations"].append(
-                f"审计生成未正常结束：{generation['finish_reason']}"
-            )
-            parsed["passed"] = False
-
-        allowed_lore_ids = {
-            int(item.get("id", 0) or 0)
-            for item in contract.non_private_evidence
-            if int(item.get("id", 0) or 0) > 0
+        # The shared local renderer/validator handles source classes and
+        # quotes. The private guard never sends its contract dictionary.
+        private_rows = [
+            {"id": row["id"], "text": row["text"],
+             "evidence_origin": row["origin"],
+             "epistemic_status": row["status"],
+             "generation": row["generation"]}
+            for row in contract.evidence
+        ]
+        lore_rows = [
+            {"id": row["id"], "text": row["text"],
+             "evidence_origin": row["origin"],
+             "epistemic_status": row["status"],
+             "generation": row["generation"]}
+            for row in contract.non_private_evidence
+        ]
+        snapshot_memory = SimpleNamespace(raw_result={"domains": {
+            "user": {"evidence_episodes": private_rows},
+            "knowledge": {"evidence_episodes": lore_rows},
+        }})
+        snapshot_route = SimpleNamespace(user=True, public=False, knowledge=True)
+        result = await FinalAnswerGate(audit_engine=self.audit_engine).enforce(
+            question=question, draft=draft, memory=snapshot_memory,
+            route=snapshot_route, task_context=f"{task_context}:private-memory-audit")
+        last = result.generation_attempts[-1] if result.generation_attempts else {}
+        return {
+            "passed": result.state == "approved",
+            "private_claims": [], "lore_claims": [],
+            "violations": [] if result.state == "approved" else [result.reason or result.state],
+            "reason": result.reason, "audits": result.audits,
+            "draft_sha256": result.draft_sha256,
+            "generation": {"stage": "private_audit",
+                           "model": last.get("model", ""),
+                           "finish_reason": last.get("finish_reason", "local"),
+                           "usage": last.get("usage"),
+                           "text_sha256": last.get("text_sha256", "")},
         }
-        allowed_private_ids = {
-            int(item.get("id", 0) or 0)
-            for item in contract.evidence
-            if int(item.get("id", 0) or 0) > 0
-        }
-        private_claims = parsed.get("private_claims")
-        if not isinstance(private_claims, list):
-            parsed["private_claims"] = []
-            parsed["violations"].append(
-                "审计器没有返回合法 private_claims"
-            )
-            parsed["passed"] = False
-        else:
-            unsupported_private: list[str] = []
-            for row in private_claims:
-                if not isinstance(row, dict):
-                    unsupported_private.append("格式错误的私人主张")
-                    continue
-                claim = " ".join(str(row.get("claim", "")).split())
-                raw_ids = row.get("supporting_private_evidence_ids", [])
-                valid_ids: list[int] = []
-                if isinstance(raw_ids, list):
-                    for value in raw_ids:
-                        try:
-                            evidence_id = int(value)
-                        except (TypeError, ValueError):
-                            continue
-                        if evidence_id in allowed_private_ids:
-                            valid_ids.append(evidence_id)
-                row["supporting_private_evidence_ids"] = list(
-                    dict.fromkeys(valid_ids)
-                )
-                if claim and not valid_ids:
-                    unsupported_private.append(claim[:120])
-            if unsupported_private:
-                parsed["violations"].extend(
-                    f"私人主张缺少直接证据：{claim}"
-                    for claim in unsupported_private[:3]
-                )
-                parsed["passed"] = False
-        lore_claims = parsed.get("lore_claims")
-        if lore_claims is None and not contract.non_private_evidence:
-            parsed["lore_claims"] = []
-        elif not isinstance(lore_claims, list):
-            parsed["lore_claims"] = []
-            parsed["violations"].append("审计器没有返回合法 lore_claims")
-            parsed["passed"] = False
-        else:
-            unsupported: list[str] = []
-            for row in lore_claims:
-                if not isinstance(row, dict):
-                    unsupported.append("格式错误的剧情主张")
-                    continue
-                claim = " ".join(str(row.get("claim", "")).split())
-                raw_ids = row.get("supporting_non_private_evidence_ids", [])
-                valid_ids: list[int] = []
-                if isinstance(raw_ids, list):
-                    for value in raw_ids:
-                        try:
-                            evidence_id = int(value)
-                        except (TypeError, ValueError):
-                            continue
-                        if evidence_id in allowed_lore_ids:
-                            valid_ids.append(evidence_id)
-                row["supporting_non_private_evidence_ids"] = list(
-                    dict.fromkeys(valid_ids)
-                )
-                if claim and not valid_ids:
-                    unsupported.append(claim[:120])
-            if unsupported:
-                parsed["violations"].extend(
-                    f"剧情主张缺少直接证据：{claim}"
-                    for claim in unsupported[:3]
-                )
-                parsed["passed"] = False
-        if parsed["violations"]:
-            parsed["passed"] = False
-        return parsed
 
     async def _rewrite(
         self,
@@ -498,27 +342,21 @@ class PrivateMemoryResponseGuard:
         contract: PrivateMemoryContract,
         task_context: str,
     ) -> str:
-        instruction = private_memory_rewrite_instruction(
-            contract=contract.as_dict(),
-            draft=draft,
-            violations=list(audit.get("violations", [])),
+        private = "\n".join(
+            f"使用者的私人陳述：{row['text']}"
+            for row in contract.evidence
+            if row.get("origin") == "source" and row.get("status") in ("observed", "asserted")
+        ) or "目前沒有可靠的私人陳述。"
+        lore = "\n".join(
+            f"劇情資料摘錄：{row['text']}" for row in contract.non_private_evidence
+            if row.get("origin") == "source" and row.get("status") in ("observed", "asserted")
+        ) or "目前沒有直接支持的劇情摘錄。"
+        intro = system_prompt_value("private_guard", "natural_rewrite_intro")
+        instruction = (
+            f"\n\n{intro}\n"
+            f"上一版回答：{draft}\n使用者的私人記憶：\n{private}\n"
+            f"劇情資料：\n{lore}"
         )
-        if self.natural_protocol:
-            private = "\n".join(
-                f"使用者的私人陳述：{row['text']}"
-                for row in contract.evidence
-                if row.get("origin") == "source" and row.get("status") in ("observed", "asserted")
-            ) or "目前沒有可靠的私人陳述。"
-            lore = "\n".join(
-                f"劇情資料摘錄：{row['text']}" for row in contract.non_private_evidence
-                if row.get("origin") == "source" and row.get("status") in ("observed", "asserted")
-            ) or "目前沒有直接支持的劇情摘錄。"
-            intro = system_prompt_value("private_guard", "natural_rewrite_intro")
-            instruction = (
-                f"\n\n{intro}\n"
-                f"上一版回答：{draft}\n使用者的私人記憶：\n{private}\n"
-                f"劇情資料：\n{lore}"
-            )
         try:
             return await self.rewrite_engine.generate_response(
                 messages=messages,

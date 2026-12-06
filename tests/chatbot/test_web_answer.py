@@ -131,8 +131,7 @@ def make_runtime(*, answer, platform="telegram", review=True, ledger=None):
     coordinator = ConversationCoordinator(chat_engine=writer, memory_system=memory,
                                           system_prompt_factory=lambda context: "阿洛娜" + context,
                                           sessions=sessions)
-    rt = AdapterRuntime(memory=memory, journal=None, ingestion_worker=None, growth_worker=None,
-                        model_settings_store=None, coordinator=coordinator, vision_engine=None,
+    rt = AdapterRuntime(memory=memory, journal=None, model_settings_store=None, coordinator=coordinator, vision_engine=None,
                         semaphore=asyncio.Semaphore(1), event_deduplicator=Mock(),
                         delivery_ledger=ledger, qq_topic_reviewer=SimpleNamespace(
                             allows=AsyncMock(return_value=review)))

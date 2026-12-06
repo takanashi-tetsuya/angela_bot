@@ -14,11 +14,9 @@ import subprocess
 import sys
 import tempfile
 
+from packages.protocol.bootstrap_assets import GODOT_VERSION
 from packages.protocol.contracts.paths import application_home
 from packages.protocol.contracts.presentation import AVATAR_EMOTIONS
-
-
-GODOT_VERSION = "4.7.2"
 
 
 def find_godot(configured: str | None = None) -> str | None:
@@ -76,20 +74,6 @@ def enable_windowed_mode(project: Path) -> None:
     with (project / "override.cfg").open("a", encoding="utf-8") as config:
         config.write("\n[display]\nwindow/size/borderless=false\nwindow/size/transparent=false\n"
                      "window/per_pixel_transparency/allowed=false\nwindow/size/resizable=true\n")
-
-
-def has_chat_configuration() -> bool:
-    from dotenv import dotenv_values
-    from services.core.chatbot.settings import dotenv_paths
-
-    configuration = {}
-    for path in reversed(list(dotenv_paths())):
-        if path.is_file():
-            configuration.update((key, value) for key, value in dotenv_values(path).items() if value is not None)
-    return any(
-        (os.environ.get(name, configuration.get(name)) or "").strip()
-        for name in ("MODEL_CONFIG_PATH", "OPENAI_API_KEY", "SILICONFLOW_API_KEY", "AEVNEMA_CREDENTIAL_CONFIG")
-    )
 
 
 async def _run_godot(executable, arguments, env, on_started=None) -> int:
@@ -241,8 +225,9 @@ def main(argv=None) -> int:
     parser.add_argument("--experimental-microphone", action="store_true",
                         help="offer experimental microphone input for this session (press the mic to listen)")
     parser.add_argument("--quit-after", type=int, metavar="FRAMES", help="exit after this many Godot frames")
-    parser.epilog = ("Source checkout options: --setup-only installs and exits. "
-                     "--no-models skips downloading the models and inference runtimes.")
+    parser.epilog = ("Source checkout options: --bot runs the configured messaging platforms. "
+                     "--setup-only installs and exits. "
+                     "--no-models skips the media installation. --offline only uses local setup files.")
     options = parser.parse_args(argv)
     if not 0 <= options.port <= 65535:
         parser.error("--port must be in 0..65535")
@@ -258,16 +243,19 @@ def main(argv=None) -> int:
     if not executable:
         parser.exit(1, f"Install Godot {GODOT_VERSION} or specify its executable with --godot.\n")
     options.local_model = None
-    if not (options.mock or options.standalone or options.playground or has_chat_configuration()):
-        from services.perception.vision import LocalQwenVision
+    if not (options.mock or options.standalone or options.playground):
+        from services.core.chatbot.settings import has_chat_configuration
 
-        local_model = LocalQwenVision(context_tokens=8192)
-        if local_model.installed:
-            options.local_model = local_model
-            print("Using local Qwen3-VL-4B-Instruct for chat.", file=sys.stderr)
-        elif not options.real:
-            options.mock = True
-            print("Offline demo. Run ./start to install the local model.", file=sys.stderr)
+        if not has_chat_configuration():
+            from services.perception.vision import LocalQwenVision
+
+            local_model = LocalQwenVision(context_tokens=8192)
+            if local_model.installed:
+                options.local_model = local_model
+                print("Using local Qwen3-VL-4B-Instruct for chat.", file=sys.stderr)
+            elif not options.real:
+                options.mock = True
+                print("Offline demo. Run ./start to install the local model.", file=sys.stderr)
 
     async def run() -> int:
         loop = asyncio.get_running_loop()

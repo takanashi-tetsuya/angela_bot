@@ -7,11 +7,7 @@ import shutil
 import time
 from urllib.request import Request, urlopen
 
-REVISION = "1cd86afb9a95c410a6038ab3b40d8b578c892266"
-FILES = {
-    "Qwen3VL-4B-Instruct-Q4_K_M.gguf": (2497281664, "66358cb18bb6b3b1b6675aa412c7a88ef01d228f481184d13668e5201c730a0a"),
-    "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf": (453974304, "30ba2c7dd3127a4561b6cba9d13d0f711c91bdb38742e2f56d73c8cb596bd06d"),
-}
+from packages.protocol.bootstrap_assets import VISION_FILES as FILES, VISION_REVISION as REVISION
 
 
 def fetch(directory, name, size, checksum, workers):

@@ -5,12 +5,11 @@ import inspect
 import os
 from typing import Any
 
-from dotenv import load_dotenv
+from services.core.chatbot.settings import load_environment
 
 from services.core.chatbot.adapter_support import (
     AdapterRuntime,
     DebouncedDispatcher,
-    PROJECT_ROOT,
     require_access_policy,
     split_message,
     whitelist_enabled,
@@ -184,7 +183,8 @@ class XMPPAdapter(_ClientXMPP):  # type: ignore[misc]
 async def start_xmpp_adapter(runtime: AdapterRuntime | None = None) -> None:
     """Start the XMPP adapter and keep it alive until cancellation."""
 
-    load_dotenv(PROJECT_ROOT / ".env")
+    if runtime is None:
+        load_environment()
     if _ClientXMPP is object:
         raise RuntimeError("XMPP adapter requires slixmpp>=1.17,<2")
     jid = os.getenv("XMPP_JID", "").strip()

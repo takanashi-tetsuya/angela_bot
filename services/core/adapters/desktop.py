@@ -14,37 +14,27 @@ from services.core.chatbot.delivery import DeliveryLedger
 from services.core.chatbot.call_options import accepts_keyword
 from services.core.event_bus import EventBus
 from services.core.state_manager import StateManager
-from services.core.chatbot.persona import use_persona
-from services.core.chatbot.settings import resource_path
+from services.core.chatbot.persona import angela_profile as desktop_profile, use_persona
 
 
 logger = logging.getLogger(__name__)
 
 
-def desktop_profile() -> Path:
-    return resource_path("prompts/angela_2014.toml")
-
-
 async def create_desktop_runtime(*, character_life=None, local_model=None):
     from services.core.plugin_manager import load_memory
+    from services.core.chatbot.llm.engine import EngineFactory
     from services.core.chatbot.settings import configure_local_storage, load_environment
 
     load_environment()
     configure_local_storage(Path("data/desktop"))
     from services.core.chatbot.runtime import AdapterRuntime
 
-    def engine_factory(task):
-        from services.core.chatbot.llm.engine import LLMConfig, LLMEngine
-
-        config = LLMConfig(provider="openai", model_name="local", base_url="http://localhost/v1",
-                           timeout_seconds=120, max_tokens=512 if task == "vision" else 768)
-        return LLMEngine([config], max_retries=1, async_http=True, local_model=local_model)
-
     profile = desktop_profile()
     with use_persona(profile):
         return await AdapterRuntime.create(memory_factory=partial(load_memory, character_profile=profile),
                                            character_life=character_life,
-                                           engine_factory=engine_factory if local_model is not None else None)
+                                           engine_factory=partial(EngineFactory.local, model=local_model)
+                                           if local_model is not None else None)
 
 
 class DesktopChat:

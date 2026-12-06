@@ -79,7 +79,7 @@ def test_bundled_paths_and_home_overrides(tmp_path):
 def test_environment_from_legacy_home_and_current_layout(tmp_path, monkeypatch):
     loaded = []
     monkeypatch.setattr(settings, "PROJECT_ROOT", tmp_path)
-    monkeypatch.setattr(settings, "load_dotenv", loaded.append)
+    monkeypatch.setattr("dotenv.load_dotenv", loaded.append)
     legacy = tmp_path / "chatbot" / ".env"
     legacy.parent.mkdir()
     legacy.touch()

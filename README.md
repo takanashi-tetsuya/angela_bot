@@ -1,6 +1,6 @@
 # Angela
 
-Angela 是以 Godot 製作的 Linux 桌面角色，也提供本機文字介面與獨立的聊天平台適配器。桌面與平台共用 Python 對話核心、SENNMEM 聯想記憶及角色心理插件。
+Angela 是以 Godot 製作的 Linux 桌面角色，也提供本機文字介面與獨立的聊天平台適配器。桌面與平台共用 Python 對話核心、本機 Mem0 記憶及角色心理插件。
 
 ## 快速啟動
 
@@ -24,9 +24,20 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 
 ## 連接對話模型
 
-桌面預設使用本機 Qwen3-VL-4B-Instruct。若要改用 OpenAI，可將 `.env.example` 複製為 `.env`，填入 `OPENAI_API_KEY` 並啟用範例中的 `MODEL_CONFIG_PATH=config/desktop_openai.toml`。內建的 `config/openai_tiered.toml` 路由使用 OpenAI 與 SiliconFlow。
+桌面預設使用本機 Qwen3-VL-4B-Instruct。若要改用 OpenAI，將 `config.example.toml` 複製為 `config.toml`，把 `[models]` 的 `mode` 設為 `"configured"`、`profile` 設為 `"config/desktop_openai.toml"`，再於 `.env` 填入 `OPENAI_API_KEY`。 [集中設定與舊配置轉換](docs/deployment.md)
 
-其他入口包括 `.venv/bin/angela-console` 和 `.venv/bin/angela-bot`。聊天平台金鑰和允許名單在 `.env` 設定，平台程序獨立啟動。其他平台的依賴可用 `uv sync --locked --extra adapters` 安裝。設定優先順序為程序環境、應用目錄內的 `services/core/chatbot/.env`、應用目錄根下的 `.env`。
+本機文字介面可用 `.venv/bin/angela-console` 啟動。
+
+## 聊天平台
+
+在 `config.toml` 啟用平台及填寫允許名單，在 `.env` 填入憑證。Aevnema 移植的 14 個平台共用 Angela 的對話核心。
+
+```bash
+./start --bot --check
+./start --bot
+```
+
+平台模式會安裝鎖定的 Python 依賴，可在無桌面的主機前景執行，並沿用已配置的雲端模型或既有的本機 Qwen3-VL。使用 `./start --bot --local-model` 可指定本機推理。 [平台與設定表](docs/messaging-platforms.md)
 
 ## 選用模型與素材
 
@@ -41,7 +52,7 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 | 麥克風辨識 | 本機 `whisper-cli` 與 Whisper 多語 small、tiny Q5_1 權重。啟動時使用 `./start --experimental-microphone`，再點麥克風開始收音。 [語音部署](docs/voice.md) |
 | 螢幕圖片辨識 | Qwen3-VL-4B-Instruct 的 Q4_K_M 權重、Q8_0 投影及 `llama-server`。 [視覺模型安裝](docs/screen-aware-runtime.md#模型與研究取捨) |
 
-換到同機器的新 clone 時，可用 `ANGELA_MODEL_SOURCE=/path/to/previous/checkout ./start` 複製並驗證舊目錄裡已備妥的權重。安裝器會下載缺少的公開檔案。私人 Stellar 聲音包、角色美術、私人記憶與劇情資料庫由使用者自行管理。
+換到同機器的新 clone 時，可用 `ANGELA_MODEL_SOURCE=/path/to/previous/checkout ./start` 複製並驗證舊目錄裡已備妥的權重。加上 `--offline` 將安裝限定於本機快取和檔案。私人 Stellar 聲音包、角色美術、私人記憶與劇情資料庫由使用者自行管理。
 
 ## 螢幕探索
 
@@ -63,7 +74,8 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 | `services/core/` | `agent.py` 服務桌面連線，`adapters/` 連接各平台，`chatbot/` 處理對話、回覆與送達。 |
 | `services/mind/` | 管理桌面角色身分、筆記與來源、思考排程、作品版本與行動回執。 |
 | `services/desktop_bridge/`、`infra/kwin/` | KDE Wayland 跨螢幕視線追蹤、自主移動與視窗規則。 |
-| `packages/plugins/` | `memory/` 負責雙層記憶，`psychology/` 負責角色反應與心理狀態。兩者由核心的 `plugin_manager.py` 載入。 |
+| `packages/plugins/` | `memory/` 串接 Mem0 與對話來源帳本，`psychology/` 負責角色反應與心理狀態。 |
+| `third_party/mem0/` | 隨原始碼提供的 Mem0 OSS 套件和授權。 |
 | `services/tool_gateway/` | 具名工具、四級權限、Rootless Podman、Codex 沙盒及審查、人工批准與審計。 |
 | `services/voice/` | 本機串流語音辨識、分句合成與嘴型時間序列。 |
 | `packages/protocol/` | 桌面事件、工具與角色狀態的 JSON Schema，以及核心與插件共用的 Python 契約。 |
@@ -74,7 +86,7 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 
 ## 使用記憶庫
 
-正式桌面核心會建立內建的劇情摘要索引。可用 `/memory_status` 查詢記憶狀態，或用 `/tei ディンゴ` 搜尋索引。可用 `SENNMEM_KNOWLEDGE_DB` 指定額外的唯讀知識庫路徑。需要本機語義編碼時，依照[記憶插件說明](packages/plugins/memory/README.md)配置 BGE-M3 GGUF 與 llama.cpp。
+Mem0 將已送達的使用者原話索引到本機 Qdrant，既有對話會按原身分與會話重新建立索引。可用 `/memory_status`、`/episodes`、`/forget_episode` 操作對話記憶，或用 `/tei ディンゴ` 搜尋內建劇情。舊 SENNMEM 發佈可在本機匯出成 Mem0 文件庫。 [記憶遷移與 BGE-M3 設定](docs/deployment.md)
 
 原始碼啟動的資料預設儲存在專案目錄下。安裝 wheel 時使用 `$XDG_DATA_HOME/angela-chatbot`，未設定 XDG 時使用 `~/.local/share/angela-chatbot`。可用 `ANGELA_HOME` 指定共同的設定、素材和資料根目錄。
 

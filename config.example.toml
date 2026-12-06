@@ -1,0 +1,29 @@
+schema_version = 1
+
+[models]
+mode = "auto"
+# mode = "local"
+# profile = "config/desktop_openai.toml"
+
+[memory]
+# Local lexical vectors need neither model weights nor credentials.
+embedding = "lexical"
+# embedding = "bge-m3"
+timezone = "Asia/Tokyo"
+
+# [memory.libraries.my_documents]
+# path = "data/libraries/my_documents.jsonl"
+# readers = ["telegram:123456789", "desktop:local"]
+
+[platforms.telegram]
+enabled = false
+bot_token_env = "TELEGRAM_BOT_TOKEN"
+whitelist_enabled = true
+allowed_users = []
+
+[platforms.qq]
+enabled = false
+app_id_env = "QQ_APP_ID"
+client_secret_env = "QQ_CLIENT_SECRET"
+whitelist_enabled = true
+allowed_users = []

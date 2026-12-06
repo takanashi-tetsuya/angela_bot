@@ -70,8 +70,6 @@ class AdapterRuntime:
 
     memory: MemoryPlugin
     journal: ConversationJournal
-    ingestion_worker: None
-    growth_worker: None
     model_settings_store: UserModelSettingsStore
     coordinator: ConversationCoordinator
     vision_engine: Any
@@ -105,8 +103,6 @@ class AdapterRuntime:
             self._outbox = DeliveryOutbox(
                 ledger, self.coordinator, getattr(self, "journal", None), getattr(self, "memory", None),
                 character_life=getattr(self, "character_life", None),
-                has_legacy_workers=any(getattr(self, field, None) is not None
-                                       for field in ("ingestion_worker", "growth_worker")),
             )
         return self._outbox
 

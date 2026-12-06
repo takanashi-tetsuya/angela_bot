@@ -1,10 +1,11 @@
-"""Run the existing Aevnema conversation runtime without platform connections."""
+"""Run Angela's conversation runtime from a local terminal."""
 from __future__ import annotations
 
 import argparse
 import asyncio
 import os
 from pathlib import Path
+from functools import partial
 
 
 def parser() -> argparse.ArgumentParser:
@@ -37,12 +38,23 @@ def configure_environment(options) -> None:
 
 async def run_console(options, *, input_function=input, output_function=print) -> int:
     configure_environment(options)
+    from services.core.chatbot.persona import angela_profile, use_persona
+    from services.core.chatbot.settings import resource_path
+
+    configured = os.getenv("PERSONA_CONFIG_PATH")
+    profile = resource_path(configured) if configured else angela_profile()
+    with use_persona(profile):
+        return await _run_session(options, profile if not configured else None, input_function, output_function)
+
+
+async def _run_session(options, profile, input_function, output_function):
     from services.core.chatbot.runtime import AdapterRuntime
     from packages.protocol.contracts.identity import PlatformIdentity
+    from services.core.plugin_manager import load_memory
 
     identity = PlatformIdentity("console", options.user_id)
     session = f"{identity.key}:session:{options.session}"
-    runtime = await AdapterRuntime.create()
+    runtime = await AdapterRuntime.create(memory_factory=partial(load_memory, character_profile=profile))
 
     async def send(text: str) -> None:
         output_function(text)
@@ -55,7 +67,7 @@ async def run_console(options, *, input_function=input, output_function=print) -
                 ):
                     return 1
             return 0
-        output_function("Aevnema console. /quit 離開；/memory_status 查看記憶狀態。")
+        output_function("Angela console. /quit 離開；/memory_status 查看記憶狀態。")
         while True:
             try:
                 message = await asyncio.to_thread(input_function, "> ")

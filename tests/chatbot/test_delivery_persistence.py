@@ -57,8 +57,7 @@ class DeliveryPersistenceTests(unittest.IsolatedAsyncioTestCase):
             sessions=ConversationSessionBuffer(), journal=journal,
         )
         runtime = AdapterRuntime(
-            memory=self.memory, journal=journal, ingestion_worker=None, growth_worker=None,
-            model_settings_store=UserModelSettingsStore(self.root / 'settings.json'),
+            memory=self.memory, journal=journal, model_settings_store=UserModelSettingsStore(self.root / 'settings.json'),
             coordinator=coordinator, vision_engine=self.engine,
             semaphore=asyncio.Semaphore(1),
             event_deduplicator=PersistentEventDeduplicator(self.root / 'events.sqlite'),

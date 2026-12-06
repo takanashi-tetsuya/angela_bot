@@ -32,8 +32,7 @@ def runtime(reviewer, text=INDIRECT, ledger=None):
     sessions = ConversationSessionBuffer()
     result = SimpleNamespace(text=text, memory=SimpleNamespace(error=None), finalize=AsyncMock())
     coordinator = SimpleNamespace(sessions=sessions, handle=AsyncMock(return_value=result))
-    return AdapterRuntime(memory=SimpleNamespace(), journal=None, ingestion_worker=None,
-                          growth_worker=None, model_settings_store=None, coordinator=coordinator,
+    return AdapterRuntime(memory=SimpleNamespace(), journal=None, model_settings_store=None, coordinator=coordinator,
                           vision_engine=None, semaphore=asyncio.Semaphore(1), event_deduplicator=None,
                           delivery_ledger=ledger, qq_topic_reviewer=reviewer), result
 

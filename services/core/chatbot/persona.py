@@ -27,6 +27,10 @@ logger = setup_logger(__name__)
 _session_profile: ContextVar[Path | None] = ContextVar("session_persona", default=None)
 
 
+def angela_profile() -> Path:
+    return resource_path("prompts/angela_2014.toml")
+
+
 @contextmanager
 def use_persona(path: Path):
     """Scope a platform's profile to this turn and its async child tasks."""

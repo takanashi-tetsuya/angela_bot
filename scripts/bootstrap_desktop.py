@@ -1,4 +1,4 @@
-"""Set up the source checkout and replace this process with the desktop launcher."""
+"""Set up the source checkout and launch the desktop or messaging bot."""
 from __future__ import annotations
 
 import argparse
@@ -14,27 +14,20 @@ import tempfile
 from urllib.request import urlopen
 import zipfile
 
-from apps.desktop.launcher import GODOT_VERSION, find_godot, godot_version
+from apps.desktop.launcher import find_godot, godot_version
+from packages.protocol.bootstrap_assets import GODOT_HASHES, GODOT_VERSION, UV_HASHES, UV_VERSION
 
 
 ROOT = Path(__file__).resolve().parents[1]
 VENV = ROOT / ".venv"
 CACHE = ROOT / ".cache" / "bootstrap"
-UV_VERSION = "0.13.9"
-# SHA-256 values from the official, versioned release assets.
-UV_HASHES = {
-    "x86_64": "a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5",
-    "aarch64": "0797542018e541a9288855df555c8077eed06f7a47d206362030480e8ecc9f3d",
-}
-GODOT_HASHES = {
-    "x86_64": "cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4",
-    "arm64": "5dd0d86405cf7e8adf79fb6377b38ba682a2846cb378ffe5364f38c01ad29b9d",
-}
 
 
 def install_binary(url: str, sha256: str, member: str, destination: Path) -> Path:
     if os.access(destination, os.X_OK):
         return destination
+    if os.getenv("ANGELA_SETUP_OFFLINE") == "1":
+        raise RuntimeError(f"Offline setup is missing {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     print(f"Downloading {url.rsplit('/', 1)[-1]} …", file=sys.stderr, flush=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as work:
@@ -102,27 +95,53 @@ def main() -> int:
     if sys.version_info < (3, 10):
         raise RuntimeError("Angela's first-time setup needs Python 3.10 or newer.")
     args = sys.argv[1:]
-    if "-h" in args or "--help" in args:
+    if "--offline" in args:
+        args.remove("--offline")
+        os.environ.update(ANGELA_SETUP_OFFLINE="1", UV_OFFLINE="1")
+    bot = "--bot" in args
+    if bot:
+        from services.core.chatbot.__main__ import argument_parser
+
+        args.remove("--bot")
+        argument_parser(prog="./start --bot").parse_args(args)
+    elif "-h" in args or "--help" in args:
         from apps.desktop.launcher import main as launcher_main
 
         return launcher_main(["--help"])
 
-    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
-    parser.add_argument("--godot")
-    options, desktop_args = parser.parse_known_args(args)
     arch = platform.machine()
     if sys.platform != "linux" or arch not in UV_HASHES:
         raise RuntimeError("./start supports Linux on x86-64 and ARM64.")
-    godot = bootstrap_godot(arch, options.godot or os.getenv("GODOT_BIN"))
-    if not godot_version(godot).startswith(f"{GODOT_VERSION}.stable."):
-        raise RuntimeError(f"Angela requires Godot {GODOT_VERSION} stable: {godot}")
+    if bot:
+        entrypoint = ["services.core.chatbot", *args]
+    else:
+        parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+        parser.add_argument("--godot")
+        options, desktop_args = parser.parse_known_args(args)
+        godot = bootstrap_godot(arch, options.godot or os.getenv("GODOT_BIN"))
+        if not godot_version(godot).startswith(f"{GODOT_VERSION}.stable."):
+            raise RuntimeError(f"Angela requires Godot {GODOT_VERSION} stable: {godot}")
+        entrypoint = ["scripts.bootstrap_media", "--godot", str(godot), *desktop_args]
+
     uv = bootstrap_uv(arch)
     env = {**os.environ, "UV_PROJECT_ENVIRONMENT": str(VENV)}
     env.setdefault("UV_CACHE_DIR", str(CACHE / "uv-cache"))
     env.setdefault("UV_PYTHON_INSTALL_DIR", str(CACHE / "python"))
-    subprocess.run([uv, "sync", "--locked", "--inexact", "--python", "3.12"], cwd=ROOT, env=env, check=True)
+    sync_args = [uv, "sync", "--locked", "--inexact", "--python", "3.12"]
+    subprocess.run(sync_args, cwd=ROOT, env=env, check=True)
     python = VENV / "bin/python"
-    os.execv(python, [str(python), "-m", "scripts.bootstrap_media", "--godot", str(godot), *desktop_args])
+    if bot:
+        probe = (
+            "from services.core.chatbot.settings import load_environment\n"
+            "from services.core.chatbot.adapter_registry import enabled_adapters\n"
+            "load_environment()\n"
+            "print(' '.join(spec.name.replace('_', '-') for spec in enabled_adapters() if spec.requires_extra))\n"
+        )
+        extras = subprocess.check_output([python, "-c", probe], cwd=ROOT, text=True).split()
+        if extras:
+            subprocess.run([*sync_args, *(arg for extra in extras for arg in ("--extra", extra))],
+                           cwd=ROOT, env=env, check=True)
+    os.execv(python, [str(python), "-m", *entrypoint])
 
 
 if __name__ == "__main__":

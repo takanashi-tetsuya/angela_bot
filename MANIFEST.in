@@ -1,6 +1,8 @@
-include start uv.lock
+include start uv.lock config.example.toml
 include third_party/codex/LICENSE third_party/codex/NOTICE third_party/codex/PROVENANCE.md
 recursive-include third_party/codex/codex-rs *
+include third_party/mem0/LICENSE third_party/mem0/PROVENANCE.md third_party/mem0/pyproject.toml
+recursive-include third_party/mem0/mem0 *.py *.json *.txt *.md
 recursive-include infra/codex_guardian *.toml *.lock *.rs
 include infra/sandbox/Containerfile infra/sandbox/run_tests.py
 recursive-include docs *.md

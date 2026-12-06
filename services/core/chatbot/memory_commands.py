@@ -5,7 +5,7 @@ import re
 
 from services.core.chatbot.call_options import accepts_keyword
 from packages.protocol.contracts.identity import PlatformIdentity
-from packages.protocol.contracts.memory import MemoryRoute
+from packages.protocol.contracts.memory import MemoryRoute, uses_source_ledger
 
 
 async def memory_status(
@@ -16,14 +16,15 @@ async def memory_status(
         if accepts_keyword(memory.stats, "session_id"):
             options["session_id"] = conversation_key or identity.key
         stats = await memory.stats(identity, **options)
-        detail = stats["sennmem-dialog"]
+        detail = stats[memory.backend_name]
+        name = "Mem0" if memory.backend_name == "mem0" else "SENNMEM L2–L1 雙層聯想記憶"
         lines = [
-            "記憶引擎：SENNMEM L2–L1 雙層聯想記憶",
+            f"記憶引擎：{name}",
             f"這段對話可讀取 {detail['events']} 則來源事件，有 {detail['active_boundaries']} 項追問界線。",
         ]
         for library in detail.get("document_libraries", []):
             if library["exists"]:
-                lines.append(f"知識庫 {library['name']}：{library['episodes']} 個事件、{library['concepts']} 個概念。")
+                lines.append(f"知識庫 {library['name']}：{library['episodes']} 則來源。")
         return "\n".join(lines)
     except Exception as exc:
         return f"读取长期记忆状态失败：{type(exc).__name__}: {exc}"
@@ -34,7 +35,7 @@ async def memory_command(memory, identity: PlatformIdentity, command: str, args:
     documents = getattr(memory, "supports_documents", False)
     if command == "tei" and not documents:
         return "目前沒有啟用知識庫。"
-    if command == "episodes" and getattr(memory, "backend_name", None) == "sennmem-dialog":
+    if command == "episodes" and uses_source_ledger(memory):
         session = conversation_key or identity.key
         if args:
             route = MemoryRoute(True, False, False, "explicit_dialog_search", knowledge_write_policy="none")
@@ -44,7 +45,7 @@ async def memory_command(memory, identity: PlatformIdentity, command: str, args:
             rows = memory.recent_sources(identity, session)
         return ("對話來源（使用 /forget_episode 來源ID 移除）：\n" + "\n".join(
             f"{sid}  {' '.join(value.split())[:50]}" for sid, value in rows)) if rows else "目前沒有符合的對話記憶來源。"
-    if command == "forget_episode" and getattr(memory, "backend_name", None) == "sennmem-dialog":
+    if command == "forget_episode" and uses_source_ledger(memory):
         if len(args) != 1 or not re.fullmatch("[a-f0-9]{32}", args[0]):
             return "輸入 /forget_episode 加上對話記憶的來源 ID，可刪除該事件與衍生記憶。"
         session = conversation_key or identity.key
@@ -63,7 +64,7 @@ async def memory_command(memory, identity: PlatformIdentity, command: str, args:
             return "輸入 /tei 問題或關鍵詞，可用中文、日文或原作角色名搜尋已啟用的 TEI 知識庫。"
         route = MemoryRoute(user=False, public=False, knowledge=True,
                             reason="explicit_tei_search", knowledge_write_policy="none")
-        failure = "TEI 檢索失敗，請檢查 SENNMEM 知識庫。"
+        failure = "文件檢索失敗，請檢查已啟用的知識庫。"
         try:
             result = await memory.recall(
                 identity, " ".join(args), route=route, session_id=conversation_key or identity.key

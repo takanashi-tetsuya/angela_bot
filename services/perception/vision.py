@@ -15,12 +15,10 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Annotated, Literal
 
+from packages.protocol.bootstrap_assets import LLAMA_VERSION, VISION_MODEL as MODEL, VISION_PROJECTOR as PROJECTOR
 from packages.protocol.contracts.paths import application_home
 from .world import Detection
 from .grounding import corroborate
-
-MODEL = "Qwen3VL-4B-Instruct-Q4_K_M.gguf"
-PROJECTOR = "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf"
 
 
 class GroundedRegion(BaseModel):
@@ -60,8 +58,12 @@ def encode_png(rgb):
 
 class LocalQwenVision:
     def __init__(self, *, directory=None, binary=None, text_only=False, context_tokens=3072):
-        self.directory = Path(directory or application_home() / "data/models/qwen3-vl")
-        self.binary = binary or os.environ.get("ANGELA_VISION_SERVER") or shutil.which("llama-server") or self.directory / "llama-server"
+        home = application_home()
+        self.directory = Path(directory or home / "data/models/qwen3-vl")
+        colocated = self.directory / "llama-server"
+        cached = home / f".cache/bootstrap/media/llama-{LLAMA_VERSION}/llama-server"
+        self.binary = (binary or os.environ.get("ANGELA_VISION_SERVER") or shutil.which("llama-server")
+                       or (colocated if os.access(colocated, os.X_OK) else cached))
         self._text_only = text_only
         self._context_tokens = context_tokens
         self.child = self.client = self.folder = None

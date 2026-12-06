@@ -16,7 +16,6 @@ import re
 from typing import Any
 
 from services.core.chatbot.prompts.final_answer_prompts import (
-    build_legacy_audit_prompt, build_legacy_rewrite_prompt,
     build_natural_audit_prompt, build_natural_rewrite_prompt,
 )
 from services.core.chatbot.llm.engine import Message
@@ -31,35 +30,6 @@ MAX_ANSWER_CHARS = 12_000
 
 def _digest(value: Any) -> str:
     return sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
-
-
-def _parse_object(value: Any) -> dict[str, Any]:
-    text = str(value or "").strip()
-    if text.startswith("```"):
-        text = text.split("\n", 1)[-1].rsplit("```", 1)[0]
-    try:
-        data = json.loads(text)
-    except (TypeError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def text_units(text: str, max_chars: int = 240) -> list[dict[str, Any]]:
-    """Partition the frozen answer without dropping whitespace or punctuation."""
-    if max_chars < 32:
-        raise ValueError("max_chars must be at least 32")
-    units: list[dict[str, Any]] = []
-    start = 0
-    while start < len(text):
-        end = min(len(text), start + max_chars)
-        if end < len(text):
-            matches = list(re.finditer(r"[。！？!?；;\n]", text[start:end]))
-            if matches and matches[-1].end() >= max_chars // 2:
-                end = start + matches[-1].end()
-        units.append({"id": len(units), "start": start, "end": end, "text": text[start:end]})
-        start = end
-    assert "".join(unit["text"] for unit in units) == text
-    return units
 
 
 def natural_text_units(text: str, max_chars: int = 320) -> list[dict[str, Any]]:
@@ -279,18 +249,9 @@ class FinalGateResult:
 
 
 class FinalAnswerGate:
-    def __init__(self, *, audit_engine: Any, rewrite_engine: Any | None = None,
-                 batch_size: int = 8, compact_protocol: bool = False,
-                 natural_protocol: bool = True):
-        if batch_size < 1 or batch_size > 8:
-            raise ValueError("batch_size must be between 1 and 8")
-        if not natural_protocol:
-            raise ValueError("legacy structured audit prompts are disabled")
+    def __init__(self, *, audit_engine: Any, rewrite_engine: Any | None = None):
         self.audit_engine = audit_engine
         self.rewrite_engine = rewrite_engine
-        self.batch_size = batch_size
-        self.compact_protocol = compact_protocol
-        self.natural_protocol = natural_protocol
 
     @staticmethod
     def _natural_audit_prompt(*, question: str, resolved_question: str,
@@ -340,15 +301,6 @@ class FinalAnswerGate:
                 return state, audits, reason
         return "approved", audits, ""
 
-    @staticmethod
-    def _audit_prompt(*, question: str, resolved_question: str, draft: str,
-                      snapshot: dict[str, Any], batch: list[dict[str, Any]],
-                      batch_id: int, batch_count: int, compact: bool = False) -> str:
-        return build_legacy_audit_prompt(
-            question=question, resolved_question=resolved_question, draft=draft,
-            snapshot=snapshot, batch=batch, batch_id=batch_id,
-            batch_count=batch_count, compact=compact)
-
     async def _call(self, engine: Any, messages: list[Message], *, stage: str,
                     task_context: str, attempts: list[dict[str, Any]],
                     expect_json: bool = False) -> tuple[Any, dict[str, Any]]:
@@ -385,139 +337,6 @@ class FinalAnswerGate:
                       text_sha256=sha256(str(response).encode()).hexdigest())
         return response, record
 
-    @staticmethod
-    def _validate_batch(parsed: dict[str, Any], batch: list[dict[str, Any]],
-                        batch_id: int, snapshot: dict[str, Any]) -> list[dict[str, str]]:
-        errors: list[dict[str, str]] = []
-        def add(code: str, detail: str) -> None:
-            errors.append({"code": code, "detail": detail})
-        if type(parsed.get("batch_id")) is not int or parsed["batch_id"] != batch_id:
-            add("batch_identity", "batch_id must be the exact integer requested")
-        if parsed.get("status") != "complete" or type(parsed.get("status")) is not str:
-            add("completion_state", "audit must explicitly complete")
-        rows = parsed.get("units")
-        if type(rows) is not list or len(rows) != len(batch):
-            add("unit_inventory", "missing or extra audited text units")
-            return errors
-        allowed = {(row["domain"], row["id"]): row for row in snapshot.get("evidence", [])
-                   if isinstance(row, dict) and type(row.get("domain")) is str
-                   and type(row.get("id")) is int}
-        for actual, expected in zip(rows, batch):
-            if type(actual) is not dict or any(
-                (type(actual.get(key)) is not type(expected[key])) or actual.get(key) != expected[key]
-                for key in ("id", "start", "end", "text")
-            ):
-                add("unit_identity", "audited unit identity differs from frozen text")
-                continue
-            kind = actual.get("classification")
-            claims = actual.get("claims")
-            if type(kind) is not str or kind not in ("factual", "nonfactual") or type(claims) is not list:
-                add("claim_schema", "invalid classification or claim list")
-                continue
-            if kind == "factual" and not claims:
-                add("claim_inventory", "factual unit without claims")
-            if kind == "nonfactual" and claims:
-                add("claim_schema", "nonfactual unit contains claims")
-            for claim in claims:
-                if type(claim) is not dict or type(claim.get("claim")) is not str or not claim["claim"].strip():
-                    add("claim_schema", "empty or malformed claim")
-                    continue
-                begin, end = claim.get("answer_start"), claim.get("answer_end")
-                if type(begin) is not int or type(end) is not int or not (expected["start"] <= begin < end <= expected["end"]):
-                    add("claim_span", "claim span outside frozen answer unit")
-                elif type(claim.get("answer_quote")) is not str or claim["answer_quote"] != expected["text"][begin - expected["start"]:end - expected["start"]]:
-                    add("claim_quote", "claim quote differs from frozen answer span")
-                ids = claim.get("evidence_ids")
-                domain = claim.get("domain")
-                supported = claim.get("supported")
-                scope = claim.get("claim_scope")
-                if type(scope) is not str or scope not in (
-                    "world_fact", "attributed_knowledge", "user_utterance", "user_preference",
-                    "dialogue_utterance", "persona_identity"
-                ):
-                    add("claim_scope", "missing or invalid claim scope")
-                if type(supported) is not bool or type(ids) is not list or type(domain) is not str or any(type(value) is not int for value in ids):
-                    add("support_schema", "invalid support decision or evidence reference type")
-                elif supported and (not ids or any((domain, value) not in allowed for value in ids)):
-                    add("evidence_reference", "supported claim lacks admitted evidence")
-                elif supported and type(scope) is str and any(
-                    scope not in allowed[(domain, value)].get("allowed_claim_scopes", []) for value in ids
-                ):
-                    add("evidence_use", "evidence cannot support this claim scope")
-                elif not supported:
-                    add("semantic_unsupported", "unsupported claim")
-        violations = parsed.get("violations")
-        if type(violations) is not list:
-            add("violation_schema", "invalid violations field")
-        elif violations:
-            add("semantic_violation", "auditor reported violations")
-        return errors
-
-    @staticmethod
-    def _normalize_compact(parsed: dict[str, Any], batch: list[dict[str, Any]]) -> dict[str, Any]:
-        """Resolve unique verbatim quotes locally; ambiguous quotes remain invalid."""
-        normalized = json.loads(json.dumps(parsed, ensure_ascii=False))
-        rows = normalized.get("units")
-        if type(rows) is not list:
-            return normalized
-        by_id = {unit["id"]: unit for unit in batch}
-        for row in rows:
-            if type(row) is not dict or type(row.get("id")) is not int:
-                continue
-            expected = by_id.get(row["id"])
-            if expected is None:
-                continue
-            row.update(start=expected["start"], end=expected["end"], text=expected["text"])
-            for claim in row.get("claims", []) if type(row.get("claims")) is list else []:
-                if type(claim) is not dict or type(claim.get("answer_quote")) is not str:
-                    continue
-                quote = claim["answer_quote"]
-                if not quote or expected["text"].count(quote) != 1:
-                    continue
-                start = expected["text"].index(quote) + expected["start"]
-                claim.update(answer_start=start, answer_end=start+len(quote))
-        return normalized
-
-    async def _check(self, *, question: str, resolved_question: str, draft: str,
-                     snapshot: dict[str, Any], task_context: str,
-                     attempts: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]], str]:
-        if len(draft) > MAX_ANSWER_CHARS:
-            return "incomplete", [], "answer overflow: character limit"
-        units = text_units(draft)
-        if not units:
-            return "incomplete", [], "empty answer"
-        if len(units) > MAX_UNITS:
-            return "incomplete", [], "answer overflow: pending text units"
-        batches = [units[i:i + self.batch_size] for i in range(0, len(units), self.batch_size)]
-        audits: list[dict[str, Any]] = []
-        for batch_id, batch in enumerate(batches):
-            prompt = self._audit_prompt(question=question, resolved_question=resolved_question,
-                                        draft=draft, snapshot=snapshot, batch=batch,
-                                        batch_id=batch_id, batch_count=len(batches),
-                                        compact=self.compact_protocol)
-            try:
-                response, meta = await self._call(self.audit_engine, [Message(role="user", content=prompt)],
-                                                  stage=f"final_audit_{batch_id}", task_context=task_context,
-                                                  attempts=attempts)
-            except Exception as exc:
-                return "error", audits, f"audit call failed: {type(exc).__name__}"
-            raw_parsed = _parse_object(response)
-            parsed = self._normalize_compact(raw_parsed, batch) if self.compact_protocol else raw_parsed
-            errors = self._validate_batch(parsed, batch, batch_id, snapshot)
-            if meta["finish_reason"] != "stop":
-                errors.append({"code": "finish_reason", "detail": f"audit finish reason: {meta['finish_reason']}"})
-            audits.append({"batch_id": batch_id, "unit_ids": [u["id"] for u in batch],
-                           "errors": errors, "raw_sha256": meta["text_sha256"],
-                           "raw_response": str(response), "raw_parsed_response": raw_parsed,
-                           "parsed_response": parsed,
-                           "source_snapshot": snapshot, "schema_version": POLICY_VERSION})
-            if errors:
-                structural = any(error["code"] not in ("semantic_unsupported", "semantic_violation")
-                                 for error in errors)
-                state = "incomplete" if structural else "rejected"
-                return state, audits, "; ".join(e["code"] for e in errors[:4])
-        return "approved", audits, ""
-
     async def enforce(self, *, question: str, draft: str, memory: Any, route: Any,
                       task_context: str, history_scope: str = "", resolved_question: str = "",
                       history_turns: list[dict[str, Any]] | None = None,
@@ -537,22 +356,17 @@ class FinalAnswerGate:
         def context_hash(text: str) -> str:
             return _digest({"question": question, "resolved_question": resolved_question,
                             "source_policy": snapshot, "final_text_sha256": sha256(text.encode()).hexdigest()})
-        check = self._check_natural if self.natural_protocol else self._check
-        state, audits, reason = await check(question=question,
+        state, audits, reason = await self._check_natural(question=question,
                                                    resolved_question=resolved_question or question,
                                                    draft=draft, snapshot=snapshot,
                                                    task_context=task_context, attempts=attempts)
         if state == "approved":
             return FinalGateResult(draft, "approved", draft_hash, draft_hash, context_hash(draft), audits, attempts)
         if self.rewrite_engine is not None and state == "rejected":
-            instruction = build_legacy_rewrite_prompt(
-                question=question, resolved_question=resolved_question,
-                draft=draft, reason=reason, snapshot=snapshot)
-            if self.natural_protocol:
-                readable, _ = _natural_evidence(snapshot, resolved_question or question)
-                instruction = build_natural_rewrite_prompt(
-                    question=question, draft=draft, reason=reason,
-                    readable=readable, persona_identity=persona_identity)
+            readable, _ = _natural_evidence(snapshot, resolved_question or question)
+            instruction = build_natural_rewrite_prompt(
+                question=question, draft=draft, reason=reason,
+                readable=readable, persona_identity=persona_identity)
             if output_language == "ja":
                 instruction += "\n" + JAPANESE_INSTRUCTION
             try:
@@ -561,7 +375,7 @@ class FinalAnswerGate:
                                                    attempts=attempts)
                 if meta["finish_reason"] == "stop" and str(rewritten).strip():
                     revised = str(rewritten)
-                    second_state, second_audits, second_reason = await check(
+                    second_state, second_audits, second_reason = await self._check_natural(
                         question=question, resolved_question=resolved_question or question,
                         draft=revised, snapshot=snapshot, task_context=task_context, attempts=attempts)
                     audits.extend(second_audits)

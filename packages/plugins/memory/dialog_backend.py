@@ -48,18 +48,22 @@ class DialogBackend:
         return datetime.now(self.zone).isoformat()
 
     async def initialize(self):
+        from .src.sennmem.dialog_graph import dialog_controller, dialog_graph_sources, recall_dialog_events
+
+        self._controller = dialog_controller(self.command)
+        self._graph_sources, self._rank = dialog_graph_sources, recall_dialog_events
+        self.initialize_source_ledger()
+
+    def initialize_source_ledger(self):
         try:
             from packages.plugins.memory.src.sennmem.dialog_memory import DialogMemory
             from packages.plugins.memory.src.sennmem.dialog_encoding import encode_turn
-            from packages.plugins.memory.src.sennmem.dialog_graph import dialog_controller, dialog_graph_sources, recall_dialog_events
             from packages.plugins.memory.src.sennmem.episode_time import calendar_window
             from packages.plugins.memory.src.sennmem.implicit_preference import implicit_query
         except ImportError as exc:
             raise RuntimeError("Install the SENNMEM package with dialog memory support in the chatbot environment") from exc
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self._controller = dialog_controller(self.command)
-        self._open, self._encode, self._rank = DialogMemory, encode_turn, recall_dialog_events
-        self._graph_sources = dialog_graph_sources
+        self._open, self._encode = DialogMemory, encode_turn
         self._calendar = calendar_window
         self._method_query = implicit_query
         with closing(self._open(self.path, "metadata")) as store:
@@ -83,6 +87,10 @@ class DialogBackend:
             if store.storage_identity != self.storage_identity:
                 raise RuntimeError("The active dialog store has been replaced")
             yield store
+
+    def candidate_sources(self, scope, question, reports, raw):
+        reports, scores, raw["graph"] = self._graph_sources(question, reports, controller=self._controller)
+        return reports, scores
 
     def authorize_knowledge_bases(self, identity, knowledge_bases):
         if knowledge_bases:
@@ -165,8 +173,7 @@ class DialogBackend:
             if viewing:
                 from .src.sennmem.dialog_viewing import as_viewing_report
                 reports = [matched for report in reports if (matched := as_viewing_report(report, window))]
-            reports, source_scores, raw["graph"] = self._graph_sources(question, reports,
-                                                       controller=self._controller)
+            reports, source_scores = self.candidate_sources(store.scope, question, reports, raw)
             if not reports:
                 return RetrievedMemory("", raw)
             source_ids = {report.source_id for report in reports}

@@ -81,8 +81,6 @@ async def create_runtime(runtime_type, *, memory_factory: Callable[[Path], Memor
             persona_fallback_address_factory=get_persona_fallback_address,
             sessions=sessions,
             journal=journal,
-            ingestion_worker=None,
-            growth_worker=None,
             request_planner=request_planner,
             generation_options_factory=model_settings_store.request_options,
             social_reasoner=psychology.reasoner if psychology else None,
@@ -99,8 +97,6 @@ async def create_runtime(runtime_type, *, memory_factory: Callable[[Path], Memor
         runtime = runtime_type(
             memory=memory,
             journal=journal,
-            ingestion_worker=None,
-            growth_worker=None,
             model_settings_store=model_settings_store,
             coordinator=coordinator,
             psychology_plugin=psychology,

@@ -2,6 +2,8 @@
 .env
 .env.*
 !.env.example
+/config.toml
+/config.migrated.toml
 /.agents/
 /.aws/
 /.codex/

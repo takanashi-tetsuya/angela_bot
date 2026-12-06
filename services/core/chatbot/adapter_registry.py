@@ -36,6 +36,7 @@ class AdapterSpec:
     dependency_modules: tuple[str, ...]
     required_env_groups: tuple[tuple[str, ...], ...]
     allowlist_envs: tuple[str, ...]
+    requires_extra: bool = True
 
     def load_starter(self) -> AdapterStarter:
         module = importlib.import_module(self.module)
@@ -43,14 +44,14 @@ class AdapterSpec:
 
 
 ADAPTER_SPECS: tuple[AdapterSpec, ...] = (
-    AdapterSpec("telegram", "ENABLE_TELEGRAM", "services.core.adapters.telegram", "start_telegram_adapter", ("telegram",), (("TELEGRAM_BOT_TOKEN",),), ("TELEGRAM_ALLOWED_USERS", "TELEGRAM_ALLOWED_CHATS")),
+    AdapterSpec("telegram", "ENABLE_TELEGRAM", "services.core.adapters.telegram", "start_telegram_adapter", ("telegram",), (("TELEGRAM_BOT_TOKEN",),), ("TELEGRAM_ALLOWED_USERS", "TELEGRAM_ALLOWED_CHATS"), requires_extra=False),
     AdapterSpec("discord", "ENABLE_DISCORD", "services.core.adapters.discord", "start_discord_adapter", ("discord",), (("DISCORD_BOT_TOKEN",),), ("DISCORD_ALLOWED_USERS", "DISCORD_ALLOWED_CHANNELS", "DISCORD_ALLOWED_GUILDS")),
     AdapterSpec("slack", "ENABLE_SLACK", "services.core.adapters.slack", "start_slack_adapter", ("slack_bolt", "aiohttp"), (("SLACK_BOT_TOKEN",), ("SLACK_APP_TOKEN",)), ("SLACK_ALLOWED_USERS", "SLACK_ALLOWED_CHANNELS", "SLACK_ALLOWED_TEAMS")),
     AdapterSpec("teams", "ENABLE_TEAMS", "services.core.adapters.teams", "start_teams_adapter", ("microsoft_teams",), (("TEAMS_CLIENT_ID", "CLIENT_ID"), ("TEAMS_TENANT_ID", "TENANT_ID")), ("TEAMS_ALLOWED_USERS", "TEAMS_ALLOWED_TENANTS", "TEAMS_ALLOWED_CONVERSATIONS")),
     AdapterSpec("lark", "ENABLE_LARK", "services.core.adapters.lark", "start_lark_adapter", ("lark_channel",), (("LARK_APP_ID",), ("LARK_APP_SECRET",)), ("LARK_ALLOWED_USERS", "LARK_ALLOWED_CHATS")),
     AdapterSpec("wecom", "ENABLE_WECOM", "services.core.adapters.wecom", "start_wecom_adapter", ("aibot",), (("WECOM_BOT_ID",), ("WECOM_SECRET",)), ("WECOM_ALLOWED_USERS", "WECOM_ALLOWED_CHATS")),
     AdapterSpec("dingtalk", "ENABLE_DINGTALK", "services.core.adapters.dingtalk", "start_dingtalk_adapter", ("dingtalk_stream", "aiohttp"), (("DINGTALK_CLIENT_ID",), ("DINGTALK_CLIENT_SECRET",)), ("DINGTALK_ALLOWED_USERS", "DINGTALK_ALLOWED_CONVERSATIONS")),
-    AdapterSpec("qq", "ENABLE_QQ", "services.core.adapters.qq", "start_qq_adapter", ("qqbot_agent_sdk", "httpx"), (("QQ_APP_ID",), ("QQ_CLIENT_SECRET",)), ("QQ_ALLOWED_USERS", "QQ_ALLOWED_CHATS")),
+    AdapterSpec("qq", "ENABLE_QQ", "services.core.adapters.qq", "start_qq_adapter", ("qqbot_agent_sdk", "httpx"), (("QQ_APP_ID",), ("QQ_CLIENT_SECRET",)), ("QQ_ALLOWED_USERS", "QQ_ALLOWED_CHATS"), requires_extra=False),
     AdapterSpec("line", "ENABLE_LINE", "services.core.adapters.line", "start_line_adapter", ("linebot", "aiohttp"), (("LINE_CHANNEL_SECRET",), ("LINE_CHANNEL_ACCESS_TOKEN",)), ("LINE_ALLOWED_USERS", "LINE_ALLOWED_CHATS")),
     AdapterSpec("whatsapp", "ENABLE_WHATSAPP", "services.core.adapters.whatsapp", "start_whatsapp_adapter", ("aiohttp",), (("WHATSAPP_APP_SECRET", "META_APP_SECRET"), ("WHATSAPP_VERIFY_TOKEN",), ("WHATSAPP_ACCESS_TOKEN",), ("WHATSAPP_GRAPH_API_VERSION", "META_GRAPH_API_VERSION"), ("WHATSAPP_PHONE_NUMBER_ID",)), ("WHATSAPP_ALLOWED_USERS", "WHATSAPP_ALLOWED_PHONE_NUMBER_IDS")),
     AdapterSpec("messenger", "ENABLE_MESSENGER", "services.core.adapters.messenger", "start_messenger_adapter", ("aiohttp",), (("MESSENGER_APP_SECRET", "META_APP_SECRET"), ("MESSENGER_VERIFY_TOKEN",), ("MESSENGER_PAGE_ACCESS_TOKEN",), ("MESSENGER_GRAPH_API_VERSION", "META_GRAPH_API_VERSION"), ("MESSENGER_PAGE_ID",)), ("MESSENGER_ALLOWED_USERS",)),
@@ -98,7 +99,7 @@ def validate_enabled_adapters(specs: list[AdapterSpec]) -> None:
             )
 
     listener_defaults = {
-        "teams": ("0.0.0.0", "TEAMS_PORT", "3978"),
+        "teams": ("0.0.0.0", "TEAMS_PORT", os.getenv("PORT", "3978")),
         "line": ("127.0.0.1", "LINE_WEBHOOK_PORT", "8081"),
         "whatsapp": ("0.0.0.0", "WHATSAPP_WEBHOOK_PORT", "8081"),
         "messenger": ("0.0.0.0", "MESSENGER_WEBHOOK_PORT", "8082"),

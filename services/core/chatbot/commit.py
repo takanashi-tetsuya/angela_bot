@@ -1,16 +1,16 @@
 """Apply a delivered exchange to its session, journal and opted-in plugins."""
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 from time import perf_counter
 
-from services.core.chatbot.call_options import accepts_keyword
 from services.core.chatbot.character_life import private_desktop
 from services.core.chatbot.reply import ChatReply, require_live_task
 from services.core.chatbot.turn import RecalledTurn
 from services.core.chatbot.trace.live import emit
 from services.core.chatbot.utils.logger import setup_logger
 from packages.protocol.contracts.delivery import exchange_turn_id
+from packages.protocol.contracts.memory import uses_source_ledger
 
 if TYPE_CHECKING:
     from services.core.chatbot.chat_service import ConversationCoordinator
@@ -22,19 +22,17 @@ logger = setup_logger(__name__)
 async def commit_turn(host: ConversationCoordinator, turn: RecalledTurn, chat_reply: ChatReply, started: float) -> None:
     identity, session_key = turn.request.identity, turn.request.session_key
     clean_text, memory_user_text, web_evidence = turn.request.text, turn.request.source_text, turn.request.web
-    memory, reply, consolidation = turn.memory, chat_reply.text, chat_reply.memory_consolidation
+    memory, reply = turn.memory, chat_reply.text
     delivery_id, memory_recorded_at = chat_reply.delivery_id, chat_reply.memory_recorded_at
     clarification_of = chat_reply.dialog_clarification_of
-    query, route = turn.plan.retrieval_question, turn.plan.route
     require_live_task()
     if (private_desktop(identity, session_key)
-            and getattr(host.memory_system, "backend_name", None) == "sennmem-dialog"
+            and uses_source_ledger(host.memory_system)
             and host.memory_system.source_was_forgotten(identity, session_key, exchange_turn_id(delivery_id, "user"))):
         return
     postprocess_started = perf_counter()
     emit("postprocess", "記憶與日誌後處理", status="started",
-         data={"growth_enabled": host.growth_worker is not None,
-               "journal_enabled": host.journal is not None})
+         data={"journal_enabled": host.journal is not None})
     # Delivery already succeeded: a slow/failed memory API must not
     # erase the conversation from the next turn's working context.
     host.sessions.add(session_key, "user", clean_text,
@@ -71,33 +69,10 @@ async def commit_turn(host: ConversationCoordinator, turn: RecalledTurn, chat_re
             emit('postprocess', '回答維護入隊失敗', status='error',
                  data={'error': type(exc).__name__})
             logger.error('回答已完成，維護入隊失敗：%s', type(exc).__name__)
-    if host.growth_worker is not None and web_evidence is None:
-        enqueue = host.growth_worker.enqueue
-        growth_kwargs: dict[str, Any] = {}
-        if accepts_keyword(enqueue, "consolidation_decision"):
-            growth_kwargs["consolidation_decision"] = consolidation
-        if accepts_keyword(enqueue, "memory"):
-            growth_kwargs["memory"] = memory
-        await enqueue(identity, query, route, **growth_kwargs)
-        emit("postprocess", "成長任務已入隊", status="completed")
     if host.journal is not None:
-        ready = await host.journal.record_exchange(
-            identity, clean_text, reply
-        )
+        await host.journal.record_exchange(identity, clean_text, reply)
         emit("postprocess", "對話日誌已記錄", status="completed",
              data={"user_text": clean_text, "assistant_text": reply})
-        if host.ingestion_worker is not None:
-            try:
-                await host.ingestion_worker.enqueue(ready)
-                emit("postprocess", "匯入任務已入隊", status="completed")
-            except Exception as exc:
-                emit("postprocess", "匯入任務入隊失敗", status="error",
-                     data={"error": type(exc).__name__})
-                # A rotated .ready file is crash-recoverable and will
-                # be discovered on the next worker start.
-                logger.error(
-                    "对话批次已落盘，但当前入队失败：%s", exc
-                )
     committed_at = perf_counter()
     chat_reply.timings["postprocess_seconds"] = round(
         committed_at - postprocess_started, 6

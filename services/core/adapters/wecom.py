@@ -6,12 +6,11 @@ import mimetypes
 import os
 from typing import Any
 
-from dotenv import load_dotenv
+from services.core.chatbot.settings import load_environment
 
 from services.core.chatbot.adapter_support import (
     AdapterRuntime,
     DebouncedDispatcher,
-    PROJECT_ROOT,
     require_access_policy,
     split_message,
     whitelist_values,
@@ -218,7 +217,8 @@ async def start_wecom_adapter(runtime: AdapterRuntime | None = None) -> None:
         raise RuntimeError(
             "请先安装企业微信官方依赖：pip install wecom-aibot-python-sdk"
         )
-    load_dotenv(PROJECT_ROOT / ".env")
+    if runtime is None:
+        load_environment()
     bot_id = os.getenv("WECOM_BOT_ID", "").strip()
     secret = os.getenv("WECOM_SECRET", "").strip()
     if not bot_id or not secret:

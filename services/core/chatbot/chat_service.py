@@ -8,7 +8,7 @@ from typing import Any, Awaitable, Callable
 from services.core.chatbot.call_options import accepts_keyword
 from services.core.chatbot.character_life import private_desktop
 from services.core.chatbot.commit import commit_turn
-from services.core.chatbot.conversation import ConversationIngestionWorker, ConversationJournal, ConversationSessionBuffer
+from services.core.chatbot.conversation import ConversationJournal, ConversationSessionBuffer
 from services.core.chatbot.final_answer_gate import FinalAnswerGate
 from services.core.chatbot.memory_guard import PrivateMemoryResponseGuard
 from services.core.chatbot.prompts import creative_memory_context, route_prompt_addendum
@@ -23,7 +23,7 @@ from services.core.chatbot.web_answer import WebEvidence
 from services.core.chatbot.web_terms import TurnNeeds
 from services.core.chatbot.writer import generate_reply, prepare_writer
 from packages.protocol.contracts.identity import PlatformIdentity
-from packages.protocol.contracts.memory import MemoryPlugin, MemoryRoute, RetrievedMemory, route_memory_query
+from packages.protocol.contracts.memory import MemoryPlugin, MemoryRoute, RetrievedMemory, route_memory_query, uses_source_ledger
 
 
 def _omit_social_guidance(value: Any, guidance: str) -> Any:
@@ -56,8 +56,6 @@ class ConversationCoordinator:
         private_memory_guard: PrivateMemoryResponseGuard | None = None,
         final_answer_gate: FinalAnswerGate | None = None,
         journal: ConversationJournal | None = None,
-        ingestion_worker: ConversationIngestionWorker | None = None,
-        growth_worker: Any | None = None,
         request_planner: ChatRequestPlanner | None = None,
         generation_options_factory: Callable[[PlatformIdentity], dict[str, Any]]
         | None = None,
@@ -76,8 +74,6 @@ class ConversationCoordinator:
         self.private_memory_guard = private_memory_guard
         self.final_answer_gate = final_answer_gate
         self.journal = journal
-        self.ingestion_worker = ingestion_worker
-        self.growth_worker = growth_worker
         self.request_planner = request_planner or ChatRequestPlanner(sessions=sessions)
         self.generation_options_factory = generation_options_factory
         self.social_reasoner = social_reasoner
@@ -193,7 +189,7 @@ class ConversationCoordinator:
                 and metadata.get("final_gate_state", "approved") == "approved"):
             options = {}
             if (private_desktop(identity, request.session_key)
-                    and getattr(self.memory_system, "backend_name", None) == "sennmem-dialog"
+                    and uses_source_ledger(self.memory_system)
                     and accepts_keyword(role.plan.propose_relationship, "dialogue_sources")):
                 options["dialogue_sources"] = relationship_dialogue_sources(turn)
             proposal = role.plan.propose_relationship(
