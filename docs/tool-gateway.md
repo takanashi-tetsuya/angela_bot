@@ -51,3 +51,10 @@ ANGELA_TEST_CODEX=1 ANGELA_TEST_PODMAN=1 .venv/bin/python -m pytest tests/securi
 任務的檔案觀測讀取完整 UTF-8 內容，單檔上限為 8 KiB。超過上限會回報錯誤，因此檔尾變更也能反映於條件比對和證據摘要。
 
 執行帳本位於 `$ANGELA_HOME/data/tool_gateway/receipts.sqlite`。Gateway 在動作開始前將唯一執行 ID 寫入帳本。相同 ID 與參數的重送可讀回已完成結果；跨任務或參數不符的重送會被拒絕。若程序在外部動作開始後、回執寫入前遭中斷，執行結果標記為不確定，須先由使用者核對實際檔案與日誌。已開始的受限操作與同一任務的撤銷依序處理。操作員可以透過 `TaskGatewayAdmin.inspect(task_id, execution_id)` 查閱到期或撤銷後的回執。[執行帳本](../services/tool_gateway/task_ledger.py) · [跨任務與中斷測試](../tests/security/test_task_gateway.py)
+
+
+## 本機唯讀診斷（桌寵及 Telegram）
+
+在根目錄 `.env` 中設定 `ANGELA_HOST_DIAGNOSTICS=1` 開啟本機私聊的固定診斷。Telegram 還需設定 `ANGELA_HOST_DIAGNOSTICS_TELEGRAM_USER_ID` 為自己的數字 ID、啟用白名單並將同一 ID 加入 `allowed_users`。只能在這個帳號的私聊使用；群聊、其他平台和其他帳號沒有授權。
+
+可輸入 `/diag` 查詢能力，`/diag os`、`/diag time`、`/diag cpu`、`/diag ram`、`/diag disk`、`/diag gpu` 執行固定診斷，也可說「幫我查看顯存」或「幫我查看內存」。執行透過原有 Gateway L0 規則及匹配版本的 Codex 沙盒，沒有參數、任意 Shell、網路、檔案寫入或批准接口。若沙盒、GPU 驅動或平台權限不足就回報失敗，不降級到無沙盒執行。輸出直接回覆使用者，不交給模型產生新指令。

@@ -151,6 +151,11 @@ class AdapterRuntime:
         *,
         conversation_key: str | None = None,
     ) -> str | None:
+        from services.core.chatbot.host_diagnostics import diagnostic_reply
+
+        diagnosis = await diagnostic_reply(identity, command_line, conversation_key)
+        if diagnosis is not None:
+            return diagnosis
         parts = command_line.strip().split()
         if not parts or not parts[0].startswith("/"):
             return None
