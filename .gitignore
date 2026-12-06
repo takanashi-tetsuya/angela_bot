@@ -59,3 +59,5 @@ dist/
 /packages/plugins/voice/assets/luna-emotion-ranked/*.bin
 /packages/plugins/voice/assets/luna-emotion-v1/*.bin
 /packages/plugins/voice/assets/luna-ja-training/*.bin
+
+.env~
