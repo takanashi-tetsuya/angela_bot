@@ -8,13 +8,14 @@ from packages.plugins.memory.src.sennmem.store import MemoryStore
 from packages.protocol.contracts.identity import PlatformIdentity
 from services.core.adapters.desktop import DesktopChat, desktop_profile
 from services.core.chatbot.persona import get_persona_names, get_speaking_persona_prompt
+from services.core.chatbot.settings import resource_path
 from services.core.chatbot.web_terms import classify_chat_turn
 from services.core.event_bus import EventBus
 from services.core.state_manager import StateManager
 
 
 def test_canon_install_and_sources(tmp_path):
-    profile = desktop_profile()
+    profile = resource_path("prompts/angela_2014.toml")
     with ThreadPoolExecutor(max_workers=4) as pool:
         paths = list(pool.map(lambda _: install_character_library(profile, tmp_path), range(4)))
     assert len(set(paths)) == 1
@@ -47,6 +48,7 @@ def test_desktop_turn_scopes_its_persona():
             await desktop.close()
         names, prompt, session = observed[0]
         assert "アンジェラ・バルザック" in names and "日本語" in prompt and "阿洛娜" not in prompt
+        assert "DEVA" not in prompt and "丁戈" not in prompt
         assert session == "desktop:local:session:default"
         assert get_persona_names() == previous
     asyncio.run(exercise())
@@ -59,14 +61,14 @@ def test_desktop_reopens_personal_memory_with_canon_isolated(tmp_path, monkeypat
     other = PlatformIdentity("desktop", "different")
     session = who.key + ":session:default"
     async def exercise():
-        first = character_memory(tmp_path, desktop_profile())
+        first = character_memory(tmp_path, resource_path("prompts/angela_2014.toml"))
         await first.initialize()
         try:
             await first.commit_delivered_exchange(who, "私のことはアオと呼んでください。", "わかったわ。", session_id=session,
                 delivery_id="b0b42beb-aab6-45e0-a370-f4506560a04a", recorded_at="2026-11-23T08:00:00+09:00")
         finally:
             await first.close()
-        second = character_memory(tmp_path, desktop_profile())
+        second = character_memory(tmp_path, resource_path("prompts/angela_2014.toml"))
         await second.initialize()
         try:
             assert any("アオ" in text for _, text in second.recent_sources(who, session))

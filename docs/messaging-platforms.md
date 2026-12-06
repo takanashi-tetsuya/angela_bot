@@ -1,6 +1,6 @@
 # 聊天平台
 
-`./start --bot` 啟動已啟用的平台，由同一個 Angela 對話核心處理訊息、回覆及本機 Mem0 記憶。平台回覆預設使用 Angela 人設與日語。使用者、聊天室及話題沿用各適配器的識別方式。內建《樂園追放》摘要可供查詢，也可在配置中登記其他文件庫與讀者範圍。 [配置與知識庫遷移](deployment.md)
+`./start --bot` 啟動已啟用的平台，由同一個 Angela 對話核心處理訊息、回覆及本機 Mem0 記憶。平台回覆預設使用 Angela 人設與日語。使用者、聊天室及話題沿用各適配器的識別方式。預設沒有預載電影經歷或知識庫；可以在配置中登記文件庫及讀者範圍。 [配置與知識庫遷移](deployment.md)
 
 1. 複製 `config.example.toml` 和 `.env.example`，分別命名為 `config.toml` 和 `.env`。在 `[platforms.telegram]` 或 `[platforms.qq]` 設定 `enabled = true` 與允許名單，憑證填入 `.env`。
 2. 設定雲端模型，或沿用這台機器已安裝的 Qwen3-VL。使用 `./start --bot --local-model` 可指定本機推理，啟動器會重用既有的權重和 `llama-server`。平台模式只配置 Python 依賴。

@@ -33,7 +33,6 @@ async def run_adapters(*, check: bool = False, force_local: bool = False) -> Non
     platforms = ", ".join(spec.name for spec in specs)
     built_in = angela_profile()
     profile = resource_path(os.environ["PERSONA_CONFIG_PATH"]) if os.getenv("PERSONA_CONFIG_PATH") else built_in
-    memory_factory = partial(load_memory, character_profile=built_in if profile == built_in else None)
 
     async with AsyncExitStack() as cleanup:
         cleanup.enter_context(use_persona(profile))
@@ -60,7 +59,7 @@ async def run_adapters(*, check: bool = False, force_local: bool = False) -> Non
             return
 
         logger.info("已通过适配器预检：%s (%s)", platforms, routing)
-        runtime = await AdapterRuntime.create(memory_factory=memory_factory, engine_factory=engine_factory)
+        runtime = await AdapterRuntime.create(memory_factory=load_memory, engine_factory=engine_factory)
         cleanup.push_async_callback(runtime.close)
         if local_model is not None:
             from services.core.chatbot.qq_topic_review import QQTopicReviewer

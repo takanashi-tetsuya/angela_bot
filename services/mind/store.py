@@ -235,6 +235,11 @@ class MindStore:
         with self._transaction() as db:
             now = self.clock()
             ref, inserted = self._event(db, producer, source_id, kind, text, audience, now)
+            if inserted and producer == "character.profile" and kind == "identity.profile":
+                # A profile is replaceable configuration, not cumulative experience.
+                # Preserve the journal but do not ask the model to review superseded profiles.
+                db.execute("""UPDATE events SET reviewed=1 WHERE owner=? AND producer=?
+                              AND kind=? AND id<>?""", (self.owner, producer, kind, ref))
             if inserted:
                 db.execute("UPDATE mind_state SET version=version+?, next_wake=MIN(next_wake,?) WHERE owner=?",
                            (int(foreground), now, self.owner))
@@ -441,6 +446,10 @@ class MindStore:
                                           (self.owner, *chunk)):
                         if row["id"] not in events:
                             events[row["id"]] = self._event_record(db, row)
+            # Older configuration remains in the journal, not in cognition prompts, even
+            # when linked by a historical note. No conversational sources are deleted.
+            events = {key: event for key, event in events.items()
+                      if event.producer != "character.profile" or (profile and key == profile["id"])}
             return MindSnapshot(owner=self.owner, version=state["version"], consumed_cursor=consumed, cursor=watermark,
                                 pending_events=list(pending), revisit=due["id"] if due else None,
                                 next_wake=state["next_wake"], focus=state["focus"], board=board,

@@ -28,7 +28,7 @@ _session_profile: ContextVar[Path | None] = ContextVar("session_persona", defaul
 
 
 def angela_profile() -> Path:
-    return resource_path("prompts/angela_2014.toml")
+    return resource_path("prompts/angela_initial.toml")
 
 
 @contextmanager

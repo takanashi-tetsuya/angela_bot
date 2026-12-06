@@ -31,7 +31,7 @@ async def create_desktop_runtime(*, character_life=None, local_model=None):
 
     profile = desktop_profile()
     with use_persona(profile):
-        return await AdapterRuntime.create(memory_factory=partial(load_memory, character_profile=profile),
+        return await AdapterRuntime.create(memory_factory=load_memory,
                                            character_life=character_life,
                                            engine_factory=partial(EngineFactory.local, model=local_model)
                                            if local_model is not None else None)

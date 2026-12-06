@@ -86,7 +86,7 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 
 ## 使用記憶庫
 
-Mem0 將已送達的使用者原話索引到本機 Qdrant，既有對話會按原身分與會話重新建立索引。可用 `/memory_status`、`/episodes`、`/forget_episode` 操作對話記憶，或用 `/tei ディンゴ` 搜尋內建劇情。舊 SENNMEM 發佈可在本機匯出成 Mem0 文件庫。 [記憶遷移與 BGE-M3 設定](docs/deployment.md)
+Mem0 將已送達的使用者原話索引到本機 Qdrant，既有對話會按原身分與會話重新建立索引。可用 `/memory_status`、`/episodes`、`/forget_episode` 操作對話記憶；預設不預載電影劇情，可按配置查詢有來源的文件庫。舊 SENNMEM 發佈可在本機匯出成 Mem0 文件庫。 [記憶遷移與 BGE-M3 設定](docs/deployment.md)
 
 原始碼啟動的資料預設儲存在專案目錄下。安裝 wheel 時使用 `$XDG_DATA_HOME/angela-chatbot`，未設定 XDG 時使用 `~/.local/share/angela-chatbot`。可用 `ANGELA_HOME` 指定共同的設定、素材和資料根目錄。
 
