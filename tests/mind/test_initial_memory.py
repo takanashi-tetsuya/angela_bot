@@ -24,9 +24,23 @@ class InitialMemoryTests(unittest.TestCase):
         self.assertEqual(set(profile), {"persona", "desktop_attention"})
         self.assertEqual(profile["persona"]["reply_language"], "ja")
         self.assertIn("アンジェラ・バルザック", profile["persona"]["name"])
-        self.assertNotIn("DEVA", raw)
+        self.assertIn("ディーヴァ", raw)
+        self.assertIn("ディンゴ", raw)
+        self.assertIn("フロンティアセッター", raw)
+        self.assertFalse(profile.get("episode"))
+        self.assertFalse(profile.get("concept"))
+        self.assertNotIn("A local AI companion", raw)
         self.assertNotIn("Frontier Setter", raw)
         self.assertNotIn("丁戈", raw)
+
+    def test_legacy_background_uses_japanese_terms(self):
+        profile = tomllib.loads((ROOT / "services/core/chatbot/prompts/angela_2014.toml").read_text())
+        self.assertEqual(profile["persona"]["name"], "アンジェラ・バルザック")
+        self.assertEqual(len(profile["episode"]), 6)
+        self.assertEqual(len(profile["concept"]), 4)
+        self.assertEqual(len(profile["connection"]), 4)
+        self.assertEqual(profile["episode"][1]["terms"][1], "フロンティアセッター")
+        self.assertEqual(profile["episode"][2]["terms"][0], "マテリアルボディ")
 
     def test_new_memory_and_existing_ledger_are_not_seeded(self):
         async def scenario(root):
