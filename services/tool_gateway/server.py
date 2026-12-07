@@ -1,6 +1,7 @@
 """An independent, session-scoped tool service over inherited standard I/O."""
 from dataclasses import replace
 import json
+import os
 import subprocess
 import sys
 from time import monotonic
@@ -11,7 +12,7 @@ from packages.protocol.contracts.paths import application_home
 from .approval_manager import ApprovalManager, ApprovalRequest
 from .audit_log import AuditLog
 from .command_executor import execute
-from .policy_engine import MANUAL_ONLY, load_policy
+from .policy_engine import INTERACTIVE_DIAGNOSTICS, MANUAL_ONLY, load_policy
 from .workspace import Workspace, WorkspaceConflict
 
 MAX_FRAME = 64 * 1024
@@ -34,11 +35,16 @@ class GatewaySession:
             self._audit.manual_denial(request_id, name)
             return {"type": "tool.result", "payload": {"request_id": request_id, "name": name, "level": "L3",
                     "status": "denied", "output": "Manual workflow required for this operation", "exit_code": None}}
+        if isinstance(name, str) and name in INTERACTIVE_DIAGNOSTICS and os.getenv("ANGELA_HOST_DIAGNOSTICS") != "1":
+            self._audit.record("request_rejected")
+            raise ValueError("Interactive host diagnostics are disabled")
         policy = load_policy(self._policy_path)
         try:
             command = policy.command(name, arguments)
             if name == "write_file":
                 command = replace(command, revision=self._workspace.revision(command.argv[1]))
+            if name == "reviewed_run_test" and self._workspace.revision(command.argv[3]) != command.revision:
+                raise ValueError("Registered test does not match operator digest")
         except (ValueError, OSError) as error:
             self._audit.record("request_rejected")
             raise ValueError("Request denied: invalid operation, authority or workspace file") from error
@@ -55,11 +61,13 @@ class GatewaySession:
             self._audit.record("review_" + review, request)
             if review not in {"allowed", "unconfigured"}:
                 return self._result(request, "denied", "Automatic review declined this request", None)
-            request = self._approvals.issue(command, policy.approval_ttl_seconds, request_id=request.request_id)
+            request = self._approvals.issue(command, min(60, policy.approval_ttl_seconds) if name == "reviewed_run_test" else policy.approval_ttl_seconds, request_id=request.request_id)
             self._audit.record("approval_requested", request)
             argv = list(command.argv)
             if name == "write_file":
                 argv.append("create" if command.revision == "new" else "replace sha256:" + command.revision)
+            if name == "reviewed_run_test":
+                argv.append("sha256:" + command.revision)
             return {"type": "tool.approval_requested", "payload": {
                 "request_id": request.request_id, "name": name, "argv": argv, "level": command.level,
             }}

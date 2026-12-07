@@ -19,11 +19,11 @@
 
 每條桌面連線持有自己的 Gateway 子程序，使用私有標準輸入輸出交換 JSON。L2 核准綁定完整參數、原始檔版本和連線，60 秒失效，批准時重新檢查有效政策。日誌位於 `$ANGELA_HOME/logs/tool_gateway.jsonl`，權限為 0600，包含指令、請求 ID、決定、執行狀態和退出碼。同一個 L2 請求的獨立審查紀錄以 `review_allowed`、`review_denied`、`review_unconfigured` 或 `review_unavailable` 標示模型放行、拒絕、未配置或服務異常；後續的 `approved` 才代表使用者同意。執行輸出有長度上限。讀檔的結果和欲寫入的正文以摘要記錄，以免日誌另存一份私人檔案。
 
-L1 採 Rootless Podman、唯讀根檔案系統、獨立 /work tmpfs、無網路，限制 1 CPU、128 MiB、32 個程序與 12 秒容器時限。只透過 stdin 送入點名的 Python 檔案。容器中掛入的主機檔案只有釘版的 Codex 沙盒執行檔，掛載唯讀。子程序以非 root 執行，清除 capabilities、代理設定和額外環境。Podman 不可用時，測試會失敗並回報原因。L2 外連由主機端限定的 HTTPS 操作執行，不開放容器網路。[容器配置](../services/tool_gateway/sandbox_manager.py) · [政策](../services/tool_gateway/policies/default.yaml)
+L1 採 Rootless Podman、唯讀根檔案系統、獨立 /work tmpfs、無網路，限制 1 CPU、128 MiB、32 個程序與 12 秒容器時限。只透過 stdin 送入點名的 Python 檔案。不再掛載 Codex 沙盒或其他指定的主機檔案；Podman 使用自身的 Linux 命名空間與預設 seccomp 政策。子程序以非 root 執行，清除 capabilities、代理設定和額外環境。Podman 不可用時，測試會失敗並回報原因。L2 外連由主機端限定的 HTTPS 操作執行，不開放容器網路。[容器配置](../services/tool_gateway/sandbox_manager.py) · [政策](../services/tool_gateway/policies/default.yaml)
 
 ## 直接引用的 Codex 程式碼
 
-專案保留 OpenAI Codex `rust-v0.166.0` 的 Linux 沙盒、Guardian reviewer、原始審查政策與授權。原生診斷使用匹配版 `codex sandbox`，只讀取最小系統資源和專屬工作目錄。Podman 中的測試再經 Codex Linux helper，以 external filesystem profile 和 restricted network 疊加原生 syscall 過濾。可用 `ANGELA_CODEX_BIN` 指定該版 Codex 絕對路徑。[上游原始碼](https://github.com/openai/codex/tree/6ff1e1ca3b30fc8b914720681fcf5fe62e95f856) · [副本與來源](../third_party/codex/PROVENANCE.md)
+專案保留 OpenAI Codex `rust-v0.166.0` 的 Linux 沙盒與 Guardian reviewer 的原始碼、政策及授權，作為歷史來源和可選審查介面。日常工具執行不再呼叫外部 Codex CLI。固定診斷由原生唯讀介面執行；L1 測試使用 Rootless Podman 的隔離。只有可選 Guardian 審查介面需要 Rust 構建。
 
 Guardian 使用上游同步審查模板、租戶政策、結構化 schema 和直接編譯的 Rust 判讀程式。Angela 把這次操作交給本機模型，再把判讀結果交給硬性政策。模型拒絕、故障或輸出無效時，已啟用的審查流程拒絕該操作。模型准許的 L2 仍須人工批准。審查只使用此次工具請求；聊天帳號的完整對話及其他應用的歷史不提供給審查模型。Codex 託管服務的 reviewer 權重與服務端狀態由 OpenAI 管理。[OpenAI Docs 的自動審查說明](https://developers.openai.com/api/docs/guides/agents-api/sessions/approvals)
 
@@ -39,7 +39,7 @@ install -m755 infra/codex_guardian/target/release/angela-guardian .venv/bin/ange
 ```bash
 podman pull docker.io/library/python@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
 podman build --network=none --pull=never -t localhost/angela-tool-sandbox:m4 -f infra/sandbox/Containerfile infra/sandbox
-ANGELA_TEST_CODEX=1 ANGELA_TEST_PODMAN=1 .venv/bin/python -m pytest tests/security tests/integration/test_gateway_service.py
+ANGELA_TEST_PODMAN=1 .venv/bin/python -m unittest tests.mind.test_native_diagnostics -v
 ```
 
 ## 自主任務的授權與回執
@@ -51,3 +51,32 @@ ANGELA_TEST_CODEX=1 ANGELA_TEST_PODMAN=1 .venv/bin/python -m pytest tests/securi
 任務的檔案觀測讀取完整 UTF-8 內容，單檔上限為 8 KiB。超過上限會回報錯誤，因此檔尾變更也能反映於條件比對和證據摘要。
 
 執行帳本位於 `$ANGELA_HOME/data/tool_gateway/receipts.sqlite`。Gateway 在動作開始前將唯一執行 ID 寫入帳本。相同 ID 與參數的重送可讀回已完成結果；跨任務或參數不符的重送會被拒絕。若程序在外部動作開始後、回執寫入前遭中斷，執行結果標記為不確定，須先由使用者核對實際檔案與日誌。已開始的受限操作與同一任務的撤銷依序處理。操作員可以透過 `TaskGatewayAdmin.inspect(task_id, execution_id)` 查閱到期或撤銷後的回執。[執行帳本](../services/tool_gateway/task_ledger.py) · [跨任務與中斷測試](../tests/security/test_task_gateway.py)
+
+
+## 本機唯讀診斷（桌寵及 Telegram）
+
+在根目錄 `.env` 中設定 `ANGELA_HOST_DIAGNOSTICS=1` 開啟本機私聊的固定診斷。Telegram 還需設定 `ANGELA_HOST_DIAGNOSTICS_TELEGRAM_USER_ID` 為自己的數字 ID、啟用白名單並將同一 ID 加入 `allowed_users`。只能在這個帳號的私聊使用；群聊、其他平台和其他帳號沒有授權。
+
+可輸入 `/diag` 查詢能力，`/diag os`、`/diag time`、`/diag cpu`、`/diag ram`、`/diag disk`、`/diag gpu` 執行固定診斷，也可說「幫我查看顯存」或「幫我查看內存」。執行透過原有 Gateway L0 規則及固定原生唯讀模組，不執行任意 Shell，沒有模型提供的路徑、網路、檔案寫入或批准接口。此模組由有時限及輸出限制的獨立子程序執行；Linux 系統資料來自標準函式庫與固定 proc 路徑，GPU 資料來自系統 NVML。若驅動或平台不足就回報失敗。成功後將本輪請求與實測資料交給本機純文字模型，以日文自然回覆；程式另附未經改寫的實測數值。模型只負責敘述，沒有工具接口或後續執行權。模型失敗時仍返回真實診斷結果。
+
+不需要記住指令：若使用者在已授權私聊提出明確的電腦狀態查詢，而常見措辭未直接匹配，系統將本輪請求交給配置的 HTTP loopback 本機文字模型。模型僅能從該請求允許的具名診斷中選出一項（或拒絕），之後仍由同一 Gateway 執行。無模型時不執行不明確請求；多項、任意 Shell、寫入、背景或模型自行生成的指令不在此接口範圍。
+
+### 本機安裝與測試
+
+固定診斷不需要 Podman、Codex CLI、Rust 或額外 Python 套件。Podman 僅在執行已註冊的開發測試工具時啟用，使用前須由操作者安裝 rootless 環境並建立上述固定映像，不能將主機 Shell、任意命令、使用者家目錄、憑證、容器 API socket 或 GPU 裝置交給模型。請使用受信任的 Podman 配置，不要替容器設定額外預設掛載、網路或權限。容器仍與主機共用 Linux 核心，不能宣稱等同虛擬機隔離。
+
+舊實驗版的 `ANGELA_DIAGNOSTICS_SANDBOX_BIN` 與 `ANGELA_CODEX_BIN` 不再參與執行，可從 `.env` 移除。原本固定診斷及 Telegram 授權仍必須保留；在私人聊天可用 `/diag gpu` 或自然語言查詢。
+
+每次成功診斷會記錄 `Host diagnostic completed`，本機模型請求會記錄 `Local structured text request` 及模型名稱與 schema；不記錄對話文字或金鑰。常見措辭無需模型選擇，但仍會在工具完成後呼叫模型生成回覆。
+
+### 一次性審核的已登記測試
+
+操作者可額外啟用 `ANGELA_REVIEWED_TESTS=1`，在 `.env` 指定一個已由人員審查的 `ANGELA_REVIEWED_TEST_FILE`（專用工作目錄內的相對 `.py` 路徑）及其 `ANGELA_REVIEWED_TEST_SHA256`（完整內容的 SHA-256）。此測試不接收聊天或模型提供的檔名、程式內容或命令參數，也不允許自主任務授權。
+
+在已授權私聊中說「執行已登記的測試」或「登録済みのテストを実行して」，本機模型只可選擇提出該項測試或拒絕；不提供任意 Shell。若需要排查模型，可直接用 `/test_review` 提案。Gateway 檢查固定政策、檔案摘要及可選審查器，然後顯示檔名、sandbox、摘要與本次核准 ID。使用 `/test_approve ID` 或 `/test_deny ID`，在最多 60 秒內作出一次決定。相同 ID 不得重複使用，其他帳號、群組、重啟後的舊 ID 均無效。核准時重新驗證設定及實際送進容器的檔案內容；檔案變動即拒絕。沒有模型產生的命令可在主機上執行。結果直接返回該私聊，審計只記錄結果摘要，不保存測試輸出正文。
+
+### 時間與公開城市天氣
+
+主模型的每次正常回覆都附有應用程式提供的當前時鐘，精確至分鐘，不會將時間當作歷史記憶。已授權私聊可在 `.env` 設定 `ANGELA_TIMEZONE=Asia/Tokyo`，未設定時使用主機時區；其他會話只取得 UTC。明確詢問「現在幾點」或「今何時？」會即時讀取時鐘並由本機模型組織回覆。
+
+天氣功能預設關閉；操作者可在 `.env` 選擇 `ANGELA_WEATHER_ENABLED=1` 並設定 `ANGELA_WEATHER_LOCATION=Tokyo, Japan`（可省略，當未指定城市時會詢問）。僅在已授權私聊的明確查詢中使用固定的 Open-Meteo HTTPS 地理編碼與預報接口，傳送公開城市名及氣象查詢座標，不傳送對話、記憶、憑證或精確住址。支援今日、明日與目前天氣，例如「東京明天天氣」「今日の天気を教えて」，也可使用 `/weather Tokyo, Japan`。城市模糊或外部接口失敗時不猜測。回覆由本機模型組織並附上帶時間與地點的原始氣象數值及來源。氣象資料是模型推估與預報，不是直接觀測；服務依其使用條款及來源標註使用。[Open-Meteo 預報 API](https://open-meteo.com/en/docs) · [城市查詢 API](https://open-meteo.com/en/docs/geocoding-api)。

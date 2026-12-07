@@ -12,7 +12,7 @@ from .approval_manager import ApprovalRequest
 from .audit_log import AuditLog
 from .codex_guard import review_outcome
 from .command_executor import execute
-from .policy_engine import LEVELS, load_policy
+from .policy_engine import INTERACTIVE_DIAGNOSTICS, LEVELS, load_policy
 from .task_ledger import TaskLedger, identifier, packed, transaction
 from .workspace import FILE_LIMIT, Workspace, WorkspaceConflict
 
@@ -29,6 +29,8 @@ def _normalize_grants(grants, policy):
             raise ValueError("Invalid grant fields")
         name, arguments = grant["name"], grant["arguments"]
         standing = grant.get("standing", False)
+        if isinstance(name, str) and (name in INTERACTIVE_DIAGNOSTICS or name == "reviewed_run_test"):
+            raise ValueError("Operation is interactive only")
         if (not isinstance(arguments, dict) or type(standing) is not bool
                 or (standing and name not in _NETWORK_READS)):
             raise ValueError("Standing approval is limited to exact public read-only sources")

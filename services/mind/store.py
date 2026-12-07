@@ -235,6 +235,11 @@ class MindStore:
         with self._transaction() as db:
             now = self.clock()
             ref, inserted = self._event(db, producer, source_id, kind, text, audience, now)
+            if inserted and producer == "character.profile" and kind == "identity.profile":
+                # A profile is replaceable configuration, not cumulative experience.
+                # Preserve the journal but do not ask the model to review superseded profiles.
+                db.execute("""UPDATE events SET reviewed=1 WHERE owner=? AND producer=?
+                              AND kind=? AND id<>?""", (self.owner, producer, kind, ref))
             if inserted:
                 db.execute("UPDATE mind_state SET version=version+?, next_wake=MIN(next_wake,?) WHERE owner=?",
                            (int(foreground), now, self.owner))
@@ -441,6 +446,10 @@ class MindStore:
                                           (self.owner, *chunk)):
                         if row["id"] not in events:
                             events[row["id"]] = self._event_record(db, row)
+            # Older configuration remains in the journal, not in cognition prompts, even
+            # when linked by a historical note. No conversational sources are deleted.
+            events = {key: event for key, event in events.items()
+                      if event.producer != "character.profile" or (profile and key == profile["id"])}
             return MindSnapshot(owner=self.owner, version=state["version"], consumed_cursor=consumed, cursor=watermark,
                                 pending_events=list(pending), revisit=due["id"] if due else None,
                                 next_wake=state["next_wake"], focus=state["focus"], board=board,
@@ -463,7 +472,7 @@ class MindStore:
         db.execute("""INSERT INTO notes(owner,id,text,kind,activity,speak,utterance,at,revisit_at,audience,emotion)
                    VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
                    (self.owner, focus, note.text, note.kind, note.activity,
-                    bool(note.utterance and self.owner == "desktop:local") or (note.speak and audience == "shareable"),
+                    bool(note.utterance and (self.owner == "desktop:local" or self.owner.startswith("telegram:"))) or (note.speak and audience == "shareable"),
                     note.utterance, now, wake, audience, note.emotion))
         self._index_terms(db, self.owner, focus, note.text)
         # Withdrawal covers every input the model saw, even sources it did not explicitly cite.
@@ -624,7 +633,7 @@ class MindStore:
         return db.execute("""SELECT n.* FROM notes n JOIN mind_state m ON m.owner=n.owner AND m.focus=n.id
                           WHERE n.owner=? AND n.valid=1 AND n.at BETWEEN ? AND ?
                           AND ((?='body' AND n.activity IS NOT NULL)
-                               OR (?='speech' AND n.speak=1 AND (n.audience='shareable' OR (n.utterance IS NOT NULL AND n.owner='desktop:local'))))
+                               OR (?='speech' AND n.speak=1 AND (n.audience='shareable' OR (n.utterance IS NOT NULL AND (n.owner='desktop:local' OR n.owner LIKE 'telegram:%')))))
                           AND (?=0 OR NOT EXISTS (SELECT 1 FROM output_claims c WHERE c.note_id=n.id AND c.channel=?))
                           AND NOT EXISTS (SELECT 1 FROM rollout r WHERE r.owner=n.owner AND r.mode!='active')""",
                           (self.owner, now - 600, now, channel, channel, unclaimed, channel)).fetchone()
@@ -636,6 +645,28 @@ class MindStore:
 
     def presentation_note(self) -> MindNote | None:
         return self._next_output("body")
+
+    def remote_text_allowed(self, note_id):
+        """For remote text, all transitive sources must be ordinary dialogue/profile.
+        A private screen or renderer observation must not be forwarded to Telegram.
+        """
+        with self._transaction(write=False) as db:
+            invalid = db.execute("""
+                WITH RECURSIVE ancestors(id) AS (
+                    SELECT source FROM note_links WHERE owner=? AND note_id=?
+                    UNION SELECT l.source FROM note_links l JOIN ancestors a ON l.note_id=a.id WHERE l.owner=?
+                )
+                SELECT 1 FROM ancestors a
+                LEFT JOIN events e ON e.owner=? AND e.id=a.id
+                LEFT JOIN notes n ON n.owner=? AND n.id=a.id
+                WHERE (e.id IS NULL AND n.id IS NULL) OR (n.id IS NOT NULL AND n.valid=0)
+                   OR (e.id IS NOT NULL AND (e.revoked=1 OR NOT (
+                    e.producer IN ('desktop.dialogue','character.profile')
+                    OR (e.producer='mind.board' AND e.source_id='initial')
+                    OR (e.producer='mind.renderer' AND e.kind='speech.result')
+                   ))) LIMIT 1
+            """, (self.owner, note_id, self.owner, self.owner, self.owner)).fetchone()
+            return invalid is None
 
     def speech_note(self) -> MindNote | None:
         return self._next_output("speech")

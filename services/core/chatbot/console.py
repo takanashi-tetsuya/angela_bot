@@ -5,7 +5,6 @@ import argparse
 import asyncio
 import os
 from pathlib import Path
-from functools import partial
 
 
 def parser() -> argparse.ArgumentParser:
@@ -44,17 +43,17 @@ async def run_console(options, *, input_function=input, output_function=print) -
     configured = os.getenv("PERSONA_CONFIG_PATH")
     profile = resource_path(configured) if configured else angela_profile()
     with use_persona(profile):
-        return await _run_session(options, profile if not configured else None, input_function, output_function)
+        return await _run_session(options, input_function, output_function)
 
 
-async def _run_session(options, profile, input_function, output_function):
+async def _run_session(options, input_function, output_function):
     from services.core.chatbot.runtime import AdapterRuntime
     from packages.protocol.contracts.identity import PlatformIdentity
     from services.core.plugin_manager import load_memory
 
     identity = PlatformIdentity("console", options.user_id)
     session = f"{identity.key}:session:{options.session}"
-    runtime = await AdapterRuntime.create(memory_factory=partial(load_memory, character_profile=profile))
+    runtime = await AdapterRuntime.create(memory_factory=load_memory)
 
     async def send(text: str) -> None:
         output_function(text)

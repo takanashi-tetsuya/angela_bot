@@ -36,6 +36,7 @@ class DialogBackend:
         self.checkin_zone = ZoneInfo(os.getenv("AEVNEMA_CHECKIN_TIMEZONE", "Asia/Tokyo"))
         self.storage_identity = ""
         self.command = command
+        self.personal_owner = None
 
     @classmethod
     def from_env(cls, root, **options):
@@ -72,12 +73,19 @@ class DialogBackend:
     async def close(self):
         self.storage_identity = ""
 
+    def _personal_scope(self, identity, session_id):
+        return self.personal_owner.memory_scope(identity, session_id) if self.personal_owner else (identity, session_id)
+
+    def _speaker(self, identity, session_id):
+        return self._personal_scope(identity, session_id)[0].platform_user_id
+
     @contextmanager
     def _store(self, identity, session_id):
         if not self.storage_identity:
             raise RuntimeError("Dialog backend is not initialized")
         if not isinstance(identity, PlatformIdentity):
             raise ValueError("A verified platform identity is required")
+        identity, session_id = self._personal_scope(identity, session_id)
         # Only the local terminal's user identity is known to be private across
         # arbitrary session labels. Adapter-provided room/topic IDs remain bound.
         audience = identity.key if identity.platform == "console" else (session_id or identity.key)
@@ -104,7 +112,7 @@ class DialogBackend:
         # The delivery receipt supplies only original human text. Assistant
         # assertions, generated vision captions and transport notices cannot
         # become user facts. The ordinary journal retains the two-sided exchange.
-        event, claims = self._encode(source_id=exchange_turn_id(delivery_id, "user"), speaker=identity.platform_user_id,
+        event, claims = self._encode(source_id=exchange_turn_id(delivery_id, "user"), speaker=self._speaker(identity, session_id),
                                      role="user", recorded_at=recorded_at, text=user_text)
         if (identity.platform == "telegram" and identity.platform_user_id.isdigit() and
                 re.fullmatch(rf"telegram:{identity.platform_user_id}:(?:root|[0-9]+):{identity.platform_user_id}", session_id)):
@@ -120,7 +128,7 @@ class DialogBackend:
             # Console sessions share one private memory scope, but a source from
             # one live conversation cannot be used as a predecessor in another.
             def prompt_locator(turn_id):
-                return sha256(json.dumps([session_id, turn_id], ensure_ascii=False).encode()).hexdigest()
+                return sha256(json.dumps([self._personal_scope(identity, session_id)[1], turn_id], ensure_ascii=False).encode()).hexdigest()
             prompt_id = (prompt_locator(exchange_turn_id(delivery_id, "assistant"))
                          if asked_for_details(reply_text) else None)
             prior = None
@@ -168,7 +176,7 @@ class DialogBackend:
             # by the cutoff. An occurrence question can use later eyewitness reports.
             reports = [replace(event, recorded_at=datetime.fromisoformat(event.recorded_at).astimezone(self.zone).isoformat())
                        for event in store.events()
-                       if event.role == "user" and event.speaker == identity.platform_user_id
+                       if event.role == "user" and event.speaker == self._speaker(identity, session_id)
                        and (not (state_at_date or owner_state) or datetime.fromisoformat(event.recorded_at) <= claim_cutoff)]
             if viewing:
                 from .src.sennmem.dialog_viewing import as_viewing_report
@@ -179,7 +187,7 @@ class DialogBackend:
             source_ids = {report.source_id for report in reports}
             if method is not None:
                 from .dialog_methods import recall_methods
-                return recall_methods(store, method, speaker=identity.platform_user_id,
+                return recall_methods(store, method, speaker=self._speaker(identity, session_id),
                                       until=observed_at, zone=self.zone, raw=raw, source_ids=source_ids)
             evidence = CallerPreferences(reports, interest_topic)
             calendar_details = {}
@@ -310,15 +318,15 @@ class DialogBackend:
         caller_name = ""
         if re.search(_JA_PERSONAL_ADDRESS, question) and raw.get("current_address", {}).get("status") == "active":
             label = raw["current_address"]["value"]
-            caller_name = f"ユーザー本人が指定した現在の呼び名は「{label}」。会話の相手をこの名前で呼ぶ。\n"
-        context = ("【本對話受眾的記憶】events 是使用者原話，可能含引述、假設、更正或問題。說話日期與事件日期分列。"
-                   "claims 列出有原文依據的設定；指定日期時取 history_as_of 當時有效的版本。hypothesis 是待確認的推測。"
-                   "使用者的喜好依他最新的自述，角色可以有自己的口味和判斷。"
-                   "current_address.status 為 unknown 時，舊稱呼已無現行依據；若本輪沒有新指定，省略稱呼或向對方確認。"
-                   "history 按時間列出稱呼或偏好的歷次設定與撤回。回答往事時採用該時期適用的版本，"
-                   "effective_at_cutoff 表示截至 history_as_of 仍然有效。"
-                   "clarifications 表示使用者在同場開放式追問後的親自補述；按 anchor_id 對照原話。\n"
-                   + ("calendar_evidence 中 event_date 表示原句支持事件日期；report_window 只表示發言日期落在期間內。\n"
+            caller_name = f"The user directly specified their current form of address as {label!r}. Use it for this conversation partner.\n"
+        context = ("MEMORY FOR THIS CONVERSATION AUDIENCE. events contain the user's original words, which may include quotations, hypotheses, corrections, or questions. Report dates and event dates are separate. "
+                   "claims list statements directly supported by original text; for a specified date, use the version valid at history_as_of. hypothesis means unconfirmed speculation. "
+                   "Use the user's latest report for their preferences; the character may have her own tastes and judgment. "
+                   "When current_address.status is unknown, prior forms of address are no longer supported; if none is specified in this turn, omit the address or ask. "
+                   "history lists earlier settings and withdrawals of forms of address or preferences; for the past, use the version effective then. "
+                   "effective_at_cutoff means still valid at history_as_of. "
+                   "clarifications are subsequent direct user elaborations after an open question in this conversation; compare the original text using anchor_id.\n"
+                   + ("In calendar_evidence, event_date is supported by the original statement; report_window only means the report was made in that period.\n"
                       if "calendar_window" in raw else "")
                    + caller_name + json.dumps({key: raw[key] for key in ("events", "clarifications", "claims", "current_address", "history", "history_as_of", "calendar_window")
                                  if key in raw}, ensure_ascii=False))
@@ -356,7 +364,7 @@ class DialogBackend:
     def delivered_source_text(self, identity, session_id, source_id):
         """Read the live human source, scoped to this owner and original audience."""
         with self._store(identity, session_id) as store:
-            return store.source_text(source_id, identity.platform_user_id)
+            return store.source_text(source_id, self._speaker(identity, session_id))
 
     def forget_source(self, identity, session_id, source_id):
         with self._store(identity, session_id) as store:

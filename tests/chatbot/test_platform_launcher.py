@@ -122,7 +122,7 @@ def test_telegram_and_qq_handlers_use_one_angela_runtime(tmp_path, monkeypatch):
             assert seen["telegram"] is seen["qq"]
             for platform in seen:
                 identity = PlatformIdentity(platform, "71")
-                assert "angela-2014" in seen[platform].memory.authorize_knowledge_bases(identity, None)
+                assert seen[platform].memory.authorize_knowledge_bases(identity, None) == ()
             bot.cancel()
         assert seen["telegram"]._closed
 

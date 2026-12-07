@@ -21,8 +21,13 @@
       "enum": [
         "system_name",
         "utc_time",
+        "cpu_load",
+        "memory_usage",
+        "disk_usage",
+        "gpu_usage",
         "read_file",
         "run_tests",
+        "reviewed_run_test",
         "write_file",
         "fetch_url",
         "sudo",

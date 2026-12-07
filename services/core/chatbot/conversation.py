@@ -37,7 +37,12 @@ class ConversationSessionBuffer:
     def __init__(self, max_messages: int = 20, *, max_sessions: int = 256):
         self.max_messages = max(2, int(max_messages))
         self.max_sessions = max(1, int(max_sessions))
+        self.personal_owner = None
         self._messages: OrderedDict[str, deque[ChatTurn]] = OrderedDict()
+
+    def scope_key(self, key):
+        key = str(key)
+        return self.personal_owner.session_key(key) if self.personal_owner else key
 
     def add(self, identity_key: str, role: str, content: str, *, message_id: str | None = None,
             source_user_text: str | None = None, reply_to: str | None = None) -> None:
@@ -46,7 +51,7 @@ class ConversationSessionBuffer:
         ):
             raise ValueError("source_user_text requires a user turn and text")
         if content.strip():
-            key = str(identity_key)
+            key = self.scope_key(identity_key)
             turns = self._messages.setdefault(key, deque(maxlen=self.max_messages))
             self._messages.move_to_end(key)
             if message_id is not None:
@@ -60,12 +65,13 @@ class ConversationSessionBuffer:
                 self._messages.popitem(last=False)
 
     def get(self, identity_key: str) -> list[ChatTurn]:
-        key = str(identity_key)
+        key = self.scope_key(identity_key)
         if key in self._messages:
             self._messages.move_to_end(key)
         return list(self._messages.get(key, ()))
 
     def forget_exchange(self, session_key: str, user_source: str) -> None:
+        session_key = self.scope_key(session_key)
         turns = self._messages.get(session_key)
         if turns:
             self._messages[session_key] = deque(
@@ -74,7 +80,7 @@ class ConversationSessionBuffer:
             )
 
     def clear(self, identity_key: str) -> int:
-        return len(self._messages.pop(str(identity_key), ()))
+        return len(self._messages.pop(self.scope_key(identity_key), ()))
 
 
 def _safe_component(value: str) -> str:

@@ -28,7 +28,7 @@ _session_profile: ContextVar[Path | None] = ContextVar("session_persona", defaul
 
 
 def angela_profile() -> Path:
-    return resource_path("prompts/angela_2014.toml")
+    return resource_path("prompts/angela_initial.toml")
 
 
 @contextmanager
@@ -98,7 +98,7 @@ def get_dynamic_persona_prompt() -> str:
         perspective = fields.get("perspective")
         perspective_rows = (
             "\n".join(
-                f"{key}：{value}"
+                f"{key}: {value}"
                 for key, value in perspective.items()
                 if str(value).strip()
             )
@@ -106,14 +106,14 @@ def get_dynamic_persona_prompt() -> str:
             else ""
         )
         return (
-            "【人格身份】\n"
-            f"名字：{fields['name']}\n"
-            f"身份與性格：{fields['description']}\n"
-            f"角色設定：{perspective_rows or '未配置。'}"
+            "PERSONA IDENTITY\n"
+            f"Name: {fields['name']}\n"
+            f"Identity and personality: {fields['description']}\n"
+            f"Perspective: {perspective_rows or 'Not configured.'}"
         )
     except Exception as exc:
         logger.error("读取 persona 失败: %s", exc)
-        return "【人格身份】\n名字：助理\n身份與性格：對話助理"
+        return "PERSONA IDENTITY\nName: Assistant\nIdentity and personality: Conversational assistant"
 
 
 def get_dynamic_system_prompt(memory_context: str) -> str:

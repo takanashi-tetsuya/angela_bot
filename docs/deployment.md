@@ -40,3 +40,39 @@
 path = "data/libraries/sennmem.jsonl"
 readers = ["desktop:local"]
 ```
+
+## 獨立的本機文字與視覺模型（研究分支）
+
+角色背景推論不再建立或借用 Qwen3-VL 子程序。它讀取與聊天共用的
+模型設定檔，優先選擇 `[engines.mind]`，沒有該路由才選擇 `[engines.chat_fast]`。
+為保護角色的本機筆記，背景文字端只接受指定的 HTTP loopback /v1 路由
+（例如 127.0.0.1 或 ::1），不會回退到雲端模型、視覺模型或 CLI。
+既有角色記憶、配額、前景中斷、語音及授權仍沿用原規則。
+未配置本機文字路由或它離線時，背景推論不可用。
+
+例如 Qwen4 已經透過另一個進程監聽 127.0.0.1:8080，
+將 `config.toml` 的 `[models]` 設為 `mode = "configured"`、
+`profile = "qwen4.local.toml"`。在該 profile 的既有 `[defaults]`、
+`[engines.chat]` 與 `[engines.chat_fast]` 之外可增加：
+
+```toml
+[engines.mind]
+model = "ggml-org/Qwen4-35B-A3B-GGUF:Q4_K_M"
+```
+
+其中 `[defaults]` 须指定 `provider = "openai"`、
+`base_url = "http://127.0.0.1:8080/v1"`、`accepts_images = false`
+以及本機服務需要的 API key 設定；如果服務未要求 key，可用 `api_key = "local"`。
+實際模型 ID 以本機 `/v1/models` 回應為準。背景推論使用有限大小的 JSON
+schema 回應，不發送任何工具或圖片，且 Qwen4 這條路由關閉文字思考輸出。
+
+```bash
+./start --no-models --real           # 只使用已配置模型及已安裝的媒體
+./start --no-vision-models --real    # 允許語音安裝，但不下載視覺模型
+./start --setup-only --vision-only   # 日後確實需要視覺才單獨安裝
+```
+
+視覺模型仍由畫面分享工作階段管理：只有獲准開啟分享並需要分析時，
+才會啟動其子程序；暫停、撤回或斷開時關閉。若已有相容的 llama-server，
+可在 `.env` 設置 `ANGELA_VISION_SERVER=/absolute/path/to/llama-server`，
+免去下載另一份執行檔。安裝不等於啟動；這些選項只控制媒體安裝步驟。

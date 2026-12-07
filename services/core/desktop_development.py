@@ -4,7 +4,7 @@ import asyncio
 import json
 import re
 
-from services.tool_gateway.policy_engine import load_policy
+from services.tool_gateway.policy_engine import INTERACTIVE_DIAGNOSTICS, load_policy
 from .chatbot.llm.engine import EngineFactory, Message
 
 _PROMPT = """Turn one explicit development request into ONE JSON proposal for the desktop Tool Gateway.
@@ -99,7 +99,7 @@ async def plan_development(text: str, *, mock: bool = False) -> dict:
     if not isinstance(proposal, dict) or proposal.keys() != {"name", "arguments"}:
         raise ValueError(_INVALID)
     name, arguments = proposal["name"], proposal["arguments"]
-    if not isinstance(arguments, dict):
+    if not isinstance(arguments, dict) or (isinstance(name, str) and name in INTERACTIVE_DIAGNOSTICS):
         raise ValueError(_INVALID)
     try:
         # Pure validation. The independent service rechecks its own policy and binds any L2 approval.

@@ -23,7 +23,7 @@ class AuditLog:
                          argv=command.audit_argv, sandbox=command.sandbox)
             if action in {"ok", "error", "denied"}:
                 event["exit_code"] = exit_code
-                if command.name == "read_file" and output:
+                if command.name in {"read_file", "reviewed_run_test"} and output:
                     event["output_sha256"] = sha256(output.encode()).hexdigest()
                 else:
                     event["output"] = output

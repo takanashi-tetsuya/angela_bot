@@ -62,7 +62,7 @@ class Mem0Backend(DialogBackend):
 
     def _index_delivered(self, identity, session_id, source_id):
         with self._lock, self._store(identity, session_id) as store:
-            text = store.source_text(source_id, identity.platform_user_id)
+            text = store.source_text(source_id, self._speaker(identity, session_id))
             if text is not None:
                 self._open_index().sync_source(store.scope, source_id, text)
 
@@ -152,7 +152,7 @@ class Mem0Backend(DialogBackend):
                         raw["knowledge"].append(row)
         if not raw["knowledge"]:
             return result
-        documents = "【知識庫來源片段】\n" + json.dumps(raw["knowledge"], ensure_ascii=False)
+        documents = "KNOWLEDGE LIBRARY SOURCE EXCERPTS\n" + json.dumps(raw["knowledge"], ensure_ascii=False)
         return replace(result, context="\n\n".join(filter(None, (result.context, documents))),
                        domains=(*result.domains, "knowledge"))
 

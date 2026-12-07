@@ -1,4 +1,4 @@
-"""Use the release-matched Codex Linux sandbox and upstream Guardian contract."""
+"""Optional upstream Guardian review contract; no Codex CLI runtime dependency."""
 from __future__ import annotations
 
 import json
@@ -9,9 +9,6 @@ import subprocess
 import sys
 
 import httpx
-
-CODEX_VERSION = "codex-cli 0.166.0"
-
 
 def _executable(setting: str, name: str) -> str:
     configured = os.getenv(setting)
@@ -26,24 +23,6 @@ def _executable(setting: str, name: str) -> str:
     if candidate is None or not candidate.is_file() or not os.access(candidate, os.X_OK):
         raise FileNotFoundError(f"Install {name} or configure {setting}")
     return str(candidate.resolve())
-
-
-def codex_binary(workdir: Path) -> str:
-    binary = _executable("ANGELA_CODEX_BIN", "codex")
-    env = {"HOME": str(workdir), "CODEX_HOME": str(workdir), "PATH": os.defpath}
-    version = subprocess.run([binary, "--version"], env=env, cwd=workdir, capture_output=True,
-                             text=True, timeout=5, check=True).stdout.strip()
-    if version != CODEX_VERSION:
-        raise ValueError(f"Expected {CODEX_VERSION} to match the vendored sources")
-    return binary
-
-
-def sandbox_argv(argv: tuple[str, ...], workdir: Path) -> tuple[str, ...]:
-    binary = codex_binary(workdir)
-    filesystem = 'permissions.angela.filesystem={":minimal"="read",":workspace_roots"="read",' + json.dumps(binary) + '="read"}'
-    return (binary, "sandbox", "-C", str(workdir), "-P", "angela",
-            "-c", filesystem,
-            "-c", "permissions.angela.network.enabled=false", "--", *argv)
 
 
 def review_command(command) -> bool:

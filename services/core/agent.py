@@ -168,8 +168,6 @@ class DesktopSession:
             provider = mock_behavior_decision
         self.autonomy = DesktopAutonomy(home / "state.sqlite", self.bus, self.voice,
                                         provider=provider, psychology=self.chat.relationship_revision, mind=self.mind)
-        if self.mind:
-            self.mind.attach_vision(self.autonomy.screen)
         self.autonomy.screen.motion_surface = self.motion_surface
         self.autonomy.screen.defer_model = self.voice.prioritizes_conversation
         from services.core.chatbot.persona import load_persona, use_persona
@@ -235,7 +233,6 @@ class DesktopSession:
                 if self.autonomy:
                     if self.mind.renderer is self.autonomy:
                         self.mind.renderer = None
-                    self.mind.detach_vision(self.autonomy.screen)
             cleanup.push_async_callback(asyncio.to_thread, self.gateway.close)
             if self._tool_worker:
                 worker = self._tool_worker
@@ -280,6 +277,9 @@ class DesktopAgent:
 
         if self.mind is not None:
             raise RuntimeError("Desktop agent is already running")
+        if not self._mock:
+            from services.core.chatbot.settings import load_environment
+            load_environment()
         home = application_home() / "data" / ("autonomy-mock" if self._mock else "autonomy")
         provider = self._mind_provider or (quiet_mock_thought if self._mock else None)
         mind = MindRuntime(home, mode=self._mind_mode, provider=provider)
@@ -296,6 +296,11 @@ class DesktopAgent:
             self.mind = None
             await mind.close()
             raise
+
+    async def messaging_runtime(self):
+        if self.mind is None:
+            raise RuntimeError("Start the personal Core first")
+        return await self._chat.messaging_runtime()
 
     async def _serve_client(self, receive: Receive, send: Send) -> None:
         session = None

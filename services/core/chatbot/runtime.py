@@ -9,7 +9,8 @@ import os
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from services.core.chatbot.character_life import CharacterLife, private_desktop
+from services.core.chatbot.character_life import CharacterLife
+from services.core.chatbot.reviewed_test import ReviewedTestFlow
 from services.core.chatbot.prompts import VISION_SYSTEM, VISION_USER
 from services.core.chatbot.chat_service import ConversationCoordinator
 from services.core.chatbot.call_options import accepts_keyword
@@ -81,6 +82,7 @@ class AdapterRuntime:
     _delivery_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     _role_state_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     _closed: bool = False
+    _reviewed_tests: ReviewedTestFlow = field(default_factory=ReviewedTestFlow, init=False, repr=False)
     web_term_engine: Any | None = None
     # Short-lived public excerpts are scoped to the participant and conversation.
     _mention_cache: dict[tuple[str, str], dict[str, tuple[float, tuple[SearchResult, ...]]]] = field(
@@ -119,6 +121,12 @@ class AdapterRuntime:
             return
         self._closed = True
         results: list[Exception] = []
+        try:
+            reviewed = getattr(self, "_reviewed_tests", None)
+            if reviewed is not None:
+                await reviewed.close()
+        except Exception as exc:
+            results.append(exc)
         psychology = self.psychology_plugin or getattr(self.coordinator, "role_state_store", None)
         if psychology is not None:
             try:
@@ -151,6 +159,20 @@ class AdapterRuntime:
         *,
         conversation_key: str | None = None,
     ) -> str | None:
+        from services.core.chatbot.host_diagnostics import diagnostic_reply
+        from services.core.chatbot.environment_status import environment_reply
+
+        reviewed = getattr(self, "_reviewed_tests", None)
+        if reviewed is not None:
+            proposal = await reviewed.reply(identity, command_line, conversation_key)
+            if proposal is not None:
+                return proposal
+        environment = await environment_reply(identity, command_line, conversation_key)
+        if environment is not None:
+            return environment
+        diagnosis = await diagnostic_reply(identity, command_line, conversation_key)
+        if diagnosis is not None:
+            return diagnosis
         parts = command_line.strip().split()
         if not parts or not parts[0].startswith("/"):
             return None
@@ -193,7 +215,7 @@ class AdapterRuntime:
             return await self.memory_status(identity, conversation_key=conversation_key)
         if command in {"tei", "episodes", "forget_episode"}:
             life = getattr(self, "character_life", None)
-            forget = self._forget_character_source if life and private_desktop(identity, conversation_key) else None
+            forget = self._forget_character_source if life and life.allows(identity, conversation_key) else None
             result = await memory_command(self.memory, identity, command, args, conversation_key, on_forget=forget)
             if result is not None:
                 return result
@@ -297,7 +319,8 @@ class AdapterRuntime:
             role_lock = self._role_state_lock(identity.key)
             if role_lock is not None:
                 await locks.enter_async_context(role_lock)
-            await locks.enter_async_context(self._delivery_locks.setdefault(key, asyncio.Lock()))
+            scope = getattr(getattr(self.coordinator, "sessions", None), "scope_key", lambda value: value)(key)
+            await locks.enter_async_context(self._delivery_locks.setdefault(scope, asyncio.Lock()))
             if role_lock is None:
                 await self.retry_delivery_commits()
             else:
@@ -460,7 +483,7 @@ class AdapterRuntime:
                         handle_options["mentioned_web_lookup"] = mentioned_web_lookup
                 life = getattr(self, "character_life", None)
                 if (life and not public_group_context and search_request is None
-                        and private_desktop(identity, conversation_key) and not image_rows
+                        and life.allows(identity, conversation_key) and not image_rows
                         and accepts_keyword(self.coordinator.handle, "character_life")):
                     handle_options["character_life"] = life
                 if public_group_context:

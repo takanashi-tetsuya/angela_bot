@@ -36,7 +36,6 @@ def test_real_unittest_inside_rootless_podman(client, tmp_path):
     (workspace / "example.py").write_text("def add(a,b): return a+b")
     (workspace / "test_example.py").write_text(textwrap.dedent("""\
         import os
-        import socket
         from pathlib import Path
         import unittest
         from example import add
@@ -47,10 +46,13 @@ def test_real_unittest_inside_rootless_podman(client, tmp_path):
                 self.assertEqual(os.getuid(), 65534)
                 self.assertEqual(os.getcwd(), "/work")
                 self.assertEqual({p.name for p in Path("/sys/class/net").iterdir()}, {"lo"})
-                # Codex's restricted profile denies creation of an Internet socket inside Podman.
-                with self.assertRaises(PermissionError):
-                    socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                self.assertTrue(Path("/usr/local/bin/codex-linux-sandbox").is_file())
+                # --network=none isolates networking, rather than banning the socket API.
+                self.assertEqual(len(Path("/proc/net/route").read_text().splitlines()), 1)
+                status = dict(line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines() if ":" in line)
+                self.assertEqual(status["NoNewPrivs"].strip(), "1")
+                self.assertEqual(int(status["CapEff"], 16), 0)
+                self.assertEqual(status["Seccomp"].strip(), "2")
+                self.assertFalse(Path("/usr/local/bin/codex-linux-sandbox").exists())
                 self.assertFalse(Path("/home/liu").exists())
                 self.assertFalse(Path("/run/user/1000").exists())
                 self.assertFalse(Path("/work/hidden.txt").exists())

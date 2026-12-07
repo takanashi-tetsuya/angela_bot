@@ -38,31 +38,24 @@ def test_real_granted_file_requires_approval_and_auto_read(gate, tmp_path):
     assert audit.stat().st_mode & 0o777 == 0o600
 
 
-def test_fixed_diagnostic_uses_codex_and_empty_home(gate, monkeypatch, tmp_path):
-    from services.tool_gateway import codex_guard
+def test_fixed_diagnostic_uses_native_readonly_module(gate, monkeypatch):
     from services.tool_gateway import command_executor
-    seen = {}
-    def guard(argv, workdir):
-        seen.update(argv=argv, work=workdir)
-        return ("verified-codex", *argv)
+    import sys
     def run(argv, *, cwd, env, seconds, include_stderr):
         assert not include_stderr
-        assert not list(Path(cwd).iterdir())
-        assert seen["argv"] == ("/usr/bin/uname", "-s") and tuple(argv)[0] == "verified-codex"
-        assert env["HOME"] == env["CODEX_HOME"] == cwd and "SSH_AUTH_SOCK" not in env
+        assert argv == (sys.executable, "-I", "-B", "-m", "services.tool_gateway.native_diagnostics", "system_name")
+        assert cwd == "/" and "SSH_AUTH_SOCK" not in env
         return Outcome("Linux", 0)
-    monkeypatch.setattr(codex_guard, "sandbox_argv", guard)
     monkeypatch.setattr(command_executor, "_run", run)
     assert gate.request("system_name")["payload"]["output"] == "Linux"
 
 
-def test_fixed_diagnostic_missing_sandbox_fails_closed(gate, monkeypatch):
-    from services.tool_gateway import codex_guard, command_executor
-    run = Mock()
-    monkeypatch.setattr(codex_guard, "sandbox_argv", Mock(side_effect=FileNotFoundError()))
+def test_native_diagnostic_failure_has_no_fallback(gate, monkeypatch):
+    from services.tool_gateway import command_executor
+    run = Mock(side_effect=FileNotFoundError())
     monkeypatch.setattr(command_executor, "_run", run)
     assert gate.request("utc_time")["payload"]["status"] == "error"
-    run.assert_not_called()
+    run.assert_called_once()
 
 
 def test_denial_expiry_close_and_cross_session(gate, tmp_path, monkeypatch):
@@ -209,21 +202,20 @@ def test_network_requires_approval_for_exact_registered_endpoint(gate, monkeypat
     fetch.assert_called_once_with(p["argv"][1])
 
 
-def test_no_host_fallback_and_only_verified_binary_is_mounted(gate, tmp_path, monkeypatch):
+def test_no_host_fallback_and_no_explicit_host_mounts(gate, tmp_path, monkeypatch):
     from services.tool_gateway import codex_guard, command_executor
     (tmp_path / "work").mkdir(mode=0o700)
     (tmp_path / "work/test_me.py").write_text("pass")
-    monkeypatch.setattr(codex_guard, "codex_binary", lambda _: "/usr/local/bin/codex")
     run = Mock(side_effect=FileNotFoundError())
     monkeypatch.setattr(command_executor, "_run", run)
     assert gate.request("run_tests", {"path": "test_me.py"})["payload"]["status"] == "error"
     run.assert_called_once()
     argv = run.call_args.args[0]
     assert argv[:3] == ("/usr/bin/podman", "run", "--rm")
-    assert sum(x.startswith("--mount") for x in argv) == 1
+    assert not any(x.startswith("--mount") or x.startswith("--volume") for x in argv)
     assert {"--network=none", "--read-only", "--pull=never", "--cap-drop=all", "--user=65534:65534",
-            "--cpus=1", "--pids-limit=32", IMAGE, "--permission-profile"} <= set(argv)
-    assert "/usr/local/bin/codex-linux-sandbox" in argv
+            "--cpus=1", "--pids-limit=32", IMAGE, "--security-opt=no-new-privileges"} <= set(argv)
+    assert "/usr/local/bin/codex-linux-sandbox" not in argv
     with pytest.raises(ValueError):
         Command("utc_time", ("/usr/bin/date", "--help"), "local")
 

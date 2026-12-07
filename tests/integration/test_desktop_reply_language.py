@@ -66,7 +66,7 @@ def test_japanese_answer_is_reviewed_spoken_and_committed_verbatim(tmp_path, mon
             checked = gate._check_natural.await_args.kwargs
             assert checked["draft"] == answer and checked["snapshot"]["language_contract"]["output_language"] == "ja"
             assert writer.generate_response.await_count == 2
-            assert all("日本語" in call.kwargs["system_prompt"] for call in writer.generate_response.await_args_list)
+            assert all("Japanese" in call.kwargs["system_prompt"] for call in writer.generate_response.await_args_list)
             replies = [e["payload"]["text"] for e in events if e["type"] == "chat.reply"]
             spoken = [e["payload"]["performance"]["text"] for e in events if e["type"] == "voice.playback.begin"]
             assert replies == spoken == [answer]
@@ -173,7 +173,7 @@ def test_microphone_uses_concise_writer_and_keeps_text_turn_context(tmp_path):
             main.generate_response.assert_awaited_once()
             call = voice_engine.generate_response.await_args.kwargs
             assert any(item.content == "ハルと呼んで。" for item in call["messages"])
-            assert "音声通話" in call["system_prompt"] and "日本語" in call["system_prompt"]
+            assert "voice conversation" in call["system_prompt"] and "Japanese" in call["system_prompt"]
             assert call["deadline_seconds"] <= 15
             assert memory.commits[-1][2] == "ええ、ハル。聞こえているわ。"
         finally:
@@ -194,7 +194,7 @@ def test_spoken_followup_keeps_delivered_history_when_encoder_is_unavailable(tmp
             await chat.handle("何を飲んだか覚えてる？", bus, StateManager(bus), voice_turn=True)
             call = writer.generate_response.await_args.kwargs
             assert any(item.content == "今朝はほうじ茶を飲んだ。" for item in call["messages"])
-            assert "長期記憶は現在参照できません" in call["system_prompt"]
+            assert "Long-term memory is unavailable" in call["system_prompt"]
             assert [row[2] for row in memory.commits] == answers
         finally:
             await chat.close()
