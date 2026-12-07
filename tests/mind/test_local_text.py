@@ -60,7 +60,7 @@ base_url = "https://example.com/v1"
             body = json.loads(req.content)
             self.assertEqual(str(req.url), "http://127.0.0.1:8080/v1/chat/completions")
             self.assertEqual(body["model"], "qwen4")
-            self.assertEqual(body["chat_template_kwargs"]["reasoning_effort"], "off")
+            self.assertEqual(body["chat_template_kwargs"], {"enable_thinking": False})
             self.assertEqual(body["response_format"]["type"], "json_schema")
             self.assertNotIn("tools", body)
             return httpx.Response(200, json={"choices": [{"finish_reason": "stop",

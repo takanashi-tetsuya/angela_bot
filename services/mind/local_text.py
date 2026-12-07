@@ -86,7 +86,7 @@ class LocalThoughtText:
         }
         # Qwen4 offers reasoning controls through its llama.cpp chat template.
         if "qwen4" in route.model.lower():
-            request["chat_template_kwargs"] = {"reasoning_effort": "off"}
+            request["chat_template_kwargs"] = {"enable_thinking": False}
         headers = {"Authorization": f"Bearer {route.api_key}"} if route.api_key else {}
         async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
                                      transport=self.transport, timeout=40) as client:

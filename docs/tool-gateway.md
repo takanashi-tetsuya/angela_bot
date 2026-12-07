@@ -60,3 +60,17 @@ ANGELA_TEST_CODEX=1 ANGELA_TEST_PODMAN=1 .venv/bin/python -m pytest tests/securi
 可輸入 `/diag` 查詢能力，`/diag os`、`/diag time`、`/diag cpu`、`/diag ram`、`/diag disk`、`/diag gpu` 執行固定診斷，也可說「幫我查看顯存」或「幫我查看內存」。執行透過原有 Gateway L0 規則及匹配版本的 Codex 沙盒，沒有參數、任意 Shell、網路、檔案寫入或批准接口。若沙盒、GPU 驅動或平台權限不足就回報失敗，不降級到無沙盒執行。輸出直接回覆使用者，不交給模型產生新指令。
 
 不需要記住指令：若使用者在已授權私聊提出明確的電腦狀態查詢，而常見措辭未直接匹配，系統將本輪請求交給配置的 HTTP loopback 本機文字模型。模型僅能從該請求允許的具名診斷中選出一項（或拒絕），之後仍由同一 Gateway 執行。無模型時不執行不明確請求；多項、任意 Shell、寫入、背景或模型自行生成的指令不在此接口範圍。
+
+### 不安裝完整 Codex CLI 的固定診斷後端（實驗性）
+
+本機唯讀診斷可改用專案提供的 `angela-host-diagnostic`，由原始碼編譯的 `codex-linux-sandbox` 執行子程序。它只接受既有六項診斷的具名操作，不接受 Shell、路徑或自訂引數。它使用上游的 typed permission profile，維持最小系統讀取、唯讀工作目錄和禁用網路。這不改變 Telegram 私聊授權、不授予自主任務權限；其他開發工具與 Podman 路線保持原狀。
+
+在已完成 Python 環境初始化的 Linux 主機安裝 Rust/Cargo 和系統 bubblewrap，再執行：
+
+```bash
+./scripts/build-native-diagnostics.sh
+```
+
+此腳本取得固定的上游 commit，僅編譯 Linux 沙箱與 Angela 的固定診斷介面，不編譯或安裝完整 Codex CLI，也不需要 OpenAI API key。將 `.env` 中 `ANGELA_DIAGNOSTICS_SANDBOX_BIN` 指定為 `.venv/bin/angela-host-diagnostic` 的絕對路徑。若設定該路徑但 helper 缺少或失敗，直接回報錯誤，不回退到其他途徑。未設定時保留舊版相容路徑。
+
+注意：Python 路由與拒絕路徑已可用單元測試檢查；Rust helper 尚待支援 Linux 主機的實際構建與固定診斷測試。若 GPU 裝置不可見，診斷應失敗，而不是放寬隔離。請保留原有權限限制。先以受授權的私聊 `/diag os`、`/diag gpu` 驗證。

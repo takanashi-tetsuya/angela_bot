@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from .documentation_urls import documentation_url
 from .issue_urls import public_issue_path
-from .policy_engine import Command
+from .policy_engine import Command, DIAGNOSTICS
 from .sandbox_manager import PODMAN, invocation, podman_environment
 from .workspace import Workspace
 
@@ -106,7 +106,16 @@ def execute(command: Command, workspace: Workspace, *, read_limit: int = MAX_OUT
     if command.sandbox == "local":
         from .codex_guard import sandbox_argv
         with tempfile.TemporaryDirectory(prefix="angela-diagnostic-") as directory:
-            argv = sandbox_argv(command.argv, Path(directory))
+            # The standalone helper is selected only by the trusted operator and
+            # receives a registered operation name, never conversation arguments.
+            if os.getenv("ANGELA_DIAGNOSTICS_SANDBOX_BIN"):
+                from .codex_guard import _executable
+                if command.name not in DIAGNOSTICS or command.argv != DIAGNOSTICS[command.name]:
+                    raise ValueError("Unregistered host diagnostic")
+                binary = _executable("ANGELA_DIAGNOSTICS_SANDBOX_BIN", "angela-host-diagnostic")
+                argv = (binary, command.name)
+            else:
+                argv = sandbox_argv(command.argv, Path(directory))
             outcome = _run(argv, env={"LC_ALL": "C", "PATH": "/usr/bin:/bin", "HOME": directory, "CODEX_HOME": directory},
                            cwd=directory, seconds=8, include_stderr=False)
             return outcome if outcome.exit_code == 0 else Outcome("Diagnostic unavailable", outcome.exit_code)

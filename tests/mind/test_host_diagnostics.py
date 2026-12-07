@@ -45,6 +45,8 @@ class HostDiagnosticsTests(unittest.TestCase):
 
     def test_no_arbitrary_command_or_quoted_instruction(self):
         self.assertEqual(host_diagnostics._intent("幫我查看顯存"), "gpu")
+        self.assertEqual(host_diagnostics._intent("幫我查一下gpu狀況"), "gpu")
+        self.assertEqual(host_diagnostics._intent("GPUのメモリ使用量を見て"), "gpu")
         self.assertEqual(host_diagnostics._intent("請檢查內存"), "ram")
         self.assertEqual(host_diagnostics._intent("你能在我的電腦上執行命令嗎？"), "help")
         for text in ("請翻譯「幫我查看顯存」", "幫我查看顯存; uname -a", "執行 bash", "/diag gpu --extra",
@@ -84,6 +86,30 @@ class HostDiagnosticsTests(unittest.TestCase):
                     with patch.object(command_executor, "_run") as run:
                         self.assertEqual(session.request("gpu_usage")["payload"]["status"], "error")
                         run.assert_not_called()
+            session.close()
+
+    def test_standalone_backend_receives_only_registered_name_and_fails_closed(self):
+        from services.tool_gateway import codex_guard, command_executor
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binary = root / "angela-host-diagnostic"
+            binary.write_text("fixture")
+            binary.chmod(0o700)
+            session = GatewaySession(workspace=root / "workspace", audit_path=root / "audit")
+            env = {"ANGELA_HOST_DIAGNOSTICS": "1", "ANGELA_DIAGNOSTICS_SANDBOX_BIN": str(binary)}
+            with patch.dict(os.environ, env, clear=True), patch.object(codex_guard, "sandbox_argv") as legacy:
+                with patch.object(command_executor, "_run", return_value=Outcome("fixture", 0)) as run:
+                    self.assertEqual(session.request("gpu_usage")["payload"]["status"], "ok")
+                    self.assertEqual(run.call_args.args[0], (str(binary), "gpu_usage"))
+                    self.assertNotIn("SSH_AUTH_SOCK", run.call_args.kwargs["env"])
+                    with self.assertRaises(ValueError):
+                        session.request("gpu_usage", {"argv": ["anything"]})
+                    self.assertEqual(run.call_count, 1)
+                binary.unlink()
+                with patch.object(command_executor, "_run") as run:
+                    self.assertEqual(session.request("gpu_usage")["payload"]["status"], "error")
+                    run.assert_not_called()
+                legacy.assert_not_called()
             session.close()
 
     def test_gateway_result_not_model_text_is_returned(self):
