@@ -59,7 +59,14 @@ async def run_adapters(*, check: bool = False, force_local: bool = False) -> Non
             return
 
         logger.info("已通过适配器预检：%s (%s)", platforms, routing)
-        runtime = await AdapterRuntime.create(memory_factory=load_memory, engine_factory=engine_factory)
+        life = None
+        owner_id = os.getenv("ANGELA_TELEGRAM_MIND_USER_ID", "").strip()
+        if owner_id and any(spec.name == "telegram" for spec in specs):
+            from services.core.chatbot.telegram_life import start_telegram_life
+            life = await start_telegram_life(PROJECT_ROOT, owner_id)
+            cleanup.push_async_callback(life.runtime.close)
+        runtime = await AdapterRuntime.create(memory_factory=load_memory, engine_factory=engine_factory,
+                                              character_life=life)
         cleanup.push_async_callback(runtime.close)
         if local_model is not None:
             from services.core.chatbot.qq_topic_review import QQTopicReviewer

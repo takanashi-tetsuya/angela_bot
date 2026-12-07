@@ -472,7 +472,7 @@ class MindStore:
         db.execute("""INSERT INTO notes(owner,id,text,kind,activity,speak,utterance,at,revisit_at,audience,emotion)
                    VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
                    (self.owner, focus, note.text, note.kind, note.activity,
-                    bool(note.utterance and self.owner == "desktop:local") or (note.speak and audience == "shareable"),
+                    bool(note.utterance and (self.owner == "desktop:local" or self.owner.startswith("telegram:"))) or (note.speak and audience == "shareable"),
                     note.utterance, now, wake, audience, note.emotion))
         self._index_terms(db, self.owner, focus, note.text)
         # Withdrawal covers every input the model saw, even sources it did not explicitly cite.
@@ -633,7 +633,7 @@ class MindStore:
         return db.execute("""SELECT n.* FROM notes n JOIN mind_state m ON m.owner=n.owner AND m.focus=n.id
                           WHERE n.owner=? AND n.valid=1 AND n.at BETWEEN ? AND ?
                           AND ((?='body' AND n.activity IS NOT NULL)
-                               OR (?='speech' AND n.speak=1 AND (n.audience='shareable' OR (n.utterance IS NOT NULL AND n.owner='desktop:local'))))
+                               OR (?='speech' AND n.speak=1 AND (n.audience='shareable' OR (n.utterance IS NOT NULL AND (n.owner='desktop:local' OR n.owner LIKE 'telegram:%')))))
                           AND (?=0 OR NOT EXISTS (SELECT 1 FROM output_claims c WHERE c.note_id=n.id AND c.channel=?))
                           AND NOT EXISTS (SELECT 1 FROM rollout r WHERE r.owner=n.owner AND r.mode!='active')""",
                           (self.owner, now - 600, now, channel, channel, unclaimed, channel)).fetchone()

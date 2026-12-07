@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from services.core.chatbot.character_life import CharacterLife, private_desktop
+from services.core.chatbot.character_life import CharacterLife
 from services.core.chatbot.reviewed_test import ReviewedTestFlow
 from services.core.chatbot.prompts import VISION_SYSTEM, VISION_USER
 from services.core.chatbot.chat_service import ConversationCoordinator
@@ -215,7 +215,7 @@ class AdapterRuntime:
             return await self.memory_status(identity, conversation_key=conversation_key)
         if command in {"tei", "episodes", "forget_episode"}:
             life = getattr(self, "character_life", None)
-            forget = self._forget_character_source if life and private_desktop(identity, conversation_key) else None
+            forget = self._forget_character_source if life and life.allows(identity, conversation_key) else None
             result = await memory_command(self.memory, identity, command, args, conversation_key, on_forget=forget)
             if result is not None:
                 return result
@@ -482,7 +482,7 @@ class AdapterRuntime:
                         handle_options["mentioned_web_lookup"] = mentioned_web_lookup
                 life = getattr(self, "character_life", None)
                 if (life and not public_group_context and search_request is None
-                        and private_desktop(identity, conversation_key) and not image_rows
+                        and life.allows(identity, conversation_key) and not image_rows
                         and accepts_keyword(self.coordinator.handle, "character_life")):
                     handle_options["character_life"] = life
                 if public_group_context:

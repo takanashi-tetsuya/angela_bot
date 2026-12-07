@@ -123,7 +123,7 @@ class DeliveryOutbox:
             payload["memory_store_identity"] = storage_identity
             payload["memory_user_text"] = source_user_text if remember_user_text else ""
             if (character_exchange and self.character_life and self.character_life.mode in {"active", "shadow"} and remember_user_text
-                    and source_user_text and private_desktop(identity, payload["conversation_key"])):
+                    and source_user_text and self.character_life.allows(identity, payload["conversation_key"])):
                 payload["mind_handoff_mode"] = self.character_life.mode
             if not getattr(reply, "memory_recorded_at", None):
                 raise ValueError("dialog delivery requires its original source time")
@@ -147,7 +147,7 @@ class DeliveryOutbox:
         identity = PlatformIdentity(**payload["identity"])
         session = payload["conversation_key"]
         erased = getattr(self.memory, "source_was_forgotten", None)
-        if (private_desktop(identity, session) and erased is not None
+        if ((private_desktop(identity, session) or (self.character_life and self.character_life.allows(identity, session))) and erased is not None
                 and payload.get("memory_backend") in SOURCE_LEDGER_BACKENDS):
             if payload.get("memory_store_identity") != getattr(self.memory, "storage_identity", None):
                 raise RuntimeError("Pending desktop chat belongs to a different source store")
@@ -235,7 +235,10 @@ class DeliveryOutbox:
                 if (payload.get("commit") and payload.get("memory_user_text")
                         and payload.get("memory_backend") in SOURCE_LEDGER_BACKENDS
                         and payload.get("mind_handoff_mode") == life.mode):
-                    life.project(self.memory, PlatformIdentity(**payload["identity"]), payload["conversation_key"],
+                    identity = PlatformIdentity(**payload["identity"])
+                    if not life.allows(identity, payload["conversation_key"]):
+                        continue
+                    life.project(self.memory, identity, payload["conversation_key"],
                                  row["id"], payload.get("memory_store_identity"))
                 self.ledger.finish_handoff(row["id"])
             except Exception as exc:

@@ -127,7 +127,8 @@ def role_background() -> tuple[str, str]:
 
     with use_persona(desktop_profile()):
         data = load_persona().get("persona", {})
-    text = " ".join(str(data.get(key, "")) for key in ("name", "description")).strip()[:480]
+    text = " ".join([*(str(data.get(key, "")) for key in ("name", "description", "style")),
+                     str(data.get("voice", {}).get("tone", ""))]).strip()[:480]
     profile = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     revision = hashlib.sha256(profile.encode()).hexdigest()[:24]
     return revision, text

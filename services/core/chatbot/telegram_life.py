@@ -1,0 +1,178 @@
+"""A private Telegram conversation uses the canonical MindRuntime, never desktop private records.
+
+No commands, tools, retrieval or network access are granted to idle thoughts.
+The only optional effect is a Japanese conversational line to the explicitly
+configured private owner, after opt-in.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import re
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from packages.protocol.contracts.delivery import exchange_turn_id, waking_time_at
+from services.core.chatbot.checkin_preferences import asks_for_space, topic_preferences
+from services.core.chatbot.reply_language import looks_like_japanese
+
+LOG = logging.getLogger(__name__)
+
+
+class TelegramCharacterLife:
+    def __init__(self, runtime, user_id):
+        self.runtime = runtime
+        self.user_id = str(user_id)
+        self.owner = f"telegram:{self.user_id}"
+        self.session = f"telegram:{self.user_id}:root:{self.user_id}"
+        if runtime.owner != self.owner:
+            raise ValueError("Character scope mismatch")
+
+    @property
+    def mode(self):
+        return self.runtime.mode
+
+    def allows(self, identity, session):
+        return (identity.key == self.owner and session == self.session
+                and os.getenv("ANGELA_TELEGRAM_MIND_USER_ID", "") == self.user_id)
+
+    def writer_notes(self, identity, session):
+        if not self.allows(identity, session) or not self.runtime.active:
+            return ()
+        snapshot = self.runtime.store.snapshot()
+        return tuple(n.text for n in snapshot.notes
+                     if n.audience == "shareable" and not n.feature_preference)[:2]
+
+    def writer_previous_speech(self, identity, session):
+        if not self.allows(identity, session) or not self.runtime.active:
+            return None
+        recent = self.runtime.store.recent_shared_speech()
+        return recent["text"] if recent else None
+
+    def writer_self_state(self, identity, session):
+        return {}
+
+    def project(self, memory, identity, session, delivery_id, store_identity):
+        if not self.allows(identity, session):
+            return
+        if not store_identity or memory.storage_identity != store_identity:
+            raise RuntimeError("Character source store mismatch")
+        source = exchange_turn_id(delivery_id, "user")
+        text = memory.delivered_source_text(identity, session, source)
+        if text is None:
+            self.forget(identity, session, source)
+            return
+        self.runtime.store.append_event("desktop.dialogue", source, "dialogue.delivered",
+                                        text[:900], audience="local", foreground=True)
+        self.runtime.wake()
+
+    def forget(self, identity, session, source_id):
+        if self.allows(identity, session):
+            self.runtime.revoke_dialogue(source_id)
+
+    def command(self, arguments):
+        if not self.runtime.active:
+            return "今は思考の記録を開けないわ。"
+        settings = self.runtime.budget.get_settings(self.owner)
+        if arguments == ["on"]:
+            settings = self.runtime.budget.set_settings(self.owner, enabled=True, silent=False)
+            self.runtime.settings_changed(settings)
+            return "わかったわ。気になることがあったら、私からも声をかけるね。"
+        if arguments == ["off"]:
+            settings = self.runtime.budget.set_settings(self.owner, enabled=False, silent=True)
+            self.runtime.settings_changed(settings)
+            return "わかったわ。こちらからの思考と連絡は止めておくね。"
+        state = "動作中" if settings["enabled"] else "停止中"
+        speech = "停止中" if settings["silent"] else "許可済み"
+        count = self.runtime.budget.decision_calls_today(self.owner)
+        return f"思考: {state}。今日の思考回数: {count}。手帳の記録: {len(self.runtime.store.snapshot().notes)}件。自発的な連絡: {speech}。 /mind on・/mind off で切り替えられるわ。"
+
+    def pause_if_requested(self, text):
+        if asks_for_space(text) or any(not x.allowed for x in topic_preferences(text)) or re.search(
+                r"しばらく(?:連絡|話しかけ)|話しかけないで|そっとして|連絡しないで", text):
+            settings = self.runtime.budget.set_settings(self.owner, silent=True)
+            self.runtime.settings_changed(settings)
+
+    async def deliver_thought(self, room, *, can_send, busy, send, permits_text=lambda text: True):
+        runtime = self.runtime
+        if (str(room.user_id) != self.user_id or room.thread_id or not runtime.active
+                or os.getenv("ANGELA_TELEGRAM_MIND_USER_ID", "") != self.user_id
+                or not can_send(room) or busy(room)):
+            return False
+        settings = runtime.budget.get_settings(self.owner)
+        now = runtime.clock()
+        if (not settings["enabled"] or settings["silent"] or settings["busy"]
+                or waking_time_at(now, ZoneInfo("Asia/Tokyo")) != now):
+            return False
+        last_attempt = runtime.home / "last-contact-at"
+        if last_attempt.exists() and now - float(last_attempt.read_text()) < 86400:
+            return False
+        note = runtime.store.speech_note()
+        if not note or not note.utterance or not looks_like_japanese(note.utterance):
+            return False
+        # The model can only propose a line of chat. No tools are available here.
+        if len(note.utterance) > 240 or re.search(r"https?://|```", note.utterance) or not permits_text(note.utterance):
+            return False
+        execution = uuid4().hex
+        if not runtime.store.claim_speech(note.id, execution):
+            return False
+        if not runtime.store.speech_current(note.id) or busy(room) or not can_send(room) or not permits_text(note.utterance):
+            runtime.store.record_execution_result(execution, "speak", "interrupted", channel="speech")
+            return False
+        # Reserve the daily contact before network I/O; never retry an uncertain send.
+        temporary = last_attempt.with_suffix(".tmp")
+        temporary.write_text(str(now))
+        os.chmod(temporary, 0o600)
+        temporary.replace(last_attempt)
+        try:
+            await send(room, note.utterance)
+        except Exception:
+            runtime.store.record_execution_result(execution, "speak", "failed", channel="speech")
+            return False
+        runtime.store.record_execution_result(execution, "speak", "completed", channel="speech")
+        runtime.budget.log_event(self.owner, "speech.result", data={
+            "status": "completed", "id": execution, "intent": "speak", "text": note.utterance})
+        LOG.info("Private Telegram character thought delivered")
+        return True
+
+
+async def start_telegram_life(home, user_id):
+    from services.mind.deliberation import LocalThoughtModel
+    from services.mind.runtime import MindRuntime
+
+    if not re.fullmatch(r"[1-9][0-9]{0,18}", user_id):
+        raise ValueError("ANGELA_TELEGRAM_MIND_USER_ID must identify a numeric private owner")
+    # Separate journal from desktop; no shared private sources without verified identity linkage.
+    directory = home / "data" / "telegram-mind" / user_id
+    provider = LocalThoughtModel()
+
+    async def text_only(data):
+        # Remove experiments and the board from the idle inference path.
+        data = {k: v for k, v in data.items() if k != "board"}
+        data["self_capabilities"] = {}
+        omitted = {r["id"] for r in data["sources"] if r["evidence_type"] in
+                   {"initial_configuration", "user_edit_receipt", "angela_edit_receipt"}}
+        data["sources"] = [dict(r, links=[link for link in r.get("links", []) if link not in omitted])
+                           for r in data["sources"] if r["id"] not in omitted]
+        data["recent_inputs"] = [r for r in data["recent_inputs"] if r not in omitted]
+        result = await provider(data)
+        note = result.note
+        if note:
+            note = note.model_copy(update={"activity": None, "feature_preference": None})
+        return result.model_copy(update={"note": note, "intent": None, "board_receipt": None})
+
+    runtime = MindRuntime(directory, owner=f"telegram:{user_id}", provider=text_only)
+    if not await runtime.start(background=False):
+        await runtime.close()
+        raise RuntimeError("Telegram character journal already has a writer")
+    # Consent starts disabled for new journals; persisted explicit on/off survives restart.
+    try:
+        marker = directory / "consent-initialized"
+        if not marker.exists():
+            runtime.budget.set_settings(runtime.owner, enabled=False, silent=True, daily_llm_budget=12)
+            marker.touch(mode=0o600)
+        runtime.start_background()
+        return TelegramCharacterLife(runtime, user_id)
+    except BaseException:
+        await runtime.close()
+        raise

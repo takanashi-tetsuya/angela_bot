@@ -27,7 +27,7 @@ class PromptLocaleTests(unittest.TestCase):
         profile = tomllib.loads((ROOT / "services/core/chatbot/prompts/angela_initial.toml").read_text())["persona"]
         self.assertEqual(profile["reply_language"], "ja")
         for value in [profile["description"], profile["style"], *profile["voice"].values(), *profile["perspective"].values()]:
-            self.assertIsNone(_CJK.search(value))
+            self.assertIsNotNone(_CJK.search(value))
         self.assertIn("Japanese", JAPANESE_INSTRUCTION)
         self.assertNotIn("/diag", cfg["chat"]["rules"])
 

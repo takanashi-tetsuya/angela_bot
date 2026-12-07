@@ -75,12 +75,17 @@ class MindRuntime:
                                     audience="shareable")
             self.last_outcome = "ready"
             if background:
-                self._worker = asyncio.create_task(self._run(), name="character-mind")
+                self.start_background()
         except BaseException:
             self._canonical.release_writer()
             self._writer = False
             raise
         return True
+
+    def start_background(self):
+        """Start the bounded scheduler only after local consent/settings are initialized."""
+        if self._writer and self.mode != "legacy" and not self._closed and self._worker is None:
+            self._worker = asyncio.create_task(self._run(), name="character-mind")
 
     def wake(self):
         self._changed.set()

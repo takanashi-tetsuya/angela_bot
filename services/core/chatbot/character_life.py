@@ -45,6 +45,9 @@ class CharacterLife:
     def __init__(self, runtime):
         self.runtime = runtime
 
+    def allows(self, identity, session):
+        return private_desktop(identity, session)
+
     @property
     def mode(self):
         return self.runtime.mode
