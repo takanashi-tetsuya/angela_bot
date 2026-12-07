@@ -152,7 +152,7 @@ class Mem0Backend(DialogBackend):
                         raw["knowledge"].append(row)
         if not raw["knowledge"]:
             return result
-        documents = "【知識庫來源片段】\n" + json.dumps(raw["knowledge"], ensure_ascii=False)
+        documents = "KNOWLEDGE LIBRARY SOURCE EXCERPTS\n" + json.dumps(raw["knowledge"], ensure_ascii=False)
         return replace(result, context="\n\n".join(filter(None, (result.context, documents))),
                        domains=(*result.domains, "knowledge"))
 

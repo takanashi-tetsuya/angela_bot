@@ -310,15 +310,15 @@ class DialogBackend:
         caller_name = ""
         if re.search(_JA_PERSONAL_ADDRESS, question) and raw.get("current_address", {}).get("status") == "active":
             label = raw["current_address"]["value"]
-            caller_name = f"ユーザー本人が指定した現在の呼び名は「{label}」。会話の相手をこの名前で呼ぶ。\n"
-        context = ("【本對話受眾的記憶】events 是使用者原話，可能含引述、假設、更正或問題。說話日期與事件日期分列。"
-                   "claims 列出有原文依據的設定；指定日期時取 history_as_of 當時有效的版本。hypothesis 是待確認的推測。"
-                   "使用者的喜好依他最新的自述，角色可以有自己的口味和判斷。"
-                   "current_address.status 為 unknown 時，舊稱呼已無現行依據；若本輪沒有新指定，省略稱呼或向對方確認。"
-                   "history 按時間列出稱呼或偏好的歷次設定與撤回。回答往事時採用該時期適用的版本，"
-                   "effective_at_cutoff 表示截至 history_as_of 仍然有效。"
-                   "clarifications 表示使用者在同場開放式追問後的親自補述；按 anchor_id 對照原話。\n"
-                   + ("calendar_evidence 中 event_date 表示原句支持事件日期；report_window 只表示發言日期落在期間內。\n"
+            caller_name = f"The user directly specified their current form of address as {label!r}. Use it for this conversation partner.\n"
+        context = ("MEMORY FOR THIS CONVERSATION AUDIENCE. events contain the user's original words, which may include quotations, hypotheses, corrections, or questions. Report dates and event dates are separate. "
+                   "claims list statements directly supported by original text; for a specified date, use the version valid at history_as_of. hypothesis means unconfirmed speculation. "
+                   "Use the user's latest report for their preferences; the character may have her own tastes and judgment. "
+                   "When current_address.status is unknown, prior forms of address are no longer supported; if none is specified in this turn, omit the address or ask. "
+                   "history lists earlier settings and withdrawals of forms of address or preferences; for the past, use the version effective then. "
+                   "effective_at_cutoff means still valid at history_as_of. "
+                   "clarifications are subsequent direct user elaborations after an open question in this conversation; compare the original text using anchor_id.\n"
+                   + ("In calendar_evidence, event_date is supported by the original statement; report_window only means the report was made in that period.\n"
                       if "calendar_window" in raw else "")
                    + caller_name + json.dumps({key: raw[key] for key in ("events", "clarifications", "claims", "current_address", "history", "history_as_of", "calendar_window")
                                  if key in raw}, ensure_ascii=False))

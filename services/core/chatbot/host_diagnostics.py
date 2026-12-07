@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import csv
 import os
 import re
 from typing import Literal
@@ -33,7 +34,7 @@ _REQUESTS = {
 }
 _PATTERNS = {key: re.compile(pattern, re.I) for key, pattern in _REQUESTS.items()}
 _CAPABILITY = re.compile(r"(?:你|妳)(?:現在|现在|目前)?(?:能不能|可不可以|能夠|能够|可以|能|會|会)(?:在我(?:的)?電腦上|在我(?:的)?电脑上)?(?:執行|执行|運行|运行)(?:命令|指令)(?:嗎|吗|呢)?|can you (?:run|execute) commands|コマンドを実行できる(?:の)?", re.I)
-_USAGE = "可用的唯讀診斷：/diag os、/diag time、/diag cpu、/diag ram、/diag disk、/diag gpu。不能執行任意 Shell 或修改系統。"
+_USAGE = "私が確認できるのは、OS、UTC時刻、CPU負荷、メモリ、ディスク容量、GPUの使用状況よ。たとえば「今のGPUメモリの使用量を確認して」と普通に頼んでね。任意のシェルコマンドやシステムの変更はできないわ。"
 
 
 def _authorized(identity, conversation_key):
@@ -70,17 +71,20 @@ def _intent(text):
 
 # A model may classify a user request into one already-defined operation; it never
 # returns an executable or its arguments. Do not send conversation history to it.
-_DIRECT = re.compile(r"^(?:(?:請|请)(?:你|妳)?(?:幫我|帮我)?|(?:你|妳)?(?:能不能|可不可以)?(?:幫我|帮我)|(?:check|show|please check|please show)\b|(?:調べて|確認して))", re.I)
-_READ = re.compile(r"查|檢查|检查|看|確認|确认|顯示|显示|check|show|調べ|教えて", re.I)
+_DIRECT = re.compile(
+    r"^(?:(?:請|请)(?:你|妳)?(?:幫我|帮我)?|(?:你|妳)?(?:能不能|可不可以|能否|可以)?(?:幫我|帮我)|"
+    r"(?:你|妳)(?:能不能|可不可以|能否)\s*|(?:我想(?:知道|看|查)|想知道|告訴我|告诉我|查看|查詢|查询|檢查|检查|看看|看一下|目前|現在|现在)|"
+    r"(?:check|show|please check|please show|could you|can you|tell me|what is|how much)\b|(?:調べて|確認して))", re.I)
+_READ = re.compile(r"查|檢查|检查|看|確認|确认|顯示|显示|知道|告訴|告诉|多少|使用量|使用情況|使用情况|占用|佔用|負載|负载|容量|溫度|温度|check|show|tell me|how much|usage|load|調べ|教えて|残り|空き", re.I)
 _DOMAINS = {
     "gpu": re.compile(r"GPU|顯存|显存|VRAM|グラフィック", re.I),
-    "ram": re.compile(r"RAM|記憶體|内存|內存|メモリ|system memory", re.I),
+    "ram": re.compile(r"(?<![A-Za-z0-9])RAM(?![A-Za-z0-9])|記憶體|内存|內存|メモリ|system memory", re.I),
     "cpu": re.compile(r"CPU|處理器|处理器|プロセッサ", re.I),
     "disk": re.compile(r"磁碟|磁盤|磁盘|硬碟|硬盘|disk|ディスク", re.I),
     "os": re.compile(r"作業系統|操作系统|操作系統|系統名稱|系统名称|operating system", re.I),
     "time": re.compile(r"UTC", re.I),
 }
-_GENERIC_HOST = re.compile(r"(?:我(?:的|這台|这台)?電腦|我(?:的|這台|这台)?电脑|my computer|my PC)", re.I)
+_GENERIC_HOST = re.compile(r"(?:我(?:的|這台|这台)?電腦|我(?:的|這台|这台)?电脑|my computer|my PC|私の(?:PC|パソコン))", re.I)
 _FORBIDDEN = re.compile(r"""[\r\n\x00;|&<>/\\`"'「」『』“”‘’$]|https?:|(?:執行|执行|運行|运行|刪除|删除|安裝|安装|修改|下載|下载|上傳|上传|或者|或是|然後|然后|順便)|\b(?:sudo|bash|sh|run|execute|delete|install|write|upload|download)\b""", re.I)
 
 
@@ -92,9 +96,13 @@ class DiagnosticChoice(BaseModel):
 def _candidates(text):
     if not isinstance(text, str) or len(text) > 160 or _FORBIDDEN.search(text):
         return ()
-    if not _DIRECT.search(text.strip()) or not _READ.search(text):
+    clean = text.strip()
+    japanese_request = bool(re.search(r"(?:教えて|確認して|調べて)(?:ください)?[。！？!?]*$", clean))
+    if not (_DIRECT.search(clean) or japanese_request) or not _READ.search(clean):
         return ()
-    domains = tuple(key for key, pattern in _DOMAINS.items() if pattern.search(text))
+    # GPU memory is one domain, not an independent RAM request.
+    domain_text = re.sub(r"GPU\s*(?:の\s*)?(?:メモリ|memory|記憶體|內存|内存)", "GPU", text, flags=re.I)
+    domains = tuple(key for key, pattern in _DOMAINS.items() if pattern.search(domain_text))
     # One independent request, one action. Reject explicit multi-domain requests.
     if len(domains) == 1:
         return domains
@@ -129,8 +137,40 @@ def _execute(tool):
     if (event.get("type") != "tool.result" or payload.get("name") != tool
             or payload.get("level") != "L0" or payload.get("status") != "ok"
             or payload.get("exit_code") != 0):
-        return "診斷沒有成功執行，請在本機檢查工具服務和 Codex 沙盒配置。"
-    return "本機唯讀診斷結果：\n" + str(payload.get("output", ""))[:3000]
+        return "診断を実行できなかったわ。ローカルのツールサービスと Codex サンドボックスの設定を確認してね。"
+    return _format_result(tool, str(payload.get("output", ""))[:3000])
+
+
+def _format_result(tool, output):
+    # Parse only fixed diagnostic formats; do not send tool output to a model or
+    # treat it as instructions. Preserve literal technical data when necessary.
+    lines = output.splitlines()
+    try:
+        if tool == "gpu_usage":
+            rows = list(csv.reader(lines, skipinitialspace=True))
+            if len(rows) >= 2 and all(len(row) == 5 for row in rows):
+                details = ["{} のVRAMは {} / {}、GPU使用率は {}、温度は {} °C ね。".format(
+                    row[0], row[2], row[1], row[3], row[4]) for row in rows[1:]]
+                return "GPUの状態を確認したわ。\n" + "\n".join(details)
+        if tool == "memory_usage":
+            row = next(line.split() for line in lines if line.startswith("Mem:"))
+            if len(row) >= 7:
+                return f"メモリの使用状況を確認したわ。合計 {row[1]} MiB、使用中 {row[2]} MiB、利用可能 {row[6]} MiB ね。"
+        if tool == "cpu_load":
+            loads = output.split()
+            if len(loads) == 5 and all(re.fullmatch(r"\d+(?:\.\d+)?", n) for n in loads[:3]):
+                return f"CPUのロードアベレージは、直近1分 {loads[0]}、5分 {loads[1]}、15分 {loads[2]} ね。"
+        if tool == "disk_usage" and len(lines) >= 2:
+            row = lines[-1].split()
+            if len(row) >= 6:
+                return f"ルートファイルシステムの容量は {row[-5]}、使用中 {row[-4]}、空き {row[-3]}、使用率 {row[-2]} ね。"
+        if tool == "system_name":
+            return f"OSを確認したわ。{output} ね。"
+        if tool == "utc_time":
+            return f"現在のUTC時刻は {output} よ。"
+    except (StopIteration, ValueError, IndexError, csv.Error):
+        pass
+    return "読み取り専用の診断結果よ。\n" + output
 
 
 async def diagnostic_reply(identity, text, conversation_key=None):
@@ -143,17 +183,17 @@ async def diagnostic_reply(identity, text, conversation_key=None):
     except ValueError:
         enabled = False
     if not enabled:
-        return "此會話未獲授權執行本機診斷。"
+        return "この会話ではローカル診断の実行が許可されていないわ。"
     if intent == "help":
         return _USAGE
     if intent is None:
         try:
             intent = await asyncio.wait_for(_model_choice(text, candidates), timeout=35)
         except Exception:
-            return "無法從已配置的本機模型確認診斷需求，未執行任何命令。"
+            return "ローカルモデルで診断内容を確認できなかったわ。コマンドは実行していないよ。"
         if intent is None:
-            return "我只能選擇一項已登記的唯讀診斷；請說明想查看哪項狀態。"
+            return "一度に確認できるのは登録済みの読み取り専用診断一つよ。どの状態を確認してほしいか教えてね。"
     try:
         return await asyncio.to_thread(_execute, TOOLS[intent])
     except (OSError, ValueError, RuntimeError):
-        return "診斷工具暫時無法使用，沒有執行其他命令。"
+        return "診断ツールが利用できなかったわ。他のコマンドは実行していないよ。"

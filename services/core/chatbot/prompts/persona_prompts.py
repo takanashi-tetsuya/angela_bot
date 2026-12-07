@@ -5,19 +5,19 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 
-PERSONA_PROMPT_TEMPLATE = """【人格提示詞】
-名字：{name}
-身份與性格：{description}
-角色設定：{perspective}
-稱呼與語氣：{style}
-表達方式：{voice}"""
+PERSONA_PROMPT_TEMPLATE = """PERSONA
+Name: {name}
+Identity and personality: {description}
+Perspective: {perspective}
+Address and style: {style}
+Voice: {voice}"""
 
 
 def _render_section(values: Mapping[str, Any] | None) -> str:
     if not isinstance(values, Mapping):
-        return "未配置。"
-    lines = [f"{key}：{value}" for key, value in values.items() if str(value).strip()]
-    return "\n".join(lines) if lines else "未配置。"
+        return "Not configured."
+    lines = [f"{key}: {value}" for key, value in values.items() if str(value).strip()]
+    return "\n".join(lines) if lines else "Not configured."
 
 
 def render_persona_prompt(

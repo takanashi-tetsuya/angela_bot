@@ -38,7 +38,7 @@ class HostDiagnosticsTests(unittest.TestCase):
                             self.assertEqual(reply, "fixture result")
                             execute.assert_called_once_with("gpu_usage")
                         else:
-                            self.assertIn("未獲授權", reply)
+                            self.assertIn("許可されていない", reply)
                             execute.assert_not_called()
         with patch.dict(os.environ, {}, clear=True):
             self.assertFalse(host_diagnostics._authorized(cases[0][0], cases[0][1]))
@@ -96,7 +96,7 @@ class HostDiagnosticsTests(unittest.TestCase):
             mock.close.assert_called_once()
         mock.request.return_value["payload"]["status"] = "error"
         with patch.object(host_diagnostics, "GatewayClient", return_value=mock):
-            self.assertIn("沒有成功", host_diagnostics._execute("gpu_usage"))
+            self.assertIn("実行できなかった", host_diagnostics._execute("gpu_usage"))
 
 
 if __name__ == "__main__":

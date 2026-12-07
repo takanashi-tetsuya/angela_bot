@@ -16,6 +16,9 @@ JAPANESE_NOTICES = {
     GENERATION_TIMEOUT_REPLY: "返事を待つ時間が切れたわ。もう一度言ってくれる？",
     SAFE_REPLY: "根拠を確認しきれなかったわ。今ははっきり答えられないの。",
     UNSUPPORTED_REPLY: "確かめられていない点があるわ。今は断言できないの。",
+    PRIVATE_GUARD_FAILURE: "今回は根拠を確認しきれなかったわ。確かめていないことは事実として言えないの。",
+    PRIVATE_GUARD_UNVERIFIED: "その記憶はまだ確かめられていないわ。具体的なことは断言できないの。",
+    PRIVATE_GUARD_CONFLICT: "あなたが直接話したことと、後からの推測が混ざっているわ。もう少し確認してもいい？",
 }
 
 
@@ -38,4 +41,5 @@ def is_known_failure_notice(text: str) -> bool:
     """Match whole notices; old ledger and role-state rows did not store the producer outcome."""
     return is_addressable_failure_notice(text) or text in (
         PRIVATE_GUARD_FAILURE, PRIVATE_GUARD_UNVERIFIED, PRIVATE_GUARD_CONFLICT, PRIVATE_MEMORY_EMERGENCY_REPLY,
+        "抱歉，我目前沒有找到這段可靠的記憶，所以不想隨便猜。可以再告訴我一次嗎？",
     )

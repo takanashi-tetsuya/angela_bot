@@ -47,7 +47,7 @@ def test_desktop_turn_scopes_its_persona():
         finally:
             await desktop.close()
         names, prompt, session = observed[0]
-        assert "アンジェラ・バルザック" in names and "日本語" in prompt and "阿洛娜" not in prompt
+        assert "アンジェラ・バルザック" in names and "Japanese" in prompt and "阿洛娜" not in prompt
         assert "DEVA" not in prompt and "丁戈" not in prompt
         assert session == "desktop:local:session:default"
         assert get_persona_names() == previous
