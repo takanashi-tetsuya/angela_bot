@@ -277,6 +277,9 @@ class DesktopAgent:
 
         if self.mind is not None:
             raise RuntimeError("Desktop agent is already running")
+        if not self._mock:
+            from services.core.chatbot.settings import load_environment
+            load_environment()
         home = application_home() / "data" / ("autonomy-mock" if self._mock else "autonomy")
         provider = self._mind_provider or (quiet_mock_thought if self._mock else None)
         mind = MindRuntime(home, mode=self._mind_mode, provider=provider)
@@ -293,6 +296,11 @@ class DesktopAgent:
             self.mind = None
             await mind.close()
             raise
+
+    async def messaging_runtime(self):
+        if self.mind is None:
+            raise RuntimeError("Start the personal Core first")
+        return await self._chat.messaging_runtime()
 
     async def _serve_client(self, receive: Receive, send: Send) -> None:
         session = None

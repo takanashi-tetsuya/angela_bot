@@ -319,7 +319,8 @@ class AdapterRuntime:
             role_lock = self._role_state_lock(identity.key)
             if role_lock is not None:
                 await locks.enter_async_context(role_lock)
-            await locks.enter_async_context(self._delivery_locks.setdefault(key, asyncio.Lock()))
+            scope = getattr(getattr(self.coordinator, "sessions", None), "scope_key", lambda value: value)(key)
+            await locks.enter_async_context(self._delivery_locks.setdefault(scope, asyncio.Lock()))
             if role_lock is None:
                 await self.retry_delivery_commits()
             else:

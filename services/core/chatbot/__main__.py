@@ -17,11 +17,15 @@ def bot_lock_path(project_root: Path) -> Path:
     return configured if configured.is_absolute() else project_root / configured
 
 
-async def run_adapters(*, check: bool = False, force_local: bool = False) -> None:
+async def run_adapters(*, check: bool = False, force_local: bool = False, shared_runtime=None) -> None:
     load_environment()
     force_local = force_local or read_deployment(PROJECT_ROOT).model_mode == "local"
     specs = enabled_adapters()
     validate_enabled_adapters(specs)
+    from packages.protocol.contracts.personal_owner import PersonalOwner
+    owner = PersonalOwner.configured()
+    if owner and any(spec.name != "telegram" for spec in specs):
+        raise ValueError("Single-owner Core currently accepts only the authenticated Telegram adapter")
     starters = [(spec, spec.load_starter()) for spec in specs]
     from services.core.chatbot.adapter_support import AdapterRuntime
     from services.core.chatbot.llm.engine import EngineFactory
@@ -32,7 +36,7 @@ async def run_adapters(*, check: bool = False, force_local: bool = False) -> Non
     logger = setup_logger(__name__)
     platforms = ", ".join(spec.name for spec in specs)
     built_in = angela_profile()
-    profile = resource_path(os.environ["PERSONA_CONFIG_PATH"]) if os.getenv("PERSONA_CONFIG_PATH") else built_in
+    profile = resource_path(os.environ["PERSONA_CONFIG_PATH"]) if not owner and os.getenv("PERSONA_CONFIG_PATH") else built_in
 
     async with AsyncExitStack() as cleanup:
         cleanup.enter_context(use_persona(profile))
@@ -40,7 +44,7 @@ async def run_adapters(*, check: bool = False, force_local: bool = False) -> Non
         engine_factory = EngineFactory.create
         local_model = None
         routing = "configured model routes"
-        if force_local or not has_chat_configuration():
+        if shared_runtime is None and (force_local or not has_chat_configuration()):
             from services.perception.vision import LocalQwenVision
 
             local = LocalQwenVision(context_tokens=8192)
@@ -61,13 +65,18 @@ async def run_adapters(*, check: bool = False, force_local: bool = False) -> Non
         logger.info("已通过适配器预检：%s (%s)", platforms, routing)
         life = None
         owner_id = os.getenv("ANGELA_TELEGRAM_MIND_USER_ID", "").strip()
-        if owner_id and any(spec.name == "telegram" for spec in specs):
+        if shared_runtime is None and owner_id and any(spec.name == "telegram" for spec in specs):
             from services.core.chatbot.telegram_life import start_telegram_life
             life = await start_telegram_life(PROJECT_ROOT, owner_id)
             cleanup.push_async_callback(life.runtime.close)
-        runtime = await AdapterRuntime.create(memory_factory=load_memory, engine_factory=engine_factory,
-                                              character_life=life)
-        cleanup.push_async_callback(runtime.close)
+        if shared_runtime is None:
+            runtime = await AdapterRuntime.create(memory_factory=load_memory, engine_factory=engine_factory,
+                                                  character_life=life)
+            cleanup.push_async_callback(runtime.close)
+        else:
+            runtime = shared_runtime
+            if not owner or getattr(runtime.character_life, "personal_owner", None) != owner:
+                raise RuntimeError("Shared Core has no matching personal owner binding")
         if local_model is not None:
             from services.core.chatbot.qq_topic_review import QQTopicReviewer
 

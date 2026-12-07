@@ -174,9 +174,13 @@ async def launch(executable: str, options: argparse.Namespace) -> int:
                 env.update(ANGELA_DESKTOP_TOKEN=token, ANGELA_DESKTOP_PORT=str(port))
                 if (getattr(options, "start_configured_bot", False)
                         and not (options.mock or options.headless or getattr(options, "no_bot", False))):
-                    from .platform_session import configured_bot_session
+                    from packages.protocol.contracts.personal_owner import PersonalOwner
+                    from .platform_session import configured_bot_session, unified_bot_session
 
-                    await stack.enter_async_context(configured_bot_session(bot_env))
+                    if PersonalOwner.configured():
+                        await stack.enter_async_context(unified_bot_session(agent))
+                    else:
+                        await stack.enter_async_context(configured_bot_session(bot_env))
 
             from services.desktop_bridge import BridgeUnavailable, GazeBridge, KeepAbove, KWinBridge
 

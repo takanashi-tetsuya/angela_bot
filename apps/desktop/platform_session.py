@@ -46,3 +46,29 @@ async def configured_bot_session(env, *, command=None):
                 except ProcessLookupError:
                     pass
                 await process.wait()
+
+
+@asynccontextmanager
+async def unified_bot_session(agent):
+    """Keep messaging in-process; DesktopAgent owns the Core lifetime."""
+    from services.core.chatbot.__main__ import bot_lock_path, run_adapters
+    from services.core.chatbot.process_lock import BotProcessLock
+    from services.core.chatbot.settings import PROJECT_ROOT
+
+    lock = BotProcessLock(bot_lock_path(PROJECT_ROOT))
+    lock.acquire()
+    task = None
+    try:
+        runtime = await agent.messaging_runtime()
+        task = asyncio.create_task(run_adapters(shared_runtime=runtime), name="personal-messaging")
+        def report_exit(done):
+            if not done.cancelled() and done.exception() is not None:
+                print(f"Angela messaging stopped ({type(done.exception()).__name__}).", file=sys.stderr, flush=True)
+        task.add_done_callback(report_exit)
+        print("Angela messaging attached to the personal Core.", file=sys.stderr, flush=True)
+        yield task
+    finally:
+        if task:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        lock.release()

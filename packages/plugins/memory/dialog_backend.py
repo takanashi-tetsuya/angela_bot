@@ -36,6 +36,7 @@ class DialogBackend:
         self.checkin_zone = ZoneInfo(os.getenv("AEVNEMA_CHECKIN_TIMEZONE", "Asia/Tokyo"))
         self.storage_identity = ""
         self.command = command
+        self.personal_owner = None
 
     @classmethod
     def from_env(cls, root, **options):
@@ -72,12 +73,19 @@ class DialogBackend:
     async def close(self):
         self.storage_identity = ""
 
+    def _personal_scope(self, identity, session_id):
+        return self.personal_owner.memory_scope(identity, session_id) if self.personal_owner else (identity, session_id)
+
+    def _speaker(self, identity, session_id):
+        return self._personal_scope(identity, session_id)[0].platform_user_id
+
     @contextmanager
     def _store(self, identity, session_id):
         if not self.storage_identity:
             raise RuntimeError("Dialog backend is not initialized")
         if not isinstance(identity, PlatformIdentity):
             raise ValueError("A verified platform identity is required")
+        identity, session_id = self._personal_scope(identity, session_id)
         # Only the local terminal's user identity is known to be private across
         # arbitrary session labels. Adapter-provided room/topic IDs remain bound.
         audience = identity.key if identity.platform == "console" else (session_id or identity.key)
@@ -104,7 +112,7 @@ class DialogBackend:
         # The delivery receipt supplies only original human text. Assistant
         # assertions, generated vision captions and transport notices cannot
         # become user facts. The ordinary journal retains the two-sided exchange.
-        event, claims = self._encode(source_id=exchange_turn_id(delivery_id, "user"), speaker=identity.platform_user_id,
+        event, claims = self._encode(source_id=exchange_turn_id(delivery_id, "user"), speaker=self._speaker(identity, session_id),
                                      role="user", recorded_at=recorded_at, text=user_text)
         if (identity.platform == "telegram" and identity.platform_user_id.isdigit() and
                 re.fullmatch(rf"telegram:{identity.platform_user_id}:(?:root|[0-9]+):{identity.platform_user_id}", session_id)):
@@ -120,7 +128,7 @@ class DialogBackend:
             # Console sessions share one private memory scope, but a source from
             # one live conversation cannot be used as a predecessor in another.
             def prompt_locator(turn_id):
-                return sha256(json.dumps([session_id, turn_id], ensure_ascii=False).encode()).hexdigest()
+                return sha256(json.dumps([self._personal_scope(identity, session_id)[1], turn_id], ensure_ascii=False).encode()).hexdigest()
             prompt_id = (prompt_locator(exchange_turn_id(delivery_id, "assistant"))
                          if asked_for_details(reply_text) else None)
             prior = None
@@ -168,7 +176,7 @@ class DialogBackend:
             # by the cutoff. An occurrence question can use later eyewitness reports.
             reports = [replace(event, recorded_at=datetime.fromisoformat(event.recorded_at).astimezone(self.zone).isoformat())
                        for event in store.events()
-                       if event.role == "user" and event.speaker == identity.platform_user_id
+                       if event.role == "user" and event.speaker == self._speaker(identity, session_id)
                        and (not (state_at_date or owner_state) or datetime.fromisoformat(event.recorded_at) <= claim_cutoff)]
             if viewing:
                 from .src.sennmem.dialog_viewing import as_viewing_report
@@ -179,7 +187,7 @@ class DialogBackend:
             source_ids = {report.source_id for report in reports}
             if method is not None:
                 from .dialog_methods import recall_methods
-                return recall_methods(store, method, speaker=identity.platform_user_id,
+                return recall_methods(store, method, speaker=self._speaker(identity, session_id),
                                       until=observed_at, zone=self.zone, raw=raw, source_ids=source_ids)
             evidence = CallerPreferences(reports, interest_topic)
             calendar_details = {}
@@ -356,7 +364,7 @@ class DialogBackend:
     def delivered_source_text(self, identity, session_id, source_id):
         """Read the live human source, scoped to this owner and original audience."""
         with self._store(identity, session_id) as store:
-            return store.source_text(source_id, identity.platform_user_id)
+            return store.source_text(source_id, self._speaker(identity, session_id))
 
     def forget_source(self, identity, session_id, source_id):
         with self._store(identity, session_id) as store:

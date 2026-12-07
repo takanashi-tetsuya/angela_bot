@@ -124,6 +124,14 @@ def _claim_test_owner(path: Path, user_id: str) -> None:
 
 
 def _telegram_allowed(update: Update, *, claim_invite: bool = False) -> bool:
+    from packages.protocol.contracts.personal_owner import PersonalOwner
+    owner_binding = PersonalOwner.configured()
+    if owner_binding:
+        chat, user = update.effective_chat, update.effective_user
+        if (not chat or not user or chat.type != "private" or getattr(user, "is_bot", False)
+                or str(chat.id) != owner_binding.telegram_id or str(user.id) != owner_binding.telegram_id
+                or getattr(update.effective_message, "message_thread_id", None)):
+            return False
     if not _telegram_whitelisted(update):
         return False
     invite = os.environ.get("TELEGRAM_TEST_INVITE")
@@ -276,8 +284,7 @@ async def draft_checkin(runtime, cue: str) -> str:
         return ""
     if decision["action"] != "ask" or not 1 <= len(text) <= 240 or re.fullmatch(r"SKIP[.!。！?？]*", text, re.I):
         return ""
-    from services.core.chatbot.reply_language import looks_like_japanese
-    return text if not japanese or looks_like_japanese(text) else ""
+    return text
 
 
 def private_checkin_role_state(runtime, room):
@@ -445,7 +452,7 @@ async def handle_command(
     if not allowed:
         # Before the first private enrollment a caller can reset only their own
         # recent buffer. All model, document and memory reads still require access.
-        if (command_name != "/clear" or len(command_parts) != 1 or not os.getenv("TELEGRAM_TEST_INVITE")
+        if (os.getenv("ANGELA_TELEGRAM_MIND_USER_ID") or command_name != "/clear" or len(command_parts) != 1 or not os.getenv("TELEGRAM_TEST_INVITE")
                 or update.effective_chat.type != "private" or getattr(update.effective_user, "is_bot", False)
                 or not _telegram_whitelisted(update)):
             return

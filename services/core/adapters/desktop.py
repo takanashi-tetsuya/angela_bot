@@ -26,7 +26,10 @@ async def create_desktop_runtime(*, character_life=None, local_model=None):
     from services.core.chatbot.settings import configure_local_storage, load_environment
 
     load_environment()
-    configure_local_storage(Path("data/desktop"))
+    # A linked owner uses the existing Telegram ledger and memory directory.
+    # Do not mutate the platform storage settings in the shared Core.
+    if not getattr(character_life, "personal_owner", None):
+        configure_local_storage(Path("data/desktop"))
     from services.core.chatbot.runtime import AdapterRuntime
 
     profile = desktop_profile()
@@ -54,7 +57,13 @@ class DesktopChat:
         """Connect before opening/recovering the delivery ledger."""
         if self._runtime is not None:
             raise RuntimeError("Bind the character before creating the chat runtime")
-        self._life = CharacterLife(mind)
+        from packages.protocol.contracts.personal_owner import PersonalOwner
+        owner = PersonalOwner.configured()
+        if owner and self._factory is create_desktop_runtime:
+            from services.core.chatbot.telegram_life import SharedPersonalLife
+            self._life = SharedPersonalLife(mind, owner)
+        else:
+            self._life = CharacterLife(mind)
 
     async def _open_runtime(self):
         if self._runtime is None:
@@ -66,11 +75,21 @@ class DesktopChat:
             self._runtime = await self._factory(**options)
         return self._runtime
 
+    async def messaging_runtime(self):
+        """Return the one owned adapter runtime; transports never create a second Core."""
+        async with self._lock:
+            return await self._open_runtime()
+
     async def recover_character_handoffs(self) -> None:
         from services.core.chatbot import settings
 
         if (self._life is None or self._life.mode not in {"active", "shadow"}
                 or self._factory is not create_desktop_runtime or self._life.runtime.store is None):
+            return
+        if getattr(self._life, "personal_owner", None):
+            # Personal memory preserves existing platform ledger; recover through
+            # its actual configuration once, before either transport starts.
+            await self.messaging_runtime()
             return
         path = settings.PROJECT_ROOT / "data/desktop/delivery.sqlite"
         try:

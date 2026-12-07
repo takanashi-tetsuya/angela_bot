@@ -646,6 +646,28 @@ class MindStore:
     def presentation_note(self) -> MindNote | None:
         return self._next_output("body")
 
+    def remote_text_allowed(self, note_id):
+        """For remote text, all transitive sources must be ordinary dialogue/profile.
+        A private screen or renderer observation must not be forwarded to Telegram.
+        """
+        with self._transaction(write=False) as db:
+            invalid = db.execute("""
+                WITH RECURSIVE ancestors(id) AS (
+                    SELECT source FROM note_links WHERE owner=? AND note_id=?
+                    UNION SELECT l.source FROM note_links l JOIN ancestors a ON l.note_id=a.id WHERE l.owner=?
+                )
+                SELECT 1 FROM ancestors a
+                LEFT JOIN events e ON e.owner=? AND e.id=a.id
+                LEFT JOIN notes n ON n.owner=? AND n.id=a.id
+                WHERE (e.id IS NULL AND n.id IS NULL) OR (n.id IS NOT NULL AND n.valid=0)
+                   OR (e.id IS NOT NULL AND (e.revoked=1 OR NOT (
+                    e.producer IN ('desktop.dialogue','character.profile')
+                    OR (e.producer='mind.board' AND e.source_id='initial')
+                    OR (e.producer='mind.renderer' AND e.kind='speech.result')
+                   ))) LIMIT 1
+            """, (self.owner, note_id, self.owner, self.owner, self.owner)).fetchone()
+            return invalid is None
+
     def speech_note(self) -> MindNote | None:
         return self._next_output("speech")
 

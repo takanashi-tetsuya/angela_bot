@@ -93,11 +93,17 @@ class TelegramCharacterLife:
             settings = self.runtime.budget.set_settings(self.owner, silent=True)
             self.runtime.settings_changed(settings)
 
+    def contact_enabled(self):
+        return True
+
+    def allows_outbound_note(self, note):
+        return True
+
     async def deliver_thought(self, room, *, can_send, busy, send, permits_text=lambda text: True):
         runtime = self.runtime
         if (str(room.user_id) != self.user_id or room.thread_id or not runtime.active
                 or os.getenv("ANGELA_TELEGRAM_MIND_USER_ID", "") != self.user_id
-                or not can_send(room) or busy(room)):
+                or not can_send(room) or busy(room) or not self.contact_enabled()):
             return False
         settings = runtime.budget.get_settings(self.owner)
         now = runtime.clock()
@@ -108,7 +114,7 @@ class TelegramCharacterLife:
         if last_attempt.exists() and now - float(last_attempt.read_text()) < 86400:
             return False
         note = runtime.store.speech_note()
-        if not note or not note.utterance or not looks_like_japanese(note.utterance):
+        if not note or not note.utterance or not self.allows_outbound_note(note) or not looks_like_japanese(note.utterance):
             return False
         # The model can only propose a line of chat. No tools are available here.
         if len(note.utterance) > 240 or re.search(r"https?://|```", note.utterance) or not permits_text(note.utterance):
@@ -116,7 +122,7 @@ class TelegramCharacterLife:
         execution = uuid4().hex
         if not runtime.store.claim_speech(note.id, execution):
             return False
-        if not runtime.store.speech_current(note.id) or busy(room) or not can_send(room) or not permits_text(note.utterance):
+        if not runtime.store.speech_current(note.id) or busy(room) or not can_send(room) or not self.contact_enabled() or not permits_text(note.utterance):
             runtime.store.record_execution_result(execution, "speak", "interrupted", channel="speech")
             return False
         # Reserve the daily contact before network I/O; never retry an uncertain send.
@@ -136,14 +142,84 @@ class TelegramCharacterLife:
         return True
 
 
+class SharedPersonalLife(TelegramCharacterLife):
+    """One Core journal, one memory owner, two authenticated transport surfaces."""
+
+    def __init__(self, runtime, personal_owner):
+        if runtime.owner != "desktop:local":
+            raise ValueError("Personal Core owner mismatch")
+        self.runtime = runtime
+        self.personal_owner = personal_owner
+        self.user_id = personal_owner.telegram_id
+        self.owner = runtime.owner
+        self.session = personal_owner.telegram_session
+        self._desktop_life = None
+
+    @property
+    def desktop_life(self):
+        if self._desktop_life is None:
+            from services.core.chatbot.character_life import CharacterLife
+            self._desktop_life = CharacterLife(self.runtime)
+        return self._desktop_life
+
+    def allows(self, identity, session):
+        return self.personal_owner.allows(identity, session)
+
+    def writer_notes(self, identity, session):
+        if self.personal_owner.desktop(identity, session):
+            return self.desktop_life.writer_notes(identity, session)
+        return super().writer_notes(identity, session)
+
+    def writer_previous_speech(self, identity, session):
+        if self.personal_owner.desktop(identity, session):
+            return self.desktop_life.writer_previous_speech(identity, session)
+        # Desktop playback may contain screen observations; do not reuse remotely.
+        return None
+
+    def writer_self_state(self, identity, session):
+        return self.desktop_life.writer_self_state(identity, session)
+
+    async def local_feature_reply(self, text, previous=None):
+        return await self.desktop_life.local_feature_reply(text, previous)
+
+    def local_focus_reply(self, text):
+        return self.desktop_life.local_focus_reply(text)
+
+    def _contact_marker(self):
+        return self.runtime.home / ("telegram-contact-" + self.user_id)
+
+    def contact_enabled(self):
+        return self._contact_marker().is_file()
+
+    def allows_outbound_note(self, note):
+        return self.runtime.store.remote_text_allowed(note.id)
+
+    def command(self, arguments):
+        if not self.runtime.active:
+            return "今は思考の記録を開けないわ。"
+        if arguments == ["on"]:
+            self._contact_marker().touch(mode=0o600)
+        elif arguments == ["off"]:
+            self._contact_marker().unlink(missing_ok=True)
+        response = super().command(arguments)
+        if arguments not in (["on"], ["off"]):
+            response += " Telegramへの連絡: " + ("許可済み" if self.contact_enabled() else "停止中")
+        return response
+
+    def pause_if_requested(self, text):
+        super().pause_if_requested(text)
+        if self.runtime.budget.get_settings(self.owner)["silent"]:
+            self._contact_marker().unlink(missing_ok=True)
+
+
 async def start_telegram_life(home, user_id):
     from services.mind.deliberation import LocalThoughtModel
     from services.mind.runtime import MindRuntime
 
     if not re.fullmatch(r"[1-9][0-9]{0,18}", user_id):
         raise ValueError("ANGELA_TELEGRAM_MIND_USER_ID must identify a numeric private owner")
-    # Separate journal from desktop; no shared private sources without verified identity linkage.
-    directory = home / "data" / "telegram-mind" / user_id
+    # Headless and desktop launches acquire the same writer lease and journal.
+    directory = home / "data" / "autonomy"
     provider = LocalThoughtModel()
 
     async def text_only(data):
@@ -161,18 +237,15 @@ async def start_telegram_life(home, user_id):
             note = note.model_copy(update={"activity": None, "feature_preference": None})
         return result.model_copy(update={"note": note, "intent": None, "board_receipt": None})
 
-    runtime = MindRuntime(directory, owner=f"telegram:{user_id}", provider=text_only)
+    runtime = MindRuntime(directory, owner="desktop:local", provider=text_only)
     if not await runtime.start(background=False):
         await runtime.close()
         raise RuntimeError("Telegram character journal already has a writer")
     # Consent starts disabled for new journals; persisted explicit on/off survives restart.
     try:
-        marker = directory / "consent-initialized"
-        if not marker.exists():
-            runtime.budget.set_settings(runtime.owner, enabled=False, silent=True, daily_llm_budget=12)
-            marker.touch(mode=0o600)
+        from packages.protocol.contracts.personal_owner import PersonalOwner
         runtime.start_background()
-        return TelegramCharacterLife(runtime, user_id)
+        return SharedPersonalLife(runtime, PersonalOwner(user_id))
     except BaseException:
         await runtime.close()
         raise

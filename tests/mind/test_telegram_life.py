@@ -21,14 +21,6 @@ from services.mind.runtime import MindRuntime
 
 
 class TelegramLifeTests(unittest.TestCase):
-    def test_language_mixing_examples(self):
-        for text in ("学問の field を選ぶの。", "urchina での生活はどう？",
-                     "学費、之类的。", "哪の作品ですか？"):
-            self.assertFalse(looks_like_japanese(text), text)
-        for text in ("学問の分野を考えよう。", "GPUの温度を確認したわ。",
-                     "「field」は英語の単語よ。", "Pythonで試してみる？"):
-            self.assertTrue(looks_like_japanese(text), text)
-
     def test_idle_tick_and_private_delivery(self):
         async def scenario(home):
             now = datetime(2026, 12, 7, 12, tzinfo=ZoneInfo("Asia/Tokyo")).timestamp()

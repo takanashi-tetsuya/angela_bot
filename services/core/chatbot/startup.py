@@ -45,6 +45,9 @@ async def create_runtime(runtime_type, *, memory_factory: Callable[[Path], Memor
         raise ValueError("BOT_MAX_CONCURRENCY must be positive")
 
     memory = memory_factory(PROJECT_ROOT)
+    personal_owner = getattr(character_life, "personal_owner", None)
+    if personal_owner:
+        memory.personal_owner = personal_owner
     backend = memory.backend_name
     logger.info("正在为平台适配器加载 %s 记忆库……", backend)
     event_deduplicator: PersistentEventDeduplicator | None = None
@@ -63,6 +66,7 @@ async def create_runtime(runtime_type, *, memory_factory: Callable[[Path], Memor
             )
         )
         sessions = ConversationSessionBuffer(working_memory_window)
+        sessions.personal_owner = personal_owner
         request_planner = ChatRequestPlanner(
             sessions=sessions, supports_documents=memory.supports_documents,
         )
