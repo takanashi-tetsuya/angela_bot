@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from packages.protocol.contracts.identity import PlatformIdentity
 from services.core.chatbot import host_diagnostics
@@ -29,17 +29,21 @@ class HostDiagnosticsTests(unittest.TestCase):
         with patch.dict(os.environ, {"ANGELA_HOST_DIAGNOSTICS": "1",
                                     "ANGELA_HOST_DIAGNOSTICS_TELEGRAM_USER_ID": "42",
                                     "TELEGRAM_WHITELIST_ENABLED": "true", "TELEGRAM_ALLOWED_USERS": "42,43"}, clear=True):
-            with patch.object(host_diagnostics, "_execute", return_value="fixture result") as execute:
+            with patch.object(host_diagnostics, "_execute", return_value=host_diagnostics.DiagnosticResult(True, "fixture result")) as execute, patch.object(host_diagnostics, "_narrate", new=AsyncMock(return_value="確認したわ。")) as narrate:
                 for identity, key, allowed in cases:
                     with self.subTest(identity=identity):
                         execute.reset_mock()
+                        narrate.reset_mock()
                         reply = asyncio.run(host_diagnostics.diagnostic_reply(identity, "/diag gpu", key))
                         if allowed:
-                            self.assertEqual(reply, "fixture result")
+                            self.assertIn("確認したわ。", reply)
+                            self.assertIn("fixture result", reply)
+                            narrate.assert_awaited_once_with("/diag gpu", "gpu_usage", "fixture result")
                             execute.assert_called_once_with("gpu_usage")
                         else:
                             self.assertIn("許可されていない", reply)
                             execute.assert_not_called()
+                            narrate.assert_not_awaited()
         with patch.dict(os.environ, {}, clear=True):
             self.assertFalse(host_diagnostics._authorized(cases[0][0], cases[0][1]))
 
@@ -93,12 +97,16 @@ class HostDiagnosticsTests(unittest.TestCase):
         mock.request.return_value = {"type": "tool.result", "payload": {
             "name": "gpu_usage", "level": "L0", "status": "ok", "exit_code": 0, "output": "123 MiB"}}
         with patch.object(host_diagnostics, "GatewayClient", return_value=mock):
-            self.assertIn("123 MiB", host_diagnostics._execute("gpu_usage"))
+            result = host_diagnostics._execute("gpu_usage")
+            self.assertTrue(result.ok)
+            self.assertIn("123 MiB", result.evidence)
             mock.request.assert_called_once_with("gpu_usage", {})
             mock.close.assert_called_once()
         mock.request.return_value["payload"]["status"] = "error"
         with patch.object(host_diagnostics, "GatewayClient", return_value=mock):
-            self.assertIn("実行できなかった", host_diagnostics._execute("gpu_usage"))
+            result = host_diagnostics._execute("gpu_usage")
+            self.assertFalse(result.ok)
+            self.assertIn("実行できなかった", result.evidence)
 
 
 if __name__ == "__main__":

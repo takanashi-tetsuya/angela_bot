@@ -8,12 +8,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 import ipaddress
 import json
+import logging
 import os
 from pathlib import Path
 import tomllib
 from urllib.parse import urlsplit
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -87,6 +90,7 @@ class LocalThoughtText:
         # Qwen4 offers reasoning controls through its llama.cpp chat template.
         if "qwen4" in route.model.lower():
             request["chat_template_kwargs"] = {"enable_thinking": False}
+        logger.info("Local structured text request: model=%s schema=%s", route.model, schema.__name__)
         headers = {"Authorization": f"Bearer {route.api_key}"} if route.api_key else {}
         async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
                                      transport=self.transport, timeout=40) as client:

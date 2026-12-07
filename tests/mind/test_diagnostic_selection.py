@@ -43,9 +43,11 @@ class DiagnosticSelectionTests(unittest.TestCase):
         key = "desktop:local:session:default"
         with patch.dict(os.environ, {"ANGELA_HOST_DIAGNOSTICS": "1"}, clear=True):
             with patch.object(diagnostics, "_model_choice", new=AsyncMock(return_value="gpu")) as choose:
-                with patch.object(diagnostics, "_execute", return_value="fixture result") as execute:
+                with patch.object(diagnostics, "_execute", return_value=diagnostics.DiagnosticResult(True, "fixture result")) as execute, patch.object(diagnostics, "_narrate", new=AsyncMock(return_value="確認したわ。")) as narrate:
                     result = asyncio.run(diagnostics.diagnostic_reply(who, message, key))
-                    self.assertEqual(result, "fixture result")
+                    self.assertIn("確認したわ。", result)
+                    self.assertIn("fixture result", result)
+                    narrate.assert_awaited_once_with(message, "gpu_usage", "fixture result")
                     choose.assert_awaited_once_with(message, ("gpu",))
                     execute.assert_called_once_with("gpu_usage")
 
