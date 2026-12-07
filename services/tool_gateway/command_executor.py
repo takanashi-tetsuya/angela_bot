@@ -3,12 +3,10 @@ from dataclasses import dataclass
 from contextlib import suppress
 import json
 import os
-from pathlib import Path
 import selectors
 import signal
 import subprocess
 import sys
-import tempfile
 from time import monotonic
 from uuid import uuid4
 
@@ -104,21 +102,13 @@ def execute(command: Command, workspace: Workspace, *, read_limit: int = MAX_OUT
                     env={"PATH": os.defpath, "LC_ALL": "C.UTF-8"}, cwd="/", seconds=12, include_stderr=False)
 
     if command.sandbox == "local":
-        from .codex_guard import sandbox_argv
-        with tempfile.TemporaryDirectory(prefix="angela-diagnostic-") as directory:
-            # The standalone helper is selected only by the trusted operator and
-            # receives a registered operation name, never conversation arguments.
-            if os.getenv("ANGELA_DIAGNOSTICS_SANDBOX_BIN"):
-                from .codex_guard import _executable
-                if command.name not in DIAGNOSTICS or command.argv != DIAGNOSTICS[command.name]:
-                    raise ValueError("Unregistered host diagnostic")
-                binary = _executable("ANGELA_DIAGNOSTICS_SANDBOX_BIN", "angela-host-diagnostic")
-                argv = (binary, command.name)
-            else:
-                argv = sandbox_argv(command.argv, Path(directory))
-            outcome = _run(argv, env={"LC_ALL": "C", "PATH": "/usr/bin:/bin", "HOME": directory, "CODEX_HOME": directory},
-                           cwd=directory, seconds=8, include_stderr=False)
-            return outcome if outcome.exit_code == 0 else Outcome("Diagnostic unavailable", outcome.exit_code)
+        if command.name not in DIAGNOSTICS or command.argv != DIAGNOSTICS[command.name]:
+            raise ValueError("Unregistered host diagnostic")
+        # Only the trusted read-only module runs on the host. It cannot receive
+        # arbitrary command text, paths, environment overrides or arguments.
+        outcome = _run((sys.executable, "-I", "-B", "-m", "services.tool_gateway.native_diagnostics", command.name),
+                       env={"LC_ALL": "C", "PATH": os.defpath}, cwd="/", seconds=8, include_stderr=False)
+        return outcome if outcome.exit_code == 0 else Outcome("Diagnostic unavailable", outcome.exit_code)
 
     env = podman_environment()
     if command.name == "run_tests":
@@ -128,10 +118,7 @@ def execute(command: Command, workspace: Workspace, *, read_limit: int = MAX_OUT
     else:
         payload = b""
     container = "angela-test-" + uuid4().hex
-    from .codex_guard import codex_binary
-    with tempfile.TemporaryDirectory(prefix="angela-version-") as workdir:
-        codex = codex_binary(Path(workdir))
-    process = invocation(command, container_name=container, codex=codex)
+    process = invocation(command, container_name=container)
     completed = False
     try:
         result = _run(process.argv, env=env, cwd="/", seconds=process.timeout, input_data=payload)

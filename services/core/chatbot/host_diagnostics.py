@@ -137,7 +137,7 @@ def _execute(tool):
     if (event.get("type") != "tool.result" or payload.get("name") != tool
             or payload.get("level") != "L0" or payload.get("status") != "ok"
             or payload.get("exit_code") != 0):
-        return "診断を実行できなかったわ。ローカルのツールサービスと診断用サンドボックスの設定を確認してね。"
+        return "診断を実行できなかったわ。ローカルの診断サービスとシステムドライバーの状態を確認してね。"
     return _format_result(tool, str(payload.get("output", ""))[:3000])
 
 

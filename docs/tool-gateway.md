@@ -19,11 +19,11 @@
 
 每條桌面連線持有自己的 Gateway 子程序，使用私有標準輸入輸出交換 JSON。L2 核准綁定完整參數、原始檔版本和連線，60 秒失效，批准時重新檢查有效政策。日誌位於 `$ANGELA_HOME/logs/tool_gateway.jsonl`，權限為 0600，包含指令、請求 ID、決定、執行狀態和退出碼。同一個 L2 請求的獨立審查紀錄以 `review_allowed`、`review_denied`、`review_unconfigured` 或 `review_unavailable` 標示模型放行、拒絕、未配置或服務異常；後續的 `approved` 才代表使用者同意。執行輸出有長度上限。讀檔的結果和欲寫入的正文以摘要記錄，以免日誌另存一份私人檔案。
 
-L1 採 Rootless Podman、唯讀根檔案系統、獨立 /work tmpfs、無網路，限制 1 CPU、128 MiB、32 個程序與 12 秒容器時限。只透過 stdin 送入點名的 Python 檔案。容器中掛入的主機檔案只有釘版的 Codex 沙盒執行檔，掛載唯讀。子程序以非 root 執行，清除 capabilities、代理設定和額外環境。Podman 不可用時，測試會失敗並回報原因。L2 外連由主機端限定的 HTTPS 操作執行，不開放容器網路。[容器配置](../services/tool_gateway/sandbox_manager.py) · [政策](../services/tool_gateway/policies/default.yaml)
+L1 採 Rootless Podman、唯讀根檔案系統、獨立 /work tmpfs、無網路，限制 1 CPU、128 MiB、32 個程序與 12 秒容器時限。只透過 stdin 送入點名的 Python 檔案。不再掛載 Codex 沙盒或其他指定的主機檔案；Podman 使用自身的 Linux 命名空間與預設 seccomp 政策。子程序以非 root 執行，清除 capabilities、代理設定和額外環境。Podman 不可用時，測試會失敗並回報原因。L2 外連由主機端限定的 HTTPS 操作執行，不開放容器網路。[容器配置](../services/tool_gateway/sandbox_manager.py) · [政策](../services/tool_gateway/policies/default.yaml)
 
 ## 直接引用的 Codex 程式碼
 
-專案保留 OpenAI Codex `rust-v0.166.0` 的 Linux 沙盒、Guardian reviewer、原始審查政策與授權。原生診斷使用匹配版 `codex sandbox`，只讀取最小系統資源和專屬工作目錄。Podman 中的測試再經 Codex Linux helper，以 external filesystem profile 和 restricted network 疊加原生 syscall 過濾。可用 `ANGELA_CODEX_BIN` 指定該版 Codex 絕對路徑。[上游原始碼](https://github.com/openai/codex/tree/6ff1e1ca3b30fc8b914720681fcf5fe62e95f856) · [副本與來源](../third_party/codex/PROVENANCE.md)
+專案保留 OpenAI Codex `rust-v0.166.0` 的 Linux 沙盒與 Guardian reviewer 的原始碼、政策及授權，作為歷史來源和可選審查介面。日常工具執行不再呼叫外部 Codex CLI。固定診斷由原生唯讀介面執行；L1 測試使用 Rootless Podman 的隔離。只有可選 Guardian 審查介面需要 Rust 構建。
 
 Guardian 使用上游同步審查模板、租戶政策、結構化 schema 和直接編譯的 Rust 判讀程式。Angela 把這次操作交給本機模型，再把判讀結果交給硬性政策。模型拒絕、故障或輸出無效時，已啟用的審查流程拒絕該操作。模型准許的 L2 仍須人工批准。審查只使用此次工具請求；聊天帳號的完整對話及其他應用的歷史不提供給審查模型。Codex 託管服務的 reviewer 權重與服務端狀態由 OpenAI 管理。[OpenAI Docs 的自動審查說明](https://developers.openai.com/api/docs/guides/agents-api/sessions/approvals)
 
@@ -39,7 +39,7 @@ install -m755 infra/codex_guardian/target/release/angela-guardian .venv/bin/ange
 ```bash
 podman pull docker.io/library/python@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
 podman build --network=none --pull=never -t localhost/angela-tool-sandbox:m4 -f infra/sandbox/Containerfile infra/sandbox
-ANGELA_TEST_CODEX=1 ANGELA_TEST_PODMAN=1 .venv/bin/python -m pytest tests/security tests/integration/test_gateway_service.py
+ANGELA_TEST_PODMAN=1 .venv/bin/python -m unittest tests.mind.test_native_diagnostics -v
 ```
 
 ## 自主任務的授權與回執
@@ -57,20 +57,12 @@ ANGELA_TEST_CODEX=1 ANGELA_TEST_PODMAN=1 .venv/bin/python -m pytest tests/securi
 
 在根目錄 `.env` 中設定 `ANGELA_HOST_DIAGNOSTICS=1` 開啟本機私聊的固定診斷。Telegram 還需設定 `ANGELA_HOST_DIAGNOSTICS_TELEGRAM_USER_ID` 為自己的數字 ID、啟用白名單並將同一 ID 加入 `allowed_users`。只能在這個帳號的私聊使用；群聊、其他平台和其他帳號沒有授權。
 
-可輸入 `/diag` 查詢能力，`/diag os`、`/diag time`、`/diag cpu`、`/diag ram`、`/diag disk`、`/diag gpu` 執行固定診斷，也可說「幫我查看顯存」或「幫我查看內存」。執行透過原有 Gateway L0 規則及匹配版本的 Codex 沙盒，沒有參數、任意 Shell、網路、檔案寫入或批准接口。若沙盒、GPU 驅動或平台權限不足就回報失敗，不降級到無沙盒執行。輸出直接回覆使用者，不交給模型產生新指令。
+可輸入 `/diag` 查詢能力，`/diag os`、`/diag time`、`/diag cpu`、`/diag ram`、`/diag disk`、`/diag gpu` 執行固定診斷，也可說「幫我查看顯存」或「幫我查看內存」。執行透過原有 Gateway L0 規則及固定原生唯讀模組，不執行任意 Shell，沒有模型提供的路徑、網路、檔案寫入或批准接口。此模組由有時限及輸出限制的獨立子程序執行；Linux 系統資料來自標準函式庫與固定 proc 路徑，GPU 資料來自系統 NVML。若驅動或平台不足就回報失敗。輸出直接回覆使用者，不交給模型產生新指令。
 
 不需要記住指令：若使用者在已授權私聊提出明確的電腦狀態查詢，而常見措辭未直接匹配，系統將本輪請求交給配置的 HTTP loopback 本機文字模型。模型僅能從該請求允許的具名診斷中選出一項（或拒絕），之後仍由同一 Gateway 執行。無模型時不執行不明確請求；多項、任意 Shell、寫入、背景或模型自行生成的指令不在此接口範圍。
 
-### 不安裝完整 Codex CLI 的固定診斷後端（實驗性）
+### 本機安裝與測試
 
-本機唯讀診斷可改用專案提供的 `angela-host-diagnostic`，由原始碼編譯的 `codex-linux-sandbox` 執行子程序。它只接受既有六項診斷的具名操作，不接受 Shell、路徑或自訂引數。它使用上游的 typed permission profile，維持最小系統讀取、唯讀工作目錄和禁用網路。這不改變 Telegram 私聊授權、不授予自主任務權限；其他開發工具與 Podman 路線保持原狀。
+固定診斷不需要 Podman、Codex CLI、Rust 或額外 Python 套件。Podman 僅在執行已註冊的開發測試工具時啟用，使用前須由操作者安裝 rootless 環境並建立上述固定映像，不能將主機 Shell、任意命令、使用者家目錄、憑證、容器 API socket 或 GPU 裝置交給模型。請使用受信任的 Podman 配置，不要替容器設定額外預設掛載、網路或權限。容器仍與主機共用 Linux 核心，不能宣稱等同虛擬機隔離。
 
-在已完成 Python 環境初始化的 Linux 主機安裝 Rust/Cargo 和系統 bubblewrap，再執行：
-
-```bash
-./scripts/build-native-diagnostics.sh
-```
-
-此腳本取得固定的上游 commit，僅編譯 Linux 沙箱與 Angela 的固定診斷介面，不編譯或安裝完整 Codex CLI，也不需要 OpenAI API key。將 `.env` 中 `ANGELA_DIAGNOSTICS_SANDBOX_BIN` 指定為 `.venv/bin/angela-host-diagnostic` 的絕對路徑。若設定該路徑但 helper 缺少或失敗，直接回報錯誤，不回退到其他途徑。未設定時保留舊版相容路徑。
-
-注意：Python 路由與拒絕路徑已可用單元測試檢查；Rust helper 尚待支援 Linux 主機的實際構建與固定診斷測試。若 GPU 裝置不可見，診斷應失敗，而不是放寬隔離。請保留原有權限限制。先以受授權的私聊 `/diag os`、`/diag gpu` 驗證。
+舊實驗版的 `ANGELA_DIAGNOSTICS_SANDBOX_BIN` 與 `ANGELA_CODEX_BIN` 不再參與執行，可從 `.env` 移除。原本固定診斷及 Telegram 授權仍必須保留；在私人聊天可用 `/diag gpu` 或自然語言查詢。

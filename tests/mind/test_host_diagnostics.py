@@ -66,50 +66,26 @@ class HostDiagnosticsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 _normalize_grants([{"name": name, "arguments": {}}], policy)
 
-    def test_gateway_requires_opt_in_and_uses_fixed_sandbox(self):
+    def test_gateway_requires_opt_in_and_invokes_only_fixed_readonly_module(self):
+        from services.tool_gateway import command_executor
+        import sys
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             session = GatewaySession(workspace=root / "work", audit_path=root / "audit")
             with patch.dict(os.environ, {}, clear=True):
                 with self.assertRaises(ValueError):
                     session.request("gpu_usage")
-            from services.tool_gateway import codex_guard, command_executor
-            with patch.dict(os.environ, {"ANGELA_HOST_DIAGNOSTICS": "1"}, clear=True):
-                with patch.object(codex_guard, "sandbox_argv", return_value=("verified-sandbox",)) as guard:
-                    with patch.object(command_executor, "_run", return_value=Outcome("fixture", 0)) as run:
-                        result = session.request("gpu_usage")["payload"]
-                self.assertEqual(result["status"], "ok")
-                self.assertEqual(guard.call_args.args[0], load_policy().command("gpu_usage").argv)
-                self.assertEqual(run.call_args.args[0], ("verified-sandbox",))
-                self.assertNotIn("SSH_AUTH_SOCK", run.call_args.kwargs["env"])
-                with patch.object(codex_guard, "sandbox_argv", side_effect=FileNotFoundError()):
-                    with patch.object(command_executor, "_run") as run:
-                        self.assertEqual(session.request("gpu_usage")["payload"]["status"], "error")
-                        run.assert_not_called()
-            session.close()
-
-    def test_standalone_backend_receives_only_registered_name_and_fails_closed(self):
-        from services.tool_gateway import codex_guard, command_executor
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            binary = root / "angela-host-diagnostic"
-            binary.write_text("fixture")
-            binary.chmod(0o700)
-            session = GatewaySession(workspace=root / "workspace", audit_path=root / "audit")
-            env = {"ANGELA_HOST_DIAGNOSTICS": "1", "ANGELA_DIAGNOSTICS_SANDBOX_BIN": str(binary)}
-            with patch.dict(os.environ, env, clear=True), patch.object(codex_guard, "sandbox_argv") as legacy:
+            with patch.dict(os.environ, {"ANGELA_HOST_DIAGNOSTICS": "1", "SSH_AUTH_SOCK": "secret"}, clear=True):
                 with patch.object(command_executor, "_run", return_value=Outcome("fixture", 0)) as run:
                     self.assertEqual(session.request("gpu_usage")["payload"]["status"], "ok")
-                    self.assertEqual(run.call_args.args[0], (str(binary), "gpu_usage"))
+                    self.assertEqual(run.call_args.args[0], (sys.executable, "-I", "-B", "-m", "services.tool_gateway.native_diagnostics", "gpu_usage"))
                     self.assertNotIn("SSH_AUTH_SOCK", run.call_args.kwargs["env"])
                     with self.assertRaises(ValueError):
                         session.request("gpu_usage", {"argv": ["anything"]})
                     self.assertEqual(run.call_count, 1)
-                binary.unlink()
-                with patch.object(command_executor, "_run") as run:
+                with patch.object(command_executor, "_run", return_value=Outcome("bad", 1)) as run:
                     self.assertEqual(session.request("gpu_usage")["payload"]["status"], "error")
-                    run.assert_not_called()
-                legacy.assert_not_called()
+                    run.assert_called_once()
             session.close()
 
     def test_gateway_result_not_model_text_is_returned(self):
