@@ -74,3 +74,9 @@ ANGELA_TEST_PODMAN=1 .venv/bin/python -m unittest tests.mind.test_native_diagnos
 操作者可額外啟用 `ANGELA_REVIEWED_TESTS=1`，在 `.env` 指定一個已由人員審查的 `ANGELA_REVIEWED_TEST_FILE`（專用工作目錄內的相對 `.py` 路徑）及其 `ANGELA_REVIEWED_TEST_SHA256`（完整內容的 SHA-256）。此測試不接收聊天或模型提供的檔名、程式內容或命令參數，也不允許自主任務授權。
 
 在已授權私聊中說「執行已登記的測試」或「登録済みのテストを実行して」，本機模型只可選擇提出該項測試或拒絕；不提供任意 Shell。若需要排查模型，可直接用 `/test_review` 提案。Gateway 檢查固定政策、檔案摘要及可選審查器，然後顯示檔名、sandbox、摘要與本次核准 ID。使用 `/test_approve ID` 或 `/test_deny ID`，在最多 60 秒內作出一次決定。相同 ID 不得重複使用，其他帳號、群組、重啟後的舊 ID 均無效。核准時重新驗證設定及實際送進容器的檔案內容；檔案變動即拒絕。沒有模型產生的命令可在主機上執行。結果直接返回該私聊，審計只記錄結果摘要，不保存測試輸出正文。
+
+### 時間與公開城市天氣
+
+主模型的每次正常回覆都附有應用程式提供的當前時鐘，精確至分鐘，不會將時間當作歷史記憶。已授權私聊可在 `.env` 設定 `ANGELA_TIMEZONE=Asia/Tokyo`，未設定時使用主機時區；其他會話只取得 UTC。明確詢問「現在幾點」或「今何時？」會即時讀取時鐘並由本機模型組織回覆。
+
+天氣功能預設關閉；操作者可在 `.env` 選擇 `ANGELA_WEATHER_ENABLED=1` 並設定 `ANGELA_WEATHER_LOCATION=Tokyo, Japan`（可省略，當未指定城市時會詢問）。僅在已授權私聊的明確查詢中使用固定的 Open-Meteo HTTPS 地理編碼與預報接口，傳送公開城市名及氣象查詢座標，不傳送對話、記憶、憑證或精確住址。支援今日、明日與目前天氣，例如「東京明天天氣」「今日の天気を教えて」，也可使用 `/weather Tokyo, Japan`。城市模糊或外部接口失敗時不猜測。回覆由本機模型組織並附上帶時間與地點的原始氣象數值及來源。氣象資料是模型推估與預報，不是直接觀測；服務依其使用條款及來源標註使用。[Open-Meteo 預報 API](https://open-meteo.com/en/docs) · [城市查詢 API](https://open-meteo.com/en/docs/geocoding-api)。

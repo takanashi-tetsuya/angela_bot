@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from time import perf_counter
 
 from services.core.chatbot import evidence
+from services.core.chatbot.environment_status import clock_prompt
 from services.core.chatbot.persona import get_reply_language
 from services.core.chatbot.reply_language import JAPANESE_INSTRUCTION, looks_like_japanese
 from services.core.chatbot.call_options import accepts_keyword
@@ -160,6 +161,7 @@ async def prepare_writer(host: ConversationCoordinator, turn: RecalledTurn, role
             writer_messages = [*writer_messages[:-1], supplement, writer_messages[-1]]
     if get_reply_language() == "ja":
         prompt += "\n\n" + JAPANESE_INSTRUCTION
+    prompt += "\n\n" + clock_prompt(identity, turn.request.session_key)
     generation_kwargs: dict[str, Any] = {
         "messages": writer_messages,
         "system_prompt": prompt,

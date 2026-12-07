@@ -160,12 +160,16 @@ class AdapterRuntime:
         conversation_key: str | None = None,
     ) -> str | None:
         from services.core.chatbot.host_diagnostics import diagnostic_reply
+        from services.core.chatbot.environment_status import environment_reply
 
         reviewed = getattr(self, "_reviewed_tests", None)
         if reviewed is not None:
             proposal = await reviewed.reply(identity, command_line, conversation_key)
             if proposal is not None:
                 return proposal
+        environment = await environment_reply(identity, command_line, conversation_key)
+        if environment is not None:
+            return environment
         diagnosis = await diagnostic_reply(identity, command_line, conversation_key)
         if diagnosis is not None:
             return diagnosis
