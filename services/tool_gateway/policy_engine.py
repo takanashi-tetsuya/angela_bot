@@ -3,6 +3,8 @@ from dataclasses import dataclass, replace
 from hashlib import sha256
 from importlib.resources import files
 from pathlib import Path
+import os
+import re
 
 import yaml
 
@@ -21,7 +23,7 @@ DIAGNOSTICS = {
 }
 INTERACTIVE_DIAGNOSTICS = frozenset({"cpu_load", "memory_usage", "disk_usage", "gpu_usage"})
 LEVELS = {**dict.fromkeys(DIAGNOSTICS, "L0"), "read_file": "L0",
-          "run_tests": "L1", "write_file": "L2", "fetch_url": "L2", "fetch_issue": "L2"}
+          "run_tests": "L1", "reviewed_run_test": "L2", "write_file": "L2", "fetch_url": "L2", "fetch_issue": "L2"}
 MANUAL_ONLY = frozenset({"sudo", "system_config", "delete_file"})
 
 
@@ -38,6 +40,12 @@ class Command:
         if self.name in DIAGNOSTICS and (self.argv != DIAGNOSTICS[self.name] or self.sandbox not in {"local", "container"}):
             raise ValueError("Unregistered command invocation")
 
+        if self.name == "reviewed_run_test":
+            if (self.sandbox != "container" or len(self.argv) != 4 or self.argv[:3] != ("python", "-m", "unittest")
+                    or relative_file(self.argv[3], python=True) != self.argv[3]
+                    or not re.fullmatch(r"[0-9a-f]{64}", self.revision)):
+                raise ValueError("Invalid registered reviewed test")
+
     @property
     def level(self):
         return LEVELS[self.name]
@@ -47,6 +55,8 @@ class Command:
         if self.name == "write_file":
             content = self.argv[2].encode()
             return [*self.argv[:2], f"{len(content)} bytes, sha256={sha256(content).hexdigest()}"]
+        if self.name == "reviewed_run_test":
+            return [*self.argv, "sha256:" + self.revision]
         return list(self.argv)
 
 
@@ -71,6 +81,14 @@ class Policy:
             if not isinstance(content, str) or len(content.encode()) > FILE_LIMIT or "\x00" in content:
                 raise ValueError("Expected at most 8 KiB of UTF-8 text")
             return Command(name, (name, relative_file(args["path"]), content), "workspace")
+        if name == "reviewed_run_test" and not args:
+            # The operator registers exactly one existing file and its content digest.
+            # Neither chat nor model parameters can select or alter the file.
+            if os.getenv("ANGELA_REVIEWED_TESTS") != "1":
+                raise ValueError("Reviewed tests are disabled")
+            path = relative_file(os.getenv("ANGELA_REVIEWED_TEST_FILE"), python=True)
+            digest = os.getenv("ANGELA_REVIEWED_TEST_SHA256", "").strip().lower()
+            return Command(name, ("python", "-m", "unittest", path), "container", digest)
         if name == "run_tests" and args.keys() in ({"path"}, {"path", "files"}):
             path = relative_file(args["path"], python=True)
             sources = args.get("files", [])
@@ -95,6 +113,11 @@ class Policy:
             return False
         if command.name in DIAGNOSTICS:
             return self.command(command.name) == replace(command, revision="")
+        if command.name == "reviewed_run_test":
+            try:
+                return self.command(command.name) == command
+            except ValueError:
+                return False
         return True
 
 

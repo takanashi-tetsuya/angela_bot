@@ -43,6 +43,8 @@ class GatewaySession:
             command = policy.command(name, arguments)
             if name == "write_file":
                 command = replace(command, revision=self._workspace.revision(command.argv[1]))
+            if name == "reviewed_run_test" and self._workspace.revision(command.argv[3]) != command.revision:
+                raise ValueError("Registered test does not match operator digest")
         except (ValueError, OSError) as error:
             self._audit.record("request_rejected")
             raise ValueError("Request denied: invalid operation, authority or workspace file") from error
@@ -59,11 +61,13 @@ class GatewaySession:
             self._audit.record("review_" + review, request)
             if review not in {"allowed", "unconfigured"}:
                 return self._result(request, "denied", "Automatic review declined this request", None)
-            request = self._approvals.issue(command, policy.approval_ttl_seconds, request_id=request.request_id)
+            request = self._approvals.issue(command, min(60, policy.approval_ttl_seconds) if name == "reviewed_run_test" else policy.approval_ttl_seconds, request_id=request.request_id)
             self._audit.record("approval_requested", request)
             argv = list(command.argv)
             if name == "write_file":
                 argv.append("create" if command.revision == "new" else "replace sha256:" + command.revision)
+            if name == "reviewed_run_test":
+                argv.append("sha256:" + command.revision)
             return {"type": "tool.approval_requested", "payload": {
                 "request_id": request.request_id, "name": name, "argv": argv, "level": command.level,
             }}

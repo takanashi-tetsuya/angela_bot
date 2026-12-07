@@ -27,6 +27,7 @@
         "gpu_usage",
         "read_file",
         "run_tests",
+        "reviewed_run_test",
         "write_file",
         "fetch_url",
         "sudo",

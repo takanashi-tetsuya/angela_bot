@@ -1,6 +1,7 @@
 """Run validated tool descriptions with bounded output and a scrubbed environment."""
 from dataclasses import dataclass
 from contextlib import suppress
+from hashlib import sha256
 import json
 import os
 import selectors
@@ -111,9 +112,11 @@ def execute(command: Command, workspace: Workspace, *, read_limit: int = MAX_OUT
         return outcome if outcome.exit_code == 0 else Outcome("Diagnostic unavailable", outcome.exit_code)
 
     env = podman_environment()
-    if command.name == "run_tests":
+    if command.name in {"run_tests", "reviewed_run_test"}:
         paths = command.argv[3:]
         files = {path: workspace.read(path) for path in paths}
+        if command.name == "reviewed_run_test" and sha256(files[paths[0]].encode()).hexdigest() != command.revision:
+            raise ValueError("Registered test content changed after review")
         payload = json.dumps({"entry": paths[0], "files": files}, ensure_ascii=False).encode()
     else:
         payload = b""

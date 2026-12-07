@@ -38,7 +38,7 @@ def invocation(command: Command, *, container_name: str | None = None) -> Invoca
     # No host binds, device exposure, runtime socket, or inherited host env.
     # Podman uses the distribution's default seccomp and its own namespaces.
     argv.extend(("--interactive", IMAGE))
-    if command.name == "run_tests":
+    if command.name in {"run_tests", "reviewed_run_test"}:
         argv.extend(("/usr/local/bin/python", "-I", "-B", "/opt/angela/run_tests.py"))
     elif command.name in DIAGNOSTICS:
         argv.extend(command.argv)

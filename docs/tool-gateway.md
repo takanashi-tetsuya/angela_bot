@@ -68,3 +68,9 @@ ANGELA_TEST_PODMAN=1 .venv/bin/python -m unittest tests.mind.test_native_diagnos
 舊實驗版的 `ANGELA_DIAGNOSTICS_SANDBOX_BIN` 與 `ANGELA_CODEX_BIN` 不再參與執行，可從 `.env` 移除。原本固定診斷及 Telegram 授權仍必須保留；在私人聊天可用 `/diag gpu` 或自然語言查詢。
 
 每次成功診斷會記錄 `Host diagnostic completed`，本機模型請求會記錄 `Local structured text request` 及模型名稱與 schema；不記錄對話文字或金鑰。常見措辭無需模型選擇，但仍會在工具完成後呼叫模型生成回覆。
+
+### 一次性審核的已登記測試
+
+操作者可額外啟用 `ANGELA_REVIEWED_TESTS=1`，在 `.env` 指定一個已由人員審查的 `ANGELA_REVIEWED_TEST_FILE`（專用工作目錄內的相對 `.py` 路徑）及其 `ANGELA_REVIEWED_TEST_SHA256`（完整內容的 SHA-256）。此測試不接收聊天或模型提供的檔名、程式內容或命令參數，也不允許自主任務授權。
+
+在已授權私聊中說「執行已登記的測試」或「登録済みのテストを実行して」，本機模型只可選擇提出該項測試或拒絕；不提供任意 Shell。若需要排查模型，可直接用 `/test_review` 提案。Gateway 檢查固定政策、檔案摘要及可選審查器，然後顯示檔名、sandbox、摘要與本次核准 ID。使用 `/test_approve ID` 或 `/test_deny ID`，在最多 60 秒內作出一次決定。相同 ID 不得重複使用，其他帳號、群組、重啟後的舊 ID 均無效。核准時重新驗證設定及實際送進容器的檔案內容；檔案變動即拒絕。沒有模型產生的命令可在主機上執行。結果直接返回該私聊，審計只記錄結果摘要，不保存測試輸出正文。

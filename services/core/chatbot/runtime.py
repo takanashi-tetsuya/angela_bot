@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from services.core.chatbot.character_life import CharacterLife, private_desktop
+from services.core.chatbot.reviewed_test import ReviewedTestFlow
 from services.core.chatbot.prompts import VISION_SYSTEM, VISION_USER
 from services.core.chatbot.chat_service import ConversationCoordinator
 from services.core.chatbot.call_options import accepts_keyword
@@ -81,6 +82,7 @@ class AdapterRuntime:
     _delivery_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     _role_state_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     _closed: bool = False
+    _reviewed_tests: ReviewedTestFlow = field(default_factory=ReviewedTestFlow, init=False, repr=False)
     web_term_engine: Any | None = None
     # Short-lived public excerpts are scoped to the participant and conversation.
     _mention_cache: dict[tuple[str, str], dict[str, tuple[float, tuple[SearchResult, ...]]]] = field(
@@ -119,6 +121,12 @@ class AdapterRuntime:
             return
         self._closed = True
         results: list[Exception] = []
+        try:
+            reviewed = getattr(self, "_reviewed_tests", None)
+            if reviewed is not None:
+                await reviewed.close()
+        except Exception as exc:
+            results.append(exc)
         psychology = self.psychology_plugin or getattr(self.coordinator, "role_state_store", None)
         if psychology is not None:
             try:
@@ -153,6 +161,11 @@ class AdapterRuntime:
     ) -> str | None:
         from services.core.chatbot.host_diagnostics import diagnostic_reply
 
+        reviewed = getattr(self, "_reviewed_tests", None)
+        if reviewed is not None:
+            proposal = await reviewed.reply(identity, command_line, conversation_key)
+            if proposal is not None:
+                return proposal
         diagnosis = await diagnostic_reply(identity, command_line, conversation_key)
         if diagnosis is not None:
             return diagnosis

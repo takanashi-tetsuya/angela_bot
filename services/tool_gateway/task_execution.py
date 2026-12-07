@@ -29,8 +29,8 @@ def _normalize_grants(grants, policy):
             raise ValueError("Invalid grant fields")
         name, arguments = grant["name"], grant["arguments"]
         standing = grant.get("standing", False)
-        if isinstance(name, str) and name in INTERACTIVE_DIAGNOSTICS:
-            raise ValueError("Host diagnostics are interactive only")
+        if isinstance(name, str) and (name in INTERACTIVE_DIAGNOSTICS or name == "reviewed_run_test"):
+            raise ValueError("Operation is interactive only")
         if (not isinstance(arguments, dict) or type(standing) is not bool
                 or (standing and name not in _NETWORK_READS)):
             raise ValueError("Standing approval is limited to exact public read-only sources")
