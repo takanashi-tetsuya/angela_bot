@@ -26,6 +26,7 @@ class _LocalResponse(Record):
     """An external experiment can only be proposed inside the note that originated it."""
     note: _Reflection | None
     revisit_after: int = Field(ge=30, le=604800)
+    revisit_action: Literal["close", "keep"] = "close"
 
 
 def _decision_schema(data):
@@ -38,7 +39,9 @@ def _decision_schema(data):
     if "board" not in data:
         fields["experiment"] = (type(None), None)
     note = create_model("CharacterReflection", __base__=_Reflection, **fields)
-    return create_model("CharacterDecision", __base__=_LocalResponse, note=(note | None, ...))
+    eligible = data.get("revisit") in data.get("open_followups", []) and data.get("revisit") is not None
+    return create_model("CharacterDecision", __base__=_LocalResponse, note=(note | None, ...),
+                        revisit_action=(Literal["close", "keep"] if eligible else Literal["close"], "close"))
 
 
 class _FeatureChoice(Record):
@@ -109,6 +112,10 @@ INSTRUCTIONS = (
     "activity is an optional body movement, not proof it happened. "
     "recent_inputs is oldest first. If new reports overturn a premise, consider what changed and what remains uncertain. "
     "When a new report interests you, focus on its concrete event or question. "
+    "Open followups are earlier questions and commitments, not completed tasks or permission to act. "
+    "When revisit points to an open question or commitment, use revisit_action keep if it still warrants another review, "
+    "or close if it is no longer useful, answered or withdrawn. Keep with null note if nothing new happened. "
+    "Closing a review does not prove a task was completed. Do not claim work without an execution receipt. "
     "Use null experiment when not proposing an experiment. Results arrive later. revisit_after is seconds until reconsideration (600 seconds is ten minutes). "
     "Write note.text and any user-facing utterance in natural Japanese, regardless of input language. Return JSON only."
 )
@@ -168,6 +175,8 @@ def candidate_sources(snapshot: MindSnapshot, now: float):
 
     take(anchor)
     take(due)
+    for ref in snapshot.open_followups:
+        take(candidates.get(ref))
     # Read the latest exchanges together so a correction and its immediate predecessor can
     # change this decision. Give older queued input guaranteed space on every wake.
     cues = [e for e in fresh if _distinct_cue(e)]
@@ -288,6 +297,7 @@ def build_context(snapshot: MindSnapshot, now: float, presentation: dict, *, fea
     request = {"sources": sources, "previous_focus": aliases.get(snapshot.focus),
                "recent_inputs": [aliases[e.id] for e in used.events if e.id in snapshot.pending_events],
                "revisit": aliases.get(snapshot.revisit),
+               "open_followups": [aliases[ref] for ref in snapshot.open_followups if ref in aliases],
                "character_state": {k: presentation[k] for k in ("emotion", "intensity", "revision")
                                    if k in presentation},
                "board": {"version": snapshot.board.version, "source": aliases.get(snapshot.board.event_id),
@@ -301,6 +311,10 @@ def build_context(snapshot: MindSnapshot, now: float, presentation: dict, *, fea
 
 def read_proposal(raw, context, recent_notes=(), recent_spoken=()):
     proposal = ThoughtDraft.model_validate(raw)
+    if proposal.revisit_action == "keep":
+        due = next((n for n in context.snapshot.notes if n.id == context.snapshot.revisit), None)
+        if due is None or due.kind not in {"question", "commitment"}:
+            raise ValueError("No due open question or commitment to retain")
     if not proposal.note:
         return proposal
     note = proposal.note
@@ -346,7 +360,7 @@ def read_proposal(raw, context, recent_notes=(), recent_spoken=()):
     if not note.utterance and not context.request.get("feature_question") and any(
             old.feature_preference == note.feature_preference and
             SequenceMatcher(None, text, normalized(old.text), autojunk=False).ratio() >= .87 for old in recent_notes):
-        return ThoughtDraft(revisit_after=max(900., proposal.revisit_after))
+        return ThoughtDraft(revisit_after=max(900., proposal.revisit_after), revisit_action=proposal.revisit_action)
     return proposal.model_copy(update={"note": note.model_copy(update={
         "links": [context.refs[alias] for alias in note.links]}),
         "board_receipt": receipt.id if receipt else None})
@@ -414,7 +428,7 @@ class LocalThoughtModel:
         result = schema.model_validate(await model.complete_local_text(messages, schema, 512))
         note = result.note
         if note is None:
-            return ThoughtDraft(revisit_after=result.revisit_after)
+            return ThoughtDraft(revisit_after=result.revisit_after, revisit_action=result.revisit_action)
         if not set(note.links) <= {row["id"] for row in data["sources"]} or (note.experiment and "board" not in data):
             raise ValueError("Decision refers to evidence outside this prompt")
         from services.core.chatbot.reply_language import looks_like_japanese
@@ -422,7 +436,7 @@ class LocalThoughtModel:
             raise ValueError("Expected a Japanese character note")
         return ThoughtDraft(note=NoteDraft.model_validate(note.model_dump(exclude={"experiment", "board_receipt"})),
                             intent=note.experiment, board_receipt=note.board_receipt,
-                            revisit_after=result.revisit_after)
+                            revisit_after=result.revisit_after, revisit_action=result.revisit_action)
 
 
 

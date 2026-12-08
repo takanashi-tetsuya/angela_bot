@@ -121,6 +121,7 @@ class MindSnapshot(Record):
     board: BoardState
     pending_events: list[Identifier] = Field(default_factory=list)
     revisit: Identifier | None = None
+    open_followups: list[Identifier] = Field(default_factory=list, max_length=4)
 
 
 class ActionIntent(Record):
@@ -134,6 +135,9 @@ class ThoughtDraft(Record):
     intent: ActionIntent | None = None
     board_receipt: Identifier | None = None
     revisit_after: float = Field(default=600, ge=1, le=604800)
+    # Revisit is a review, not a receipt of completed work. Only the currently
+    # due open question/commitment may be retained for another review.
+    revisit_action: Literal["close", "keep"] = "close"
 
     @model_validator(mode="after")
     def effect_has_origin(self):

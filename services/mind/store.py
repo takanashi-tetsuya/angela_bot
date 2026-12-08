@@ -398,6 +398,11 @@ class MindStore:
             due = db.execute("""SELECT * FROM notes WHERE owner=? AND valid=1 AND revisited=0 AND revisit_at<=?
                               ORDER BY revisit_at,seq LIMIT 1""", (self.owner, self.clock())).fetchone()
             notes = {due["id"]: self._note_record(db, due)} if due else {}
+            followups = db.execute("""SELECT * FROM notes WHERE owner=? AND valid=1 AND revisited=0
+                                      AND kind IN ('question','commitment') ORDER BY revisit_at,seq LIMIT 4""",
+                                   (self.owner,)).fetchall()
+            for row in followups:
+                notes[row["id"]] = self._note_record(db, row)
             related = db.execute("""SELECT n.* FROM notes n JOIN note_links l ON l.source=n.id
                                   WHERE l.owner=? AND l.note_id=? AND l.declared=1 AND n.valid=1 LIMIT 4""",
                                  (self.owner, state["focus"]))
@@ -452,6 +457,7 @@ class MindStore:
                       if event.producer != "character.profile" or (profile and key == profile["id"])}
             return MindSnapshot(owner=self.owner, version=state["version"], consumed_cursor=consumed, cursor=watermark,
                                 pending_events=list(pending), revisit=due["id"] if due else None,
+                                open_followups=[r["id"] for r in followups],
                                 next_wake=state["next_wake"], focus=state["focus"], board=board,
                                 events=sorted(events.values(), key=lambda e: e.seq),
                                 notes=sorted(notes.values(), key=lambda n: n.at, reverse=True))
@@ -511,6 +517,11 @@ class MindStore:
         evidence = {ref.id: ref for ref in [*snapshot.events, *snapshot.notes]}
         if draft.note and set(draft.note.links).difference(evidence):
             raise ValueError("Note references evidence outside this decision")
+        if draft.revisit_action == "keep":
+            due = evidence.get(snapshot.revisit)
+            if (not isinstance(due, MindNote) or due.kind not in {"question", "commitment"}
+                    or due.revisit_at > self.clock()):
+                raise ValueError("Only a due open question or commitment can be retained")
         if draft.intent:
             _validate_order(draft.intent.order)
             if draft.intent.version != snapshot.board.version:
@@ -522,7 +533,7 @@ class MindStore:
             if snapshot.version != state["version"] or snapshot.consumed_cursor != state["consumed"]:
                 return False
             now = self.clock()
-            wake = now + draft.revisit_after
+            wake = now + (max(300., draft.revisit_after) if draft.revisit_action == "keep" else draft.revisit_after)
             focus = state["focus"]
             if draft.note:
                 note = draft.note
@@ -545,8 +556,15 @@ class MindStore:
             db.executemany("UPDATE events SET reviewed=1 WHERE owner=? AND id=? AND revoked=0",
                            ((self.owner, e.id) for e in snapshot.events if e.id in pending))
             if snapshot.revisit in evidence:
-                db.execute("UPDATE notes SET revisited=1 WHERE owner=? AND id=? AND revisit_at<=?",
-                           (self.owner, snapshot.revisit, now))
+                if draft.revisit_action == "keep":
+                    # Schedule the same question again without pretending progress or
+                    # creating duplicate notes. At least five minutes between reviews.
+                    db.execute("""UPDATE notes SET revisit_at=? WHERE owner=? AND id=? AND valid=1
+                                  AND revisited=0 AND revisit_at<=?""",
+                               (now + max(300., draft.revisit_after), self.owner, snapshot.revisit, now))
+                else:
+                    db.execute("UPDATE notes SET revisited=1 WHERE owner=? AND id=? AND revisit_at<=?",
+                               (self.owner, snapshot.revisit, now))
             earliest = db.execute("""SELECT MIN(revisit_at) FROM notes WHERE owner=? AND valid=1 AND revisited=0""",
                                   (self.owner,)).fetchone()[0]
             if earliest is not None:
