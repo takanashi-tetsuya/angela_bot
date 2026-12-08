@@ -178,6 +178,11 @@ class AdapterRuntime:
             return None
         command = parts[0][1:].split("@", 1)[0].casefold()
         args = parts[1:]
+        if command == "work":
+            from services.mind.scheduled_work import authorized_command
+            command_args = command_line.strip().split(maxsplit=1)
+            return authorized_command(getattr(self, "character_life", None), identity,
+                                      conversation_key, command_args[1] if len(command_args) > 1 else "")
         if command == "search":
             # The conversation path performs the lookup inside its concurrency and delivery boundaries.
             return None

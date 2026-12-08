@@ -13,13 +13,14 @@ from services.autonomy.store import AutonomyStore
 from .capabilities import general_conditions, inventory
 from .deliberation import LocalThoughtModel, build_context, read_proposal, role_background
 from .store import MindStore
+from .scheduled_work import ScheduledWork, ScheduledText
 
 LOG = logging.getLogger(__name__)
 
 
 class MindRuntime:
     def __init__(self, home, *, mode="active", owner="desktop:local", provider=None, clock=time.time,
-                 timeout=45., min_interval=60., retry_delay=30.):
+                 timeout=45., min_interval=60., retry_delay=30., work_provider=None):
         if mode not in {"legacy", "shadow", "active"}:
             raise ValueError("Unknown character core mode")
         if (not all(math.isfinite(v) for v in (timeout, min_interval, retry_delay))
@@ -29,7 +30,8 @@ class MindRuntime:
         self.provider = provider if provider is not None else LocalThoughtModel()
         self.clock, self.timeout = clock, timeout
         self.min_interval, self.retry_delay = min_interval, retry_delay
-        self.store = self.budget = self._canonical = None
+        self.store = self.budget = self._canonical = self.work = None
+        self.work_provider = work_provider if work_provider is not None else ScheduledText()
         self._writer = self._closed = self._stepping = False
         self.renderer = None
         self._step_finished = asyncio.Event()
@@ -65,6 +67,8 @@ class MindRuntime:
                 self.store = MindStore(self.home / "mind-shadow.sqlite", owner=self.owner, clock=self.clock)
                 self.store.switch_mode("shadow")
             self.budget = AutonomyStore(self.home / "state.sqlite", clock=self.clock)
+            if self.active:
+                self.work = ScheduledWork(self.home / "scheduled-work.sqlite", clock=self.clock)
             if self.active:
                 try:
                     self.store.import_legacy(self.budget.path)
@@ -213,6 +217,11 @@ class MindRuntime:
             self._notify_commit()
         now = self.clock()
         snapshot = self.store.snapshot()
+        # Newly delivered user events take priority over scheduled work.
+        work = (self.work.due() if self.work is not None and not feature_question
+                and snapshot.cursor <= snapshot.consumed_cursor else None)
+        if work is not None:
+            return await self._step_work(work, settings)
         if not feature_question and snapshot.next_wake > now and snapshot.cursor <= snapshot.consumed_cursor:
             self.last_outcome = "waiting"
             return False
@@ -301,6 +310,43 @@ class MindRuntime:
             self._provider_job = None
             self.budget.settle(self.owner, batch, success=success, retry_delay=self.retry_delay)
 
+    async def _step_work(self, work, settings):
+        batch = self.budget.reserve(self.owner, settings["daily_llm_budget"], self.min_interval,
+                                    lease_seconds=self.timeout + 5., require_signals=False)
+        if batch is None:
+            self.last_outcome = "budget_or_backoff"
+            return False
+        epoch, success = self._epoch, False
+        try:
+            self._provider_job = asyncio.create_task(self.work_provider(work))
+            async with asyncio.timeout(self.timeout) as deadline:
+                result = await self._provider_job
+            if deadline.expired():
+                raise TimeoutError
+            if not self._may_run() or not self._permitted() or self._epoch != epoch:
+                success = None
+                self.last_outcome = "interrupted"
+                return False
+            committed = self.work.commit(work, result)
+            success = True
+            self.last_outcome = "scheduled_work" if committed else "stale"
+            if committed:
+                self._notify_commit()
+            return committed
+        except asyncio.CancelledError:
+            success = None
+            self.last_outcome = "interrupted"
+            if asyncio.current_task().cancelling():
+                raise
+            return False
+        except Exception as exc:
+            self.last_outcome = "unavailable"
+            LOG.warning("Scheduled text work deferred (%s)", type(exc).__name__)
+            return False
+        finally:
+            self._provider_job = None
+            self.budget.settle(self.owner, batch, success=success, retry_delay=self.retry_delay)
+
     async def _run(self):
         # Bounded polling also sees settings and handoffs written by another local process. Foreground
         # speech and board edits notify immediately. Missed offline time causes only a single wake.
@@ -309,8 +355,11 @@ class MindRuntime:
             try:
                 await self.step()
                 delay = 60.
-                if self.last_outcome in {"note", "quiet", "waiting"}:
+                if self.last_outcome in {"note", "quiet", "waiting", "scheduled_work"}:
                     delay = max(1., min(delay, self.store.snapshot().next_wake - self.clock()))
+                    due_at = self.work.next_at() if self.work is not None else None
+                    if due_at is not None:
+                        delay = max(1., min(delay, due_at - self.clock()))
                 await asyncio.wait_for(self._changed.wait(), delay)
             except TimeoutError:
                 pass

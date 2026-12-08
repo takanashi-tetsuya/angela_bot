@@ -443,7 +443,7 @@ async def handle_command(
     if not command_parts:
         return
     command_name = command_parts[0].split("@", 1)[0].lower()
-    if command_name in {"/checkin", "/search", "/mind"} and "@" in command_parts[0]:
+    if command_name in {"/checkin", "/search", "/mind", "/work"} and "@" in command_parts[0]:
         if command_parts[0].split("@", 1)[1].casefold() != str(context.bot.username).casefold():
             return
     thread_id = getattr(update.effective_message, "message_thread_id", None)
@@ -500,6 +500,8 @@ async def handle_command(
             reply = (life.command(command_parts[1:]) if allowed and private
                      and isinstance(life, TelegramCharacterLife) and life.allows(identity, conversation_key)
                      else "この会話では思考の設定を変更できないわ。")
+        elif command_name == "/work" and not (allowed and private):
+            reply = "この会話では定期タスクを管理できないわ。"
         elif command_name == "/checkin" and checkins and private:
             reply = checkins.command(private, command_parts[1:], event=event_id)
         else:
