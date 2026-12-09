@@ -23,6 +23,10 @@ The existing delivery ledger now marks future acknowledged personal exchanges el
 
 The conversation agent captures source-reference metadata against the current working-context revision before handing a reply to either finalization path. The actual delivery outbox now publishes that receipt only after confirmed acknowledgement, not at preparation or on uncertain sends. Clear/forget invalidates pending candidates; they never move across owner scopes. Receipts are intentionally RAM-only and not presented as proof of the model's internal reasoning. Recovery after a full process restart restores dialogue only, not unrecorded evidence metadata.
 
+## Agenda visibility checkpoint
+
+The unified agenda now shows whether an existing owner entry is a reminder or text-work draft, and the next scheduled time (UTC) only when it is active. The same authenticated owner can inspect a reflection by ID from either frontend; private reflections remain redacted remotely, and a reflection awaiting review is never reported as verified work. Paused reminders and text tasks retain their state after restart; no new execution modes were introduced.
+
 ## Testing / remaining migration
 
 Run `python -m unittest tests.mind.test_personal_agenda tests.mind.test_task_facade tests.mind.test_followup_agenda tests.mind.test_personal_core tests.mind.test_durable_working_context`.

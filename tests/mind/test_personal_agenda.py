@@ -40,6 +40,14 @@ class AgendaTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("Private question", remote)
             self.assertIn("[Private reflection]", remote)
             self.assertIn("thought:" + note, remote)
+            local_detail = await authorized_dispatch(life, PlatformIdentity("desktop","local"), DESKTOP_SESSION,
+                                                       "/goals show thought:" + note, call=ipc)
+            remote_detail = await authorized_dispatch(life, PlatformIdentity("telegram","42"), owner.telegram_session,
+                                                        "/goals show thought:" + note, call=ipc)
+            self.assertIn("Private question", local_detail)
+            self.assertNotIn("Private question", remote_detail)
+            self.assertIn("[Private reflection]", remote_detail)
+            self.assertIn("not a verified completed task", remote_detail)
             bad = await authorized_dispatch(life, PlatformIdentity("telegram","43"), "telegram:43:root:43", "/goals cancel thought:" + note, call=ipc)
             self.assertIn("管理できない", bad)
             before = store.snapshot()
@@ -50,6 +58,8 @@ class AgendaTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(store.open_followup_records(), ())
             self.assertEqual(len(MindStore(root / "mind.sqlite").open_followup_records()), 0)
             self.assertTrue(any(n.id == note for n in store.snapshot().notes))
+            self.assertIn("not found", await authorized_dispatch(life, PlatformIdentity("desktop","local"), DESKTOP_SESSION,
+                                                                    "/goals show thought:" + note, call=ipc))
             self.assertEqual(work.list()[0]["status"], "active")
 
     def test_foreground_lifecycle_is_owner_only_and_released_on_error(self):

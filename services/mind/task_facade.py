@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import re
 import sqlite3
 from uuid import uuid4
 from weakref import WeakKeyDictionary
 
-from .personal_agenda import local_entries, legacy_entries
+from .personal_agenda import local_entries, legacy_entries, reflection_entry
 
 _GOAL_ID = re.compile(r"(local|task):([0-9a-f]{32})\Z")
 _THOUGHT_ID = re.compile(r"thought:(note-[0-9a-f]{32})\Z")
@@ -24,7 +25,7 @@ _MAX_GOAL = 2000
 _MINUTES = (5, 7 * 24 * 60)
 
 _HELP = (
-    "/goals list · /goals show <local:ID|task:ID>\n"
+    "/goals list · /goals show <local:ID|thought:ID|task:ID>\n"
     "/goals propose <分> <研究・計画の目標>\n"
     "/goals confirm <確認ID> · /goals decline <確認ID>\n"
     "/goals pause|resume|cancel <local:ID> · /goals cancel <thought:ID>\n"
@@ -143,13 +144,25 @@ async def _ipc_read(operation, call, **fields):
         return await call(operation, **fields)
 
 
+def _due(at):
+    return datetime.fromtimestamp(at, timezone.utc).isoformat(timespec="minutes") if at is not None else "—"
+
+
+def _entry_line(entry):
+    count = f" · {entry.runs} runs" if entry.runs is not None else ""
+    kind = f" · {entry.kind}" if entry.kind else ""
+    next_at = f" · next {_due(entry.next_at)}" if entry.next_at is not None else ""
+    return f"{entry.id} · {entry.origin} · {entry.state}{kind}{count}{next_at} · {entry.summary}"
+
+
 async def _list(runtime, call, *, include_local_notes=False):
     entries = local_entries(runtime.work, getattr(runtime, "store", None),
                             include_local_notes=include_local_notes)
     lines = ["Personal agenda (owner and self-originated items)"]
     for entry in entries[:30]:
-        count = f" · {entry.runs} runs" if entry.runs is not None else ""
-        lines.append(f"{entry.id} · {entry.origin} · {entry.state}{count} · {entry.summary}")
+        lines.append(_entry_line(entry))
+    if len(entries) > 30:
+        lines.append(f"Showing 30 of {len(entries)} projected items.")
     if not entries:
         lines.append("No personal items.")
     lines.append("Existing development tasks (separate service)")
@@ -169,6 +182,7 @@ async def _show(runtime, kind, key, call):
         row = next((r for r in runtime.work.list() if r["id"] == key), None)
         if row is not None:
             return (f"local:{key} · {_short(row['status'], 30)} · {row['runs']}回\n"
+                    f"Type: {row.get('kind', 'research')} · Next: {_due(row['next_at'] if row['status'] == 'active' else None)}\n"
                     f"{_short(row['goal'])}\n下書き（未検証）: {row['checkpoint'][:3000]}")
         return "その文章作業は見つからなかったわ。"
     try:
@@ -209,6 +223,13 @@ async def authorized_dispatch(life, identity, session, text, *, call=None) -> st
     if verb in {"confirm", "decline"}:
         return _decide(runtime, verb, value)
     thought = _THOUGHT_ID.fullmatch(value)
+    if thought and verb == "show":
+        store = getattr(runtime, "store", None)
+        note = store.open_followup_record(thought.group(1)) if store is not None else None
+        if note is None:
+            return "Open reflection not found."
+        entry = reflection_entry(note, store, include_local_notes=identity.key == "desktop:local")
+        return _entry_line(entry) + "\nReflection awaiting review; not a verified completed task."
     if thought and verb == "cancel":
         store = getattr(runtime, "store", None)
         if store is not None and store.dismiss_followup(thought.group(1)):

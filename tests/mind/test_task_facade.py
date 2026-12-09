@@ -140,3 +140,18 @@ class GoalFacadeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("管理できない", await self.dispatch("/goals confirm " + key, self.telegram, "telegram:42:1:42"))
         self.assertEqual(self.runtime.work.list(), [])
         self.call.assert_not_awaited()
+
+    async def test_status_and_reminder_agenda_survive_restart(self):
+        key = self.runtime.work.add("Read a book", 300, delay=120, kind="reminder")
+        original = await self.dispatch("/goals list")
+        self.assertIn("reminder", original)
+        self.assertIn("1970-01-01T00:18+00:00", original)
+        await self.dispatch("/goals pause local:" + key)
+        self.runtime = Runtime(self.file, lambda: self.now)
+        self.life = Life(self.runtime, self.owner)
+        detail = await self.dispatch("/goals show local:" + key, self.telegram, self.owner.telegram_session)
+        self.assertIn("paused", detail)
+        self.assertIn("Next: —", detail)
+        self.assertIn("reminder", detail)
+        self.assertIn("更新した", await self.dispatch("/goals resume local:" + key))
+        self.assertIn("active", await self.dispatch("/goals show local:" + key))

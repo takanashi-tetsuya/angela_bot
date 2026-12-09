@@ -472,6 +472,15 @@ class MindStore:
               (self.owner, limit)).fetchall()
             return tuple(self._note_record(db, row) for row in rows)
 
+    def open_followup_record(self, note_id):
+        """Read an individual unresolved note without exposing unrelated notes."""
+        _key(note_id)
+        with self._transaction(write=False) as db:
+            row = db.execute("""SELECT * FROM notes WHERE owner=? AND id=? AND valid=1
+              AND revisited=0 AND kind IN ('question','commitment')""",
+              (self.owner, note_id)).fetchone()
+            return self._note_record(db, row) if row is not None else None
+
     def dismiss_followup(self, note_id):
         """Close a review, not a task-completion claim; retain the source note."""
         _key(note_id)
