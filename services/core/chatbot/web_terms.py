@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import unicodedata
+from urllib.parse import urlsplit
 
 from packages.protocol.contracts.memory import is_personal_viewing_recall
 from services.core.chatbot.llm.engine import Message
@@ -14,11 +15,17 @@ from services.core.chatbot.llm.engine import Message
 logger = logging.getLogger(__name__)
 _MAX_TERMS = 2
 _DETECTOR_SECONDS = 75
-_TURN_ROUTING_SECONDS = 8.0
+_TURN_ROUTING_SECONDS = 12.0
+_PUBLIC_RETRY_SECONDS = 12.0
 
 _PROMPT = """Select up to two PUBLIC proper names that are subjects of this conversational message.
 Copy each complete name exactly, in its original language, most relevant first. A name may be unmarked
-or lowercase. Examples include named works and characters, products, organizations, places, recognized
+or lowercase. A public name does not need to be familiar to you: when someone
+mentions reading a published author's novels or a named published work, identify
+the literal likely public name so the search can establish what it is. Do not
+treat unknown authors as private merely because you do not recognize them.
+For example, in "我在讀某位作家的小說" identify the author's name only if
+an actual public name is present. Examples include named works and characters, products, organizations, places, recognized
 scientific terms and public figures. Ordinary vocabulary, moods, greetings, nicknames of participants,
 private acquaintances, personal identifiers, or unpublished projects must not be searched. If a
 name could just refer to someone's private life and you cannot identify its public meaning, omit it.
@@ -175,6 +182,7 @@ class TurnNeeds:
     terms: tuple[str, ...] = ()
     memory_scope: str = "both"
     social_plan: bool = True
+    routing_failed: bool = False
 
     @property
     def recall(self) -> bool:
@@ -266,7 +274,17 @@ async def _classify(text, engine, persona_names, *, route_turn):
     else:
         timeout = _TURN_ROUTING_SECONDS if route_turn else _DETECTOR_SECONDS
         try:
-            options = {"temperature": 0, "response_format": _FORMAT}
+            options = {"temperature": 0, "max_tokens": 128, "response_format": _FORMAT,
+                       "enable_thinking": False}
+            configs = getattr(engine, "configs", ())
+            # llama.cpp's Qwen4 template uses chat_template_kwargs, unlike some
+            # hosted Qwen APIs. Only send this option to a known local route.
+            if isinstance(configs, (list, tuple)) and configs and all(
+                "qwen4" in str(getattr(config, "model_name", "")).lower()
+                and urlsplit(str(getattr(config, "base_url", ""))).hostname in {"127.0.0.1", "::1", "localhost"}
+                for config in configs
+            ):
+                options["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
             if route_turn:
                 options.update(max_tokens=128, response_format={"type": "json_object"})
             async with asyncio.timeout(timeout):
@@ -277,23 +295,23 @@ async def _classify(text, engine, persona_names, *, route_turn):
                     task_context="chat:route" if route_turn else "web:public-mentions", max_retries=1,
                     **({"deadline_seconds": timeout} if route_turn else {}), request_options=options)
             if getattr(response, "finish_reason", "stop") != "stop":
-                return TurnNeeds()
+                return TurnNeeds(routing_failed=route_turn)
             parsed = json.loads(str(response))
             fields = {"terms", "memory_scope", "social_plan"} if route_turn else {"terms"}
             if not isinstance(parsed, dict) or set(parsed) != fields:
-                return TurnNeeds()
+                return TurnNeeds(routing_failed=route_turn)
             names = parsed["terms"]
             if not isinstance(names, list) or len(names) > _MAX_TERMS or not all(isinstance(n, str) for n in names):
-                return TurnNeeds()
+                return TurnNeeds(routing_failed=route_turn)
             if route_turn:
                 scope, social = parsed["memory_scope"], parsed["social_plan"]
                 if scope not in ("none", "private", "knowledge", "both") or type(social) is not bool:
-                    return TurnNeeds()
+                    return TurnNeeds(routing_failed=route_turn)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             logger.info("Conversation classification unavailable (%s)", type(exc).__name__)
-            return TurnNeeds()
+            return TurnNeeds(routing_failed=route_turn)
 
     selected = []
     for name in names:
@@ -306,8 +324,31 @@ async def _classify(text, engine, persona_names, *, route_turn):
                      social or bool(_RELATIONSHIP_CUE.search(core)))
 
 
+_PUBLIC_CONTEXT_CUE = re.compile(
+    r"小說|小说|小説|作家|作者|著者|著書|出版|電影|电影|映画|動畫|动画|アニメ|"
+    r"作品|書籍|书籍|(?:小説|本)を読|読んで|読んだ|読んでる|"
+    r"\b(?:author|novel|book|manga|film|movie|published|who is|what is)\b", re.I)
+
+
 async def classify_chat_turn(text: str, engine, *, persona_names: tuple[str, ...] = ()) -> TurnNeeds:
-    return await _classify(text, engine, persona_names, route_turn=True)
+    needs = await _classify(text, engine, persona_names, route_turn=True)
+    # A public-work/factual context with no extracted terms gets one focused
+    # second chance, including when general routing failed. Both routes apply identical literal,
+    # private-name and opt-out checks. Never send the whole chat to a provider.
+    if (needs.terms or engine is None or _NO_SEARCH.search(text)
+            or text.strip().startswith("/")
+            or is_personal_viewing_recall(text)
+            or not _PUBLIC_CONTEXT_CUE.search(text)):
+        return needs
+    try:
+        async with asyncio.timeout(_PUBLIC_RETRY_SECONDS):
+            terms = await detect_public_terms(text, engine, persona_names=persona_names)
+    except TimeoutError:
+        logger.info("Public entity fallback timed out")
+        return needs
+    if not terms:
+        return needs
+    return TurnNeeds(tuple(terms), needs.memory_scope, needs.social_plan)
 
 
 async def detect_public_terms(text: str, engine, *, persona_names: tuple[str, ...] = ()) -> tuple[str, ...]:

@@ -225,12 +225,7 @@ def _mentions(term: str, text: str) -> bool:
     return _term_key(name) in _term_key(text)
 
 
-async def _encyclopedia(client, term: str) -> list[SearchResult]:
-    language = "en"
-    for script, code in ((r"[ぁ-ヿ]", "ja"), (r"[가-힣]", "ko"), (r"[㐀-鿿]", "zh")):
-        if re.search(script, term):
-            language = code
-            break
+async def _encyclopedia_language(client, term: str, language: str) -> list[SearchResult]:
     host = f"{language}.wikipedia.org"
     params = {"action": "query", "format": "json", "formatversion": 2, "generator": "search",
               "gsrsearch": term, "gsrlimit": 3, "prop": "extracts|info", "inprop": "url",
@@ -262,6 +257,20 @@ async def _encyclopedia(client, term: str) -> list[SearchResult]:
             idx = page.get("index")
             ranked.append((key != _term_key(title), idx if isinstance(idx, int) else 99, result))
     return [result for _, _, result in sorted(ranked, key=lambda row: row[:2])]
+
+
+async def _encyclopedia(client, term: str) -> list[SearchResult]:
+    language = "en"
+    for script, code in ((r"[ぁ-ヿ]", "ja"), (r"[가-힣]", "ko"), (r"[㐀-鿿]", "zh")):
+        if re.search(script, term):
+            language = code
+            break
+    rows = await _encyclopedia_language(client, term, language)
+    # Kanji-only Japanese names cannot be distinguished from Chinese by script.
+    # Try the Japanese encyclopedia once when Chinese has no usable passage.
+    if not rows and language == "zh":
+        rows = await _encyclopedia_language(client, term, "ja")
+    return rows
 
 
 async def _search(query: str, *, transport=None, public_term=False) -> list[SearchResult]:
@@ -312,6 +321,12 @@ async def _search(query: str, *, transport=None, public_term=False) -> list[Sear
             await asyncio.gather(*tasks, return_exceptions=True)
         if public_term:
             return await _encyclopedia(client, query)
+        # An explicit short East Asian entity lookup can recover from search
+        # provider failure using the same bounded literal encyclopedia query.
+        if re.fullmatch(r"[㐀-鿿ぁ-ヿ가-힣]{2,32}", query):
+            rows = await _encyclopedia(client, query)
+            if rows:
+                return rows
     if had_empty_page:
         return []
     raise WebSearchError("Web search providers unavailable")

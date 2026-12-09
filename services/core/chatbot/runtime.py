@@ -483,9 +483,12 @@ class AdapterRuntime:
                                                  persona_names=get_persona_names())
                         handle_options["turn_needs"] = needs
                         terms = needs.terms
+                        logger.info("Public entity routing: terms=%d, routing_failed=%s",
+                                    len(terms), getattr(needs, "routing_failed", False))
                         emit("route", "判斷本輪需要的資料", data={"memory_scope": needs.memory_scope,
                              "social_plan": needs.social_plan, "public_term_count": len(terms)})
-                    if terms is None or terms:
+                    auto_lookup = os.getenv("ANGELA_AUTO_PUBLIC_LOOKUP", "1").strip().casefold() not in {"0", "false", "no", "off"}
+                    if auto_lookup and (terms is None or terms):
                         # Public lookup overlaps recall and appraisal. Never send
                         # surrounding dialogue to a search provider.
                         mentioned_web_lookup = asyncio.create_task(
