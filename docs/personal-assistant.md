@@ -98,3 +98,14 @@ systemctl --user status angela-core.service
 
 測試使用固定時鐘、模擬推論、SQLite 與既有對話送達接口。實機 Qwen4、systemd、
 Godot、Telegram 的聯合驗收仍需使用者環境。
+
+### Prospective memory recall
+
+For verified personal conversations with the local OpenAI-compatible writer and
+Mem0, Angela can use a draft follow-up question as a second, private recall
+query before delivery. Only a new source-backed result triggers one rewrite.
+The latest explicit user correction takes precedence; uncertain or stale
+records do not establish a fact. No extra network search, tool action, or
+durable draft is created. Empty or duplicate results keep the original reply.
+Voice, group, creative, image-augmented and web-evidence turns skip this pass.
+Set `ANGELA_PROSPECTIVE_RECALL=0` to disable it.
