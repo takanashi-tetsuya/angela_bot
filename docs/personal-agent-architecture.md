@@ -51,6 +51,14 @@ The Codex-style execution capability above is a documented direction, not a curr
 - **Auto-review**: hard policy first, then the local Guardian-style reviewer; actions the reviewer allows run in the sandbox without pausing. A reviewer denial, failure, or invalid verdict denies the action. Anything the hard policy reserves for humans still stops for approval.
 - **Full access**: sandboxed execution proceeds without per-action confirmation. This is not unrestricted host access: sandbox boundaries, workspace-only paths, and the permanent denials below still apply.
 
+### Writable roots
+
+`tool_workspace/` is the default writable root for every sandboxed task. A task may additionally declare extra writable roots at creation or proposal time; the Gateway validates each declaration (no home-directory root, no symlinks, no hidden paths), records it in the approval preview and receipt, and the sandbox mounts exactly the declared roots for that task. First-time declaration of a new directory requires one human confirmation; later tasks inside the same task may reuse confirmed roots without re-confirming.
+
+### Network posture
+
+Sandboxed execution uses a managed-proxy posture: sandboxed processes reach the network only through a Gateway-managed proxy that enforces a per-task domain allowlist, and direct network access inside the sandbox is blocked. The proxy allowlist is declared per task together with the writable roots. Tasks that need no network simply run with an empty allowlist.
+
 ### Permanent boundaries in every mode
 
 - `sudo`, privilege elevation, system configuration, and file deletion are rejected at the Gateway in all modes, including full access. The operator runs those outside Angela.
@@ -59,16 +67,18 @@ The Codex-style execution capability above is a documented direction, not a curr
 
 ### Resource notes
 
-- All reasoning routes currently use the single Qwen4 route on the one RTX 3090.
-- Guardian review uses the existing local guardian model configuration. It starts on demand and releases after each review; review launches queue behind foreground generation so the guardian weights and Qwen4 do not contend for VRAM at the same time.
+- All reasoning routes currently use the single Qwen4 route on the one RTX 3090; foreground generation always takes priority, and background deliberation and reviews queue behind it.
+- Background deliberation starts from `min_interval=300s` and `daily_llm_budget=60`, tuned later by measurement; background requests carry their own timeout so they cannot hold the queue.
+- Guardian review uses the existing local guardian model configuration. It starts on demand and releases after each review; review launches queue behind foreground generation so the guardian weights and Qwen4 do not contend for VRAM at the same time. Each review is timeout-bounded (15 s, deny on timeout) and reply-length-bounded so one review adds only seconds of latency.
 
 Admitting sandboxed general execution requires, at minimum:
 
 1. Building and pinning the vendored `codex-linux-sandbox` helper, with the host's `bwrap`/`seccomp` capability verified per deployment.
-2. A new policy level that names writable roots, network posture, and time limits per task, enforced by the helper rather than by prompt text.
-3. Guardian-style review wired to the existing local guardian model, fail-closed on any reviewer fault, applied per the selected approval mode on top of the hard policy.
-4. Execution receipts (already implemented in the task ledger) extended to sandboxed commands, so retries and interrupted actions are resolvable.
-5. Acceptance tests proving: workspace-only paths, no credential access, network posture, approval flow, and that reviewer failure denies rather than fails open.
+2. A Gateway-managed network proxy enforcing the per-task domain allowlist, with direct network access blocked inside the sandbox.
+3. A new policy level that names writable roots, proxy allowlist, and time limits per task, enforced by the helper and the proxy rather than by prompt text.
+4. Guardian-style review wired to the existing local guardian model, fail-closed on any reviewer fault, applied per the selected approval mode on top of the hard policy.
+5. Execution receipts (already implemented in the task ledger) extended to sandboxed commands, so retries and interrupted actions are resolvable.
+6. Acceptance tests proving: workspace-only paths, no credential access, proxy-enforced network posture, approval flow, and that reviewer failure denies rather than fails open.
 
 Until then, model-visible execution stays inside the existing closed tool set.
 

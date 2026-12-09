@@ -27,9 +27,13 @@ L1 採 Rootless Podman、唯讀根檔案系統、獨立 /work tmpfs、無網路�
 
 ### Codex 風格沙盒執行（方向，尚未授予）
 
-依 [個人代理 Core 架構](personal-agent-architecture.md) 的決定，未來若要提供接近 Codex 的一般 shell 能力，只透過 vendored `codex-linux-sandbox` helper（bubblewrap + seccomp，含 legacy Landlock 路徑）執行：預設唯讀、逐任務宣告可寫根目錄、網路預設關閉、僅限工作區路徑、清除環境並限制時間與輸出。家目錄、憑證與隱藏路徑永遠在沙盒外。
+依 [個人代理 Core 架構](personal-agent-architecture.md) 的決定，未來若要提供接近 Codex 的一般 shell 能力，只透過 vendored `codex-linux-sandbox` helper（bubblewrap + seccomp，含 legacy Landlock 路徑）執行：預設唯讀、逐任務宣告可寫根目錄、網路僅經 Gateway proxy 白名單、清除環境並限制時間與輸出。家目錄、憑證與隱藏路徑永遠在沙盒外。
 
 核准模式比照 Codex 由操作者選擇：**manual**（除自動 L0 讀取外逐次人工確認）、**auto-review**（硬性政策先審，再由 Guardian 風格的本機模型覆核，准許即在沙盒內執行；模型拒絕、故障或輸出無效即拒絕）、**full access**（沙盒內免逐次確認，但沙盒邊界與永久拒絕仍然有效）。審查只看到本次工具請求，不看完整對話或其他應用歷史。
+
+可寫根目錄採逐任務宣告：`tool_workspace/` 是預設可寫根；任務建立或提案時可額外宣告其他目錄，Gateway 驗證路徑（不可為家目錄根、不可含符號連結或隱藏路徑）、記錄於批准預覽與回執，沙盒只掛這次宣告的根。首次宣告新目錄需一次人工確認，同一任務內沿用已確認的根。
+
+網路採 managed-proxy 姿態：沙盒內處理序只能透過 Gateway 管理的 proxy 外連，proxy 依任務的網域白名單放行；沙盒內直接網路存取被封鎖。不需要網路的任務使用空白白名單。
 
 `sudo`、權限提升、系統配置與檔案刪除在任何模式下都由 Gateway 拒絕，留在系統外由操作者執行。
 
