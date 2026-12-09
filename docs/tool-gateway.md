@@ -119,21 +119,15 @@ ANGELA_TEST_PODMAN=1 .venv/bin/python -m unittest tests.mind.test_native_diagnos
 執行帳本位於 `$ANGELA_HOME/data/tool_gateway/receipts.sqlite`。Gateway 在動作開始前將唯一執行 ID 寫入帳本。相同 ID 與參數的重送可讀回已完成結果；跨任務或參數不符的重送會被拒絕。若程序在外部動作開始後、回執寫入前遭中斷，執行結果標記為不確定，須先由使用者核對實際檔案與日誌。已開始的受限操作與同一任務的撤銷依序處理。操作員可以透過 `TaskGatewayAdmin.inspect(task_id, execution_id)` 查閱到期或撤銷後的回執。[執行帳本](../services/tool_gateway/task_ledger.py) · [跨任務與中斷測試](../tests/security/test_task_gateway.py)
 
 
-## 本機唯讀診斷（桌寵及 Telegram）
+## 聊天室沙盒指令（桌寵及 Telegram 私聊）
 
-在根目錄 `.env` 中設定 `ANGELA_HOST_DIAGNOSTICS=1` 開啟本機私聊的固定診斷。Telegram 還需設定 `ANGELA_HOST_DIAGNOSTICS_TELEGRAM_USER_ID` 為自己的數字 ID、啟用白名單並將同一 ID 加入 `allowed_users`。只能在這個帳號的私聊使用；群聊、其他平台和其他帳號沒有授權。
+在已驗證的單一主人私聊（桌寵 `desktop:local` 或 `.env` 設定 `ANGELA_TELEGRAM_MIND_USER_ID` 並加入 Telegram 白名單的私聊），且已部署 root 所有並釘選 SHA-256 的 `/usr/local/lib/angela/codex-linux-sandbox` 時，預設啟用沙盒 shell 工具（可用 `ANGELA_SANDBOX_SHELL=0` 關閉）：
 
-可輸入 `/diag` 查詢能力，`/diag os`、`/diag time`、`/diag cpu`、`/diag ram`、`/diag disk`、`/diag gpu` 執行固定診斷，也可說「幫我查看顯存」或「幫我查看內存」。執行透過原有 Gateway L0 規則及固定原生唯讀模組，不執行任意 Shell，沒有模型提供的路徑、網路、檔案寫入或批准接口。此模組由有時限及輸出限制的獨立子程序執行；Linux 系統資料來自標準函式庫與固定 proc 路徑，GPU 資料來自系統 NVML。若驅動或平台不足就回報失敗。自然語言查詢成功後將本輪請求與實測資料交給本機純文字模型，以日文自然回覆；程式另附未經改寫的實測數值及 UTC 時間。這種人格化回覆送達後進入工作記憶，供後續對話參照；不寫入長期事實記憶。直接斜線命令或模型敘述失敗時，只輸出英文字段與原始資料，不進入工作記憶。模型只負責敘述，沒有工具接口或後續執行權。
-
-不需要記住指令：若使用者在已授權私聊提出明確的電腦狀態查詢，而常見措辭未直接匹配，系統將本輪請求交給配置的 HTTP loopback 本機文字模型。模型僅能從該請求允許的具名診斷中選出一項（或拒絕），之後仍由同一 Gateway 執行。無模型時不執行不明確請求；多項、任意 Shell、寫入、背景或模型自行生成的指令不在此接口範圍。
-
-### 本機安裝與測試
-
-固定診斷不需要 Podman、Codex CLI、Rust 或額外 Python 套件。Podman 僅在執行已註冊的開發測試工具時啟用，使用前須由操作者安裝 rootless 環境並建立上述固定映像，不能將主機 Shell、任意命令、使用者家目錄、憑證、容器 API socket 或 GPU 裝置交給模型。請使用受信任的 Podman 配置，不要替容器設定額外預設掛載、網路或權限。容器仍與主機共用 Linux 核心，不能宣稱等同虛擬機隔離。
-
-舊實驗版的 `ANGELA_DIAGNOSTICS_SANDBOX_BIN` 與 `ANGELA_CODEX_BIN` 不再參與執行，可從 `.env` 移除。原本固定診斷及 Telegram 授權仍必須保留；在私人聊天可用 `/diag gpu` 或自然語言查詢。
-
-每次成功診斷會記錄 `Host diagnostic completed`，本機模型請求會記錄 `Local structured text request` 及模型名稱與 schema；不記錄對話文字或金鑰。常見措辭無需模型選擇，但仍會在工具完成後呼叫模型生成回覆。
+- 主模型在對話中可直接呼叫 `run_sandbox_command`，一律經 `GatewaySandboxBridge` 與 `SandboxGateway` 審核與隔離執行；記憶查詢工具（`recall_personal_memory`）與公開查詢工具（`search_public_name`）同時保留運作。
+- `/sandbox_status`：查看目前核准模式、helper 驗證狀態、可寫根與待核准請求 ID。
+- `/sandbox_mode manual | auto-review | full-access`：即時切換核准模式（審計記錄於 `tool_gateway.jsonl`）。
+- `/sandbox_approve [ID]`、`/sandbox_deny [ID]`：核准或拒絕 `manual` 模式或首次宣告新目錄時的待審命令（僅有一筆待審時可省略 ID）。
+- 舊版固定 `/diag` 與 NVML GPU／RAM／CPU／磁碟專有診斷捷徑已移除；一般開發工具 `system_name`、`utc_time` 與 `/test_review`、時間與天氣查詢維持保留。
 
 ### 一次性審核的已登記測試
 
@@ -146,10 +140,6 @@ ANGELA_TEST_PODMAN=1 .venv/bin/python -m unittest tests.mind.test_native_diagnos
 主模型的每次正常回覆都附有應用程式提供的當前時鐘，精確至分鐘，不會將時間當作歷史記憶。已授權私聊可在 `.env` 設定 `ANGELA_TIMEZONE=Asia/Tokyo`，未設定時使用主機時區；其他會話只取得 UTC。明確詢問「現在幾點」或「今何時？」會即時讀取時鐘並由本機模型組織回覆。
 
 天氣功能預設關閉；操作者可在 `.env` 選擇 `ANGELA_WEATHER_ENABLED=1` 並設定 `ANGELA_WEATHER_LOCATION=Tokyo, Japan`（可省略，當未指定城市時會詢問）。僅在已授權私聊的明確查詢中使用固定的 Open-Meteo HTTPS 地理編碼與預報接口，傳送公開城市名及氣象查詢座標，不傳送對話、記憶、憑證或精確住址。支援今日、明日與目前天氣，例如「東京明天天氣」「今日の天気を教えて」，也可使用 `/weather Tokyo, Japan`。城市模糊或外部接口失敗時不猜測。自然語言回覆由本機模型組織並附上帶時間與地點的原始氣象數值及來源，送達後進入工作記憶；斜線命令及模型敘述失敗只回傳英文資料，不進入工作記憶。氣象資料是模型推估與預報，不是直接觀測；服務依其使用條款及來源標註使用。[Open-Meteo 預報 API](https://open-meteo.com/en/docs) · [城市查詢 API](https://open-meteo.com/en/docs/geocoding-api)。
-
-### Native diagnostic proposal review
-
-設定 `ANGELA_REVIEWED_DIAGNOSTIC_AGENT=1` 可讓有權限的自然語言本機診斷使用原生 tool call；模型提交 argv 和理由，獨立本地規則只將與既有已註冊唯讀診斷完全一致的提案交給原有 Gateway。Gateway 再次驗證並執行固定診斷模組，模型收到與 call ID 配對的真實 tool observation，最後生成自然語言回覆。未知命令不執行，已有的 Podman 註冊測試仍走一次性人工審核。沒有新增主機 Shell 執行器。斜線診斷仍直接輸出英文實測資料。
 
 ### Workspace recovery
 

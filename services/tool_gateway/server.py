@@ -13,7 +13,7 @@ from .approval_manager import ApprovalManager, ApprovalRequest
 from .approval_policy import ApprovalMode, OperatorApprovalSettings
 from .audit_log import AuditLog
 from .command_executor import execute
-from .policy_engine import INTERACTIVE_DIAGNOSTICS, MANUAL_ONLY, load_policy
+from .policy_engine import MANUAL_ONLY, load_policy
 from .workspace import Workspace, WorkspaceConflict
 
 MAX_FRAME = 64 * 1024
@@ -51,9 +51,6 @@ class GatewaySession:
             self._audit.manual_denial(request_id, name)
             return {"type": "tool.result", "payload": {"request_id": request_id, "name": name, "level": "L3",
                     "status": "denied", "output": "Manual workflow required for this operation", "exit_code": None}}
-        if isinstance(name, str) and name in INTERACTIVE_DIAGNOSTICS and os.getenv("ANGELA_HOST_DIAGNOSTICS") != "1":
-            self._audit.record("request_rejected")
-            raise ValueError("Interactive host diagnostics are disabled")
         policy = load_policy(self._policy_path)
         try:
             command = policy.command(name, arguments)

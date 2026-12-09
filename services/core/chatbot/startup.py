@@ -21,6 +21,7 @@ from services.core.chatbot.persona import (
     get_speaking_persona_prompt,
 )
 from services.core.chatbot.request_planning import ChatRequestPlanner
+from services.core.chatbot.sandbox_chat import SandboxChatFlow
 from services.core.chatbot.settings import PROJECT_ROOT
 from services.core.chatbot.utils.logger import setup_logger
 from services.core.chatbot.web_terms import classify_chat_turn
@@ -78,6 +79,7 @@ async def create_runtime(runtime_type, *, memory_factory: Callable[[Path], Memor
         role_state_path = _project_path("AEVNEMA_ROLE_STATE_PATH", "data/role_state.sqlite")
         psychology = psychology_factory(fast_chat_engine, role_state_path)
         role_state_store = psychology.store if psychology else None
+        sandbox_flow = SandboxChatFlow(home=PROJECT_ROOT)
         coordinator = ConversationCoordinator(
             chat_engine=chat_engine,
             voice_chat_engine=fast_chat_engine,
@@ -92,6 +94,7 @@ async def create_runtime(runtime_type, *, memory_factory: Callable[[Path], Memor
             generation_options_factory=model_settings_store.request_options,
             social_reasoner=psychology.reasoner if psychology else None,
             role_state_store=role_state_store,
+            sandbox_flow=sandbox_flow,
         )
         event_deduplicator = PersistentEventDeduplicator(
             _project_path("ADAPTER_EVENT_DB_PATH", "data/adapter_events.db"),
@@ -115,6 +118,7 @@ async def create_runtime(runtime_type, *, memory_factory: Callable[[Path], Memor
             web_term_engine=fast_chat_engine,
             turn_classifier=classify_chat_turn,
             character_life=character_life,
+            sandbox_flow=sandbox_flow,
         )
         runtime.outbox.restore_recent_context()
         await runtime.retry_delivery_commits()

@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from services.core.chatbot.host_diagnostics import _authorized
+from services.core.chatbot.owner_access import authorized_private_owner as _authorized
 from services.mind.local_text import LocalThoughtText
 from services.tool_gateway.client import GatewayClient
 from services.tool_gateway.policy_engine import load_policy

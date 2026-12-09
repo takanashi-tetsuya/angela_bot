@@ -16,12 +16,7 @@ from .workspace import FILE_LIMIT, relative_file
 DIAGNOSTICS = {
     "system_name": ("/usr/bin/uname", "-s"),
     "utc_time": ("/usr/bin/date", "-u", "+%Y-%m-%dT%H:%M:%SZ"),
-    "cpu_load": ("/usr/bin/cat", "/proc/loadavg"),
-    "memory_usage": ("/usr/bin/free", "-m"),
-    "disk_usage": ("/usr/bin/df", "-h", "/"),
-    "gpu_usage": ("/usr/bin/nvidia-smi", "--query-gpu=name,memory.total,memory.used,utilization.gpu,temperature.gpu", "--format=csv"),
 }
-INTERACTIVE_DIAGNOSTICS = frozenset({"cpu_load", "memory_usage", "disk_usage", "gpu_usage"})
 LEVELS = {**dict.fromkeys(DIAGNOSTICS, "L0"), "read_file": "L0",
           "run_tests": "L1", "reviewed_run_test": "L2", "write_file": "L2", "fetch_url": "L2", "fetch_issue": "L2"}
 MANUAL_ONLY = frozenset({"sudo", "system_config", "delete_file"})

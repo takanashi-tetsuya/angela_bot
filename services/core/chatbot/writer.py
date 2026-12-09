@@ -301,23 +301,33 @@ async def generate_reply(host: ConversationCoordinator, turn: RecalledTurn,
     identity, social_metadata = turn.request.identity, role.metadata
     writer_attempts: list[dict[str, Any]] = []
     from services.core.chatbot.native_memory_tool import eligible, recall_personal, merge_observation
+    from services.core.chatbot.sandbox_chat import format_approval_preview_block
     memory_available = eligible(host, turn, writer)
+    sandbox_flow = getattr(host, "sandbox_flow", None)
+    sandbox_available = bool(sandbox_flow is not None and sandbox_flow.eligible(host, turn, writer))
     memory_actions = 0
+    sandbox_actions = 0
+    sandbox_bridge = None
     tool_observations = []
 
     def observe_tool(name, status):
+        nonlocal sandbox_actions
         if name in {"search_public_name", "recall_personal_memory"} and status in {"ok", "empty", "unavailable", "denied"}:
             tool_observations.append({"name": name, "status": status})
         elif name == "run_sandbox_command" and status in {
             "ok", "failed", "timed_out", "denied", "approval_required", "interrupted", "unavailable"
         }:
+            sandbox_actions += 1
             tool_observations.append({"name": name, "status": status})
 
-    if turn.request.native_public_tool or memory_available:
+    if turn.request.native_public_tool or memory_available or sandbox_available:
         from services.core.chatbot.public_search_agent import (
             generate_with_public_tool, native_supported, PublicToolAnswerUnavailable,
         )
         if native_supported(active_chat_engine):
+            if sandbox_available:
+                sandbox_bridge = sandbox_flow.make_bridge(identity, turn.request.session_key)
+
             def retain_observation(observed):
                 writer.mentioned = observed
                 # A language retry or fallback keeps this observation, without
@@ -357,8 +367,9 @@ async def generate_reply(host: ConversationCoordinator, turn: RecalledTurn,
                         system_prompt=options["system_prompt"], source_text=turn.request.source_text,
                         platform=identity.platform, request_options=options.get("request_options"),
                         timeout=options.get("deadline_seconds", 45.0), on_observation=observe_tool,
-                        **({"memory_recall": private_recall, "public_enabled": turn.request.native_public_tool}
-                           if memory_available else {}))
+                        memory_recall=private_recall if memory_available else None,
+                        public_enabled=turn.request.native_public_tool,
+                        sandbox_bridge=sandbox_bridge)
                 except PublicToolAnswerUnavailable as exc:
                     retain_observation(exc.evidence)
                     options.update(messages=generation_kwargs["messages"],
@@ -373,6 +384,11 @@ async def generate_reply(host: ConversationCoordinator, turn: RecalledTurn,
                     return await active_chat_engine.generate_response(**options)
                 if observed is not None:
                     retain_observation(observed)
+                if sandbox_bridge is not None and sandbox_bridge.observations:
+                    summary = sandbox_bridge.working_memory_summary()
+                    if summary:
+                        prior = generation_kwargs["messages"]
+                        generation_kwargs["messages"] = [*prior[:-1], ChatTurn("user", summary), prior[-1]]
                 return answer
             generate = tool_writer
 
@@ -428,7 +444,7 @@ async def generate_reply(host: ConversationCoordinator, turn: RecalledTurn,
                 producer_stage = "deadline_fallback"
     # Before delivery, use the intended follow-up as a second recall probe.
     # Only one optional read and one local rewrite; never repeat tool actions.
-    if not memory_actions and producer_stage in {"writer_main", "writer_fast"}:
+    if not memory_actions and not sandbox_actions and producer_stage in {"writer_main", "writer_fast"}:
         from services.core.chatbot.prospective_recall import recall_for_draft, question_probe
         supplemental = await recall_for_draft(host, turn, writer, raw_reply)
         if supplemental is not None:
@@ -479,6 +495,7 @@ async def generate_reply(host: ConversationCoordinator, turn: RecalledTurn,
         "producer_stage": producer_stage,
         "social_reasoning": social_metadata,
         "native_memory_actions": memory_actions,
+        "native_sandbox_actions": sandbox_actions,
         "native_tool_observations": tool_observations,
     }
     generation_metadata["attempts"] = writer_attempts or [dict(generation_metadata)]
@@ -503,4 +520,9 @@ async def generate_reply(host: ConversationCoordinator, turn: RecalledTurn,
             model="", finish_reason="local", usage=None,
             producer_stage="incomplete_generation_fallback",
         )
-    return str(raw_reply), generation_metadata
+    reply_text = str(raw_reply)
+    if sandbox_flow is not None and sandbox_bridge is not None and sandbox_bridge.pending_approvals:
+        sandbox_flow.register_pending(identity, turn.request.session_key, sandbox_bridge.pending_approvals)
+        preview_block = format_approval_preview_block(sandbox_bridge.pending_approvals)
+        reply_text = reply_text.rstrip() + "\n\n" + preview_block
+    return reply_text, generation_metadata

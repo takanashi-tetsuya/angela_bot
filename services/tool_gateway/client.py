@@ -28,7 +28,7 @@ class GatewayClient:
             if self._process is None:
                 env = {"PATH": os.defpath, "LC_ALL": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1",
                        "ANGELA_HOME": str(application_home())}
-                for key in ("ANGELA_GUARDIAN_PORT", "ANGELA_GUARDIAN_MODEL", "ANGELA_GUARDIAN_BIN", "ANGELA_HOST_DIAGNOSTICS", "ANGELA_REVIEWED_TESTS", "ANGELA_REVIEWED_TEST_FILE", "ANGELA_REVIEWED_TEST_SHA256"):
+                for key in ("ANGELA_GUARDIAN_PORT", "ANGELA_GUARDIAN_MODEL", "ANGELA_GUARDIAN_BIN", "ANGELA_REVIEWED_TESTS", "ANGELA_REVIEWED_TEST_FILE", "ANGELA_REVIEWED_TEST_SHA256"):
                     if key in os.environ:
                         env[key] = os.environ[key]
                 self._process = subprocess.Popen(

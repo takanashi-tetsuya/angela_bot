@@ -95,6 +95,7 @@ class AdapterRuntime:
     psychology_plugin: Any | None = None
     character_life: CharacterLife | None = None
     role_state_path: Path | None = None
+    sandbox_flow: Any | None = None
 
     @property
     def outbox(self) -> DeliveryOutbox:
@@ -168,7 +169,6 @@ class AdapterRuntime:
         *,
         conversation_key: str | None = None,
     ) -> str | None:
-        from services.core.chatbot.host_diagnostics import diagnostic_reply
         from services.core.chatbot.environment_status import environment_reply
 
         from services.mind.task_facade import authorized_dispatch
@@ -176,6 +176,12 @@ class AdapterRuntime:
                                                identity, conversation_key, command_line)
         if goal_reply is not None:
             return goal_reply
+
+        sandbox = getattr(self, "sandbox_flow", None)
+        if sandbox is not None:
+            sandbox_reply = await sandbox.reply(identity, command_line, conversation_key)
+            if sandbox_reply is not None:
+                return sandbox_reply
 
         reviewed = getattr(self, "_reviewed_tests", None)
         if reviewed is not None:
@@ -185,9 +191,6 @@ class AdapterRuntime:
         environment = await environment_reply(identity, command_line, conversation_key)
         if environment is not None:
             return environment
-        diagnosis = await diagnostic_reply(identity, command_line, conversation_key)
-        if diagnosis is not None:
-            return diagnosis
         parts = command_line.strip().split()
         if not parts or not parts[0].startswith("/"):
             return None

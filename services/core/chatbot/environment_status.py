@@ -18,7 +18,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
-from services.core.chatbot.host_diagnostics import _authorized, _narrate, ToolReply
+from services.core.chatbot.owner_access import (
+    ToolReply,
+    authorized_private_owner as _authorized,
+    narrate_tool_result as _narrate,
+)
 
 logger = logging.getLogger(__name__)
 _GEOCODE = "https://geocoding-api.open-meteo.com/v1/search"
