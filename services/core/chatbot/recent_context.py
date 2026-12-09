@@ -15,10 +15,47 @@ import stat
 import time
 
 
+DEFAULT_BATCH_SIZE = 8
+DEFAULT_FLUSH_INTERVAL_SECONDS = 300.0
+
+
+def _env_batch_size() -> int:
+    raw = os.getenv("ANGELA_RECENT_CONTEXT_BATCH_SIZE", "").strip()
+    if not raw:
+        return DEFAULT_BATCH_SIZE
+    val = int(raw)
+    if val < 0:
+        raise ValueError("ANGELA_RECENT_CONTEXT_BATCH_SIZE must be >= 0")
+    return val
+
+
+def _env_flush_interval() -> float:
+    raw = os.getenv("ANGELA_RECENT_CONTEXT_FLUSH_SECONDS", "").strip()
+    if not raw:
+        return DEFAULT_FLUSH_INTERVAL_SECONDS
+    val = float(raw)
+    if val < 0:
+        raise ValueError("ANGELA_RECENT_CONTEXT_FLUSH_SECONDS must be >= 0")
+    return val
+
+
 class RecentContextStore:
-    def __init__(self, path: Path, *, clock=time.time):
+    def __init__(
+        self,
+        path: Path,
+        *,
+        clock=time.time,
+        batch_size: int | None = None,
+        flush_interval_seconds: float | None = None,
+    ):
         self.path = Path(path)
         self.clock = clock
+        self.batch_size = _env_batch_size() if batch_size is None else int(batch_size)
+        self.flush_interval_seconds = (
+            _env_flush_interval() if flush_interval_seconds is None else float(flush_interval_seconds)
+        )
+        if self.batch_size < 0 or self.flush_interval_seconds < 0:
+            raise ValueError("Recent context batch_size and flush_interval_seconds must be >= 0")
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._validate_path(create=True)
         with self._disk(write=True) as db:
@@ -52,6 +89,8 @@ class RecentContextStore:
             disk.backup(self._ram)
         self._pending = set()
         self._limits = {}
+        self._last_flush_at = self.clock()
+        self.flush_count = 0
         self._closed = False
 
     def _validate_path(self, *, create=False):
@@ -124,6 +163,8 @@ class RecentContextStore:
                 self._prune(disk, scope, limit)
         self._pending.clear()
         self._limits.clear()
+        self._last_flush_at = self.clock()
+        self.flush_count += 1
 
     def close(self):
         if not self._closed:
@@ -150,6 +191,13 @@ class RecentContextStore:
             # Keep complete exchanges, never an orphaned reply. Seen IDs contain
             # no message content, and survive eviction to make retries idempotent.
             self._prune(db, scope, max_messages)
+        should_flush_count = self.batch_size > 0 and len(self._pending) >= self.batch_size
+        should_flush_time = (
+            self.flush_interval_seconds > 0
+            and (self.clock() - self._last_flush_at) >= self.flush_interval_seconds
+        )
+        if should_flush_count or should_flush_time:
+            self.flush()
 
     def read(self, scope, max_messages):
         with self._db() as db:

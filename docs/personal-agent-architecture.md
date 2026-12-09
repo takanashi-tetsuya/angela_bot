@@ -95,9 +95,10 @@ Until then, model-visible execution stays inside the existing closed tool set.
 
 ## Direction
 
-- Keep one canonical personal session, using existing RAM-backed recent context and verified delivery records as the source of dialogue history.
+- Keep one canonical personal session, using existing RAM-backed recent context (`RecentContextStore`, batch-persisted every 8 exchanges or 300 s and immediately committing privacy `clear`/`forget` tombstones for crash recovery) and verified delivery records as the source of dialogue history.
+- Active long-term memory recall (`native_memory_tool.recall_personal`) returns structured temporal bounds, revision signals, and linked source associations alongside original evidence, while keeping system instructions and tool guidance in concise English separate from delivered persona dialogue in working memory.
 - Treat current task state and actual observations as state records separate from the personality. A failed or interrupted request must not be counted as completed.
 - Preserve source provenance, temporal metadata, and deletion semantics when projecting memory and compressing history.
 - Keep the role/persona as a rendering and decision-context provider, not a second owner of conversation state.
-- Keep Telegram, console, and Godot as adapters; avoid creating a new independent memory store per interface.
+- Keep Telegram, console, and Godot as adapters; avoid creating a new independent memory store per interface. Use `services/core/surface_audit.py` (`audit_surfaces()`) to inspect live readiness across Godot desktop, Telegram, Qwen3-TTS, psychology, motion, and the root-pinned `codex-linux-sandbox` helper.
 - Future migrations should remove duplicated *conversation* pipelines only after entry-point and restart tests prove parity. Do not silently broaden tool grants during state refactoring; the sandbox roadmap above is the only planned widening, and it lands as an explicit, tested grant.

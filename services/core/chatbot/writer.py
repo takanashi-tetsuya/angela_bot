@@ -308,6 +308,10 @@ async def generate_reply(host: ConversationCoordinator, turn: RecalledTurn,
     def observe_tool(name, status):
         if name in {"search_public_name", "recall_personal_memory"} and status in {"ok", "empty", "unavailable", "denied"}:
             tool_observations.append({"name": name, "status": status})
+        elif name == "run_sandbox_command" and status in {
+            "ok", "failed", "timed_out", "denied", "approval_required", "interrupted", "unavailable"
+        }:
+            tool_observations.append({"name": name, "status": status})
 
     if turn.request.native_public_tool or memory_available:
         from services.core.chatbot.public_search_agent import (
