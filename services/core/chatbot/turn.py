@@ -27,6 +27,7 @@ class IncomingTurn:
     needs: TurnNeeds | None
     voice_turn: bool = False
     character_life: CharacterLife | None = None
+    native_public_tool: bool = False
 
 
 @dataclass(slots=True)

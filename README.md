@@ -58,16 +58,25 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 
 部署本機視覺模型後，點角色 →「感知」選擇分享來源。Angela 會在本機找出值得注意的物件，視情況靠近、轉身或蹲看。專注時點她會立刻嚇一跳。「自主」可切換安靜模式、調整時段和發言頻率。執行 `./start --playground` 可離線重播同一套技能。 [感知、隱私與驗收](docs/screen-aware-runtime.md) · [工作臺操作](docs/screen-playground.md)
 
-## 聯網搜尋
+## 聯網搜尋（模型工具呼叫）
 
-普通聊天中，Angela 可自行辨識公開人物、作家、作品或產品等名稱，
-用固定的公開搜尋服務取得相關摘要，再用角色語氣接續對話。
-只傳送公開專有名詞，不傳送整段對話或記憶。
-例如「我最近在讀八目迷的小說」不需要輸入指令。
-可說「不要搜尋」關閉該輪自動查詢；`.env` 的
-`ANGELA_AUTO_PUBLIC_LOOKUP=0` 可關閉全部自動查詢。
-明確要求「幫我上網查 八目迷」或 `/search 八目迷` 仍可使用。
-若網路服務、模型辨識或原始摘要不可用，Angela 不應視作已核實的資料。
+使用已配置的單一本機 OpenAI-compatible Qwen4 路由時，
+在已驗證的個人桌面或 Telegram 私聊，主回答模型可選擇直接回答，
+也可自行呼叫具名 `search_public_name` 工具。Core 驗證參數、執行唯讀公開查詢，
+將結果以對應的 tool observation 回傳同一模型，讓模型繼續回答。
+每輪最多一次查詢、不會執行任意命令或開啟任意網址，不會把記憶或整段聊天送到搜尋服務。
+模型自己選擇是否查，而不是由前景名稱辨識器自動觸發。
+設計參考 [OpenHands SDK 的 ToolDefinition、Action、Observation、Executor](https://github.com/OpenHands/docs/blob/main/sdk/guides/custom-tools.mdx)
+及 [Agent.step](https://github.com/OpenHands/software-agent-sdk/blob/main/openhands-sdk/openhands/sdk/agent/base.py)，
+本專案獨立實作此唯讀工具，未引入 OpenHands 依賴或其開發工具。
+
+例如可正常聊天「我最近在讀八目迷的小說」。需使用支援原生 function calling
+的本機 llama-server 與模型聊天模板（Qwen4 建議原先的 `--jinja`）。
+若模型無法支援工具格式，回退為普通聊天，明確的 `/search 八目迷` 仍可使用。
+其他模型路由暫沿用原先的公開專名查詢。
+在對話說「不要搜尋」禁止該輪查詢；`.env` 的 `ANGELA_AUTO_PUBLIC_LOOKUP=0`
+關閉普通聊天的聯網工具，不影響明確的 `/search`。
+搜尋結果是外部未驗證摘要，並非模型親身經歷。
 
 ## 自主任務
 

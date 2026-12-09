@@ -474,21 +474,35 @@ class AdapterRuntime:
                         return True
                     handle_options["web_evidence"] = lookup
                 elif source_user_text and getattr(self, "web_term_engine", None) is not None:
+                    from services.core.chatbot.public_search_agent import native_supported
+                    from services.core.chatbot.web_terms import _NO_SEARCH
+                    auto_lookup = os.getenv("ANGELA_AUTO_PUBLIC_LOOKUP", "1").strip().casefold() not in {"0", "false", "no", "off"}
+                    life = getattr(self, "character_life", None)
+                    personal = bool(life and life.allows(identity, conversation_key))
+                    engines = [getattr(self.coordinator, "chat_engine", None),
+                               getattr(self.coordinator, "fast_chat_engine", None)]
+                    native_available = (personal and not image_rows and not public_group_context and not voice_turn
+                                        and native_supported(engines[0])
+                                        and (engines[1] is None or native_supported(engines[1])))
+                    native = native_available and auto_lookup and not _NO_SEARCH.search(source_user_text)
+                    if native and accepts_keyword(self.coordinator.handle, "native_public_tool"):
+                        handle_options["native_public_tool"] = True
                     # Route on the original human message only. When an image is
                     # present, keep recall and appraisal for the full multimodal turn.
                     terms = None
                     classifier = getattr(self, "turn_classifier", None)
                     if classifier is not None and not image_rows:
-                        needs = await classifier(source_user_text, self.web_term_engine,
-                                                 persona_names=get_persona_names())
+                        classifier_options = {"persona_names": get_persona_names()}
+                        if native_available and accepts_keyword(classifier, "allow_public_retry"):
+                            classifier_options["allow_public_retry"] = False
+                        needs = await classifier(source_user_text, self.web_term_engine, **classifier_options)
                         handle_options["turn_needs"] = needs
                         terms = needs.terms
                         logger.info("Public entity routing: terms=%d, routing_failed=%s",
                                     len(terms), getattr(needs, "routing_failed", False))
                         emit("route", "判斷本輪需要的資料", data={"memory_scope": needs.memory_scope,
                              "social_plan": needs.social_plan, "public_term_count": len(terms)})
-                    auto_lookup = os.getenv("ANGELA_AUTO_PUBLIC_LOOKUP", "1").strip().casefold() not in {"0", "false", "no", "off"}
-                    if auto_lookup and (terms is None or terms):
+                    if auto_lookup and not native_available and (terms is None or terms):
                         # Public lookup overlaps recall and appraisal. Never send
                         # surrounding dialogue to a search provider.
                         mentioned_web_lookup = asyncio.create_task(

@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 import json
 import asyncio
+import httpx
 from dataclasses import dataclass
 from time import perf_counter
 
@@ -272,7 +273,41 @@ async def generate_reply(host: ConversationCoordinator, turn: RecalledTurn,
     generate = active_chat_engine.generate_response
     identity, social_metadata = turn.request.identity, role.metadata
     writer_attempts: list[dict[str, Any]] = []
+    if turn.request.native_public_tool:
+        from services.core.chatbot.public_search_agent import (
+            generate_with_public_tool, native_supported, PublicToolAnswerUnavailable,
+        )
+        if native_supported(active_chat_engine):
+            def retain_observation(observed):
+                writer.mentioned = observed
+                # A language retry or fallback keeps this observation, without
+                # repeating the external search.
+                generation_kwargs["system_prompt"] += "\n\n" + MENTION_PROMPT
+                prior = generation_kwargs["messages"]
+                generation_kwargs["messages"] = [*prior[:-1],
+                    ChatTurn("user", "public_search\n" + observed.writer_message()), prior[-1]]
 
+            async def tool_writer(**options):
+                try:
+                    answer, observed = await generate_with_public_tool(
+                        active_chat_engine, messages=options["messages"],
+                        system_prompt=options["system_prompt"], source_text=turn.request.source_text,
+                        platform=identity.platform, request_options=options.get("request_options"),
+                        timeout=options.get("deadline_seconds", 45.0))
+                except PublicToolAnswerUnavailable as exc:
+                    retain_observation(exc.evidence)
+                    options.update(messages=generation_kwargs["messages"],
+                                   system_prompt=generation_kwargs["system_prompt"])
+                    return await active_chat_engine.generate_response(**options)
+                except (ValueError, KeyError, IndexError, TypeError, RuntimeError, OSError, TimeoutError, httpx.HTTPError) as exc:
+                    # A local server lacking function calling still supports ordinary chat.
+                    # Never invent an observation or fall back to pre-classified searches.
+                    logger.warning("Native public tool unavailable (%s)", type(exc).__name__)
+                    return await active_chat_engine.generate_response(**options)
+                if observed is not None:
+                    retain_observation(observed)
+                return answer
+            generate = tool_writer
 
     try:
         raw_reply = await generate_attempt(

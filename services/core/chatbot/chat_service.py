@@ -157,6 +157,7 @@ class ConversationCoordinator:
         turn_needs: TurnNeeds | None = None,
         voice_turn: bool = False,
         character_life=None,
+        native_public_tool: bool = False,
     ) -> ChatReply:
         started = perf_counter()
         request = IncomingTurn(
@@ -166,6 +167,7 @@ class ConversationCoordinator:
             allowed_scopes=allowed_scopes, knowledge_bases=knowledge_bases,
             public_group_context=public_group_context, web=web_evidence,
             mentioned_web=mentioned_web_lookup, needs=turn_needs, voice_turn=voice_turn, character_life=character_life,
+            native_public_tool=native_public_tool,
         )
         turn = await prepare_turn(self, request)
         role = await plan_reaction(self, turn)
