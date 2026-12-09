@@ -95,15 +95,50 @@ def _assess_payload(
         {"role": "user", "content": prompt_prefix + action},
     ]
     bounded_timeout = max(0.5, float(timeout_seconds))
-    with httpx.Client(trust_env=False, follow_redirects=False, timeout=bounded_timeout) as client:
-        response = client.post(f"http://127.0.0.1:{int(port)}/v1/chat/completions", json={
-            "model": os.getenv("ANGELA_GUARDIAN_MODEL", "local"),
-            "messages": messages, "temperature": 0, "max_tokens": GUARDIAN_MAX_TOKENS,
-            "response_format": {"type": "json_schema", "json_schema": {"name": "guardian", "schema": schema}},
-            "chat_template_kwargs": {"enable_thinking": False},
-        })
-        response.raise_for_status()
-        answer = response.json()["choices"][0]["message"]["content"]
+    endpoint = f"http://127.0.0.1:{int(port)}/v1/chat/completions"
+    model_name = os.getenv("ANGELA_GUARDIAN_MODEL", "local")
+    started = monotonic()
+    try:
+        with httpx.Client(trust_env=False, follow_redirects=False, timeout=bounded_timeout) as client:
+            response = client.post(endpoint, json={
+                "model": model_name,
+                "messages": messages, "temperature": 0, "max_tokens": GUARDIAN_MAX_TOKENS,
+                "response_format": {"type": "json_schema", "json_schema": {"name": "guardian", "schema": schema}},
+                "chat_template_kwargs": {"enable_thinking": False},
+            })
+            response.raise_for_status()
+            body = response.json()
+            answer = body["choices"][0]["message"]["content"]
+    except Exception as exc:
+        try:
+            from services.core.chatbot.utils.logger import record_llm_transcript
+            record_llm_transcript(
+                "guardian_review",
+                model=model_name,
+                endpoint=endpoint,
+                messages=messages,
+                request_options={"temperature": 0, "max_tokens": GUARDIAN_MAX_TOKENS},
+                error=f"{type(exc).__name__}: {exc}",
+                duration_ms=int((monotonic() - started) * 1000),
+            )
+        except Exception:
+            pass
+        raise
+    try:
+        from services.core.chatbot.utils.logger import record_llm_transcript
+        record_llm_transcript(
+            "guardian_review",
+            model=str(body.get("model") or model_name),
+            endpoint=endpoint,
+            messages=messages,
+            request_options={"temperature": 0, "max_tokens": GUARDIAN_MAX_TOKENS},
+            response=answer,
+            finish_reason=str(body["choices"][0].get("finish_reason") or ""),
+            usage=body.get("usage"),
+            duration_ms=int((monotonic() - started) * 1000),
+        )
+    except Exception:
+        pass
     if not isinstance(answer, str) or len(answer.encode("utf-8")) > GUARDIAN_MAX_RESPONSE_BYTES:
         return ReviewVerdict("denied", reason="invalid_response_length")
     result = subprocess.run([parser, "parse"], input=answer, text=True, capture_output=True,

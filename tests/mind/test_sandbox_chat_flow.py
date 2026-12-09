@@ -261,6 +261,85 @@ class TestLiveSandboxChatWiring(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Registered read-only operations are OS name", rules)
         self.assertNotIn("cannot run an arbitrary command", rules)
 
+    async def test_prospective_recall_preserves_sandbox_capability_and_logs_llm_transcript(self) -> None:
+        from packages.protocol.contracts.memory import RetrievedMemory
+        from services.core.chatbot.trace.live import protect_character_request
+
+        host = self._coordinator()
+        life = SimpleNamespace(
+            allows=lambda *_: True,
+            writer_notes=lambda *_: ("internal-note",),
+            writer_previous_speech=lambda *_: None,
+            writer_self_state=lambda *_: {},
+        )
+        captured_rewrite_prompts: list[str] = []
+
+        async def _fake_generate_response(**kwargs):
+            captured_rewrite_prompts.append(str(kwargs.get("system_prompt") or ""))
+            from services.core.chatbot.llm.engine import GenerationText
+            return GenerationText(
+                "うん、サンドボックスコマンドを提案できるわ。今は手動承認モードだよ。",
+                finish_reason="stop",
+                model="test-model",
+            )
+
+        host.chat_engine.generate_response = _fake_generate_response
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            return model_response("できるわよ。何か試してみたいコマンドはある？")
+
+        real_async_client = httpx.AsyncClient
+
+        def _client_factory(*args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(_handler)
+            return real_async_client(*args, **kwargs)
+
+        supplemental_mem = RetrievedMemory(
+            context="Prior memory: user asked about sandbox earlier.",
+            raw_result={"events": [{"text": "earlier sandbox note"}]},
+            domains=("user",),
+        )
+
+        log_file = Path(self._tmp.name) / "logs" / "bot.log"
+        with patch.dict(
+            os.environ,
+            {
+                "ANGELA_SANDBOX_SHELL": "1",
+                "ANGELA_NATIVE_MEMORY_TOOL": "1",
+                "ANGELA_LOG_ALL_LLM": "true",
+                "LOG_FILE_PATH": str(log_file),
+            },
+        ), patch(
+            "services.core.chatbot.public_search_agent.httpx.AsyncClient",
+            side_effect=_client_factory,
+        ), patch(
+            "services.core.chatbot.prospective_recall.recall_for_draft",
+            return_value=(supplemental_mem, supplemental_mem.context),
+        ):
+            with protect_character_request(True):
+                reply = await host.handle(
+                    identity=self.owner,
+                    conversation_key=self.session,
+                    text="現在你能夠自主執行命令了嗎？",
+                    character_life=life,
+                    defer_commit=True,
+                    turn_needs=TurnNeeds(memory_scope="none", social_plan=False),
+                )
+
+        self.assertEqual(len(captured_rewrite_prompts), 1)
+        self.assertIn("CURRENT CAPABILITY STATUS", captured_rewrite_prompts[0])
+        self.assertIn("run_sandbox_command", captured_rewrite_prompts[0])
+        self.assertIn("manual", captured_rewrite_prompts[0])
+        self.assertIn("サンドボックスコマンド", reply.text)
+
+        transcript_files = list((Path(self._tmp.name) / "logs" / "llm_transcripts").glob("*.jsonl"))
+        self.assertEqual(len(transcript_files), 1)
+        self.assertEqual(transcript_files[0].stat().st_mode & 0o777, 0o600)
+        records = [json.loads(line) for line in transcript_files[0].read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertTrue(any(r["source"] == "local_dialogue_provider" and "run_sandbox_command" in (r.get("tools") or []) for r in records))
+        self.assertTrue(any("現在你能夠自主執行命令了嗎？" in json.dumps(r.get("messages"), ensure_ascii=False) for r in records))
+        self.assertFalse(any("test-key" in line for line in transcript_files[0].read_text(encoding="utf-8").splitlines()))
+
 
 if __name__ == "__main__":
     unittest.main()

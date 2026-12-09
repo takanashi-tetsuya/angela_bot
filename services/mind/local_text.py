@@ -8,15 +8,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 import ipaddress
 import json
-import logging
 import os
 from pathlib import Path
+from time import perf_counter
 import tomllib
 from urllib.parse import urlsplit
 
 import httpx
 
-logger = logging.getLogger(__name__)
+from services.core.chatbot.utils.logger import record_llm_transcript, setup_logger
+
+logger = setup_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -92,13 +94,39 @@ class LocalThoughtText:
             request["chat_template_kwargs"] = {"enable_thinking": False}
         logger.info("Local structured text request: model=%s schema=%s", route.model, schema.__name__)
         headers = {"Authorization": f"Bearer {route.api_key}"} if route.api_key else {}
-        async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
-                                     transport=self.transport, timeout=40) as client:
-            response = await client.post(route.base_url.rstrip("/") + "/chat/completions",
-                                         json=request, headers=headers)
-            response.raise_for_status()
-            answer = response.json()["choices"][0]
+        endpoint = route.base_url.rstrip("/") + "/chat/completions"
+        started = perf_counter()
+        try:
+            async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
+                                         transport=self.transport, timeout=40) as client:
+                response = await client.post(endpoint, json=request, headers=headers)
+                response.raise_for_status()
+                body = response.json()
+                answer = body["choices"][0]
+        except Exception as exc:
+            record_llm_transcript(
+                "local_thought_text",
+                model=route.model,
+                endpoint=endpoint,
+                messages=messages,
+                request_options={"schema": schema.__name__, "temperature": route.temperature, "max_tokens": max_tokens},
+                error=f"{type(exc).__name__}: {exc}",
+                duration_ms=int((perf_counter() - started) * 1000),
+            )
+            raise
         message = answer["message"]
+        record_llm_transcript(
+            "local_thought_text",
+            model=str(body.get("model") or route.model),
+            endpoint=endpoint,
+            messages=messages,
+            request_options={"schema": schema.__name__, "temperature": route.temperature, "max_tokens": max_tokens},
+            response=message.get("content"),
+            tool_calls=message.get("tool_calls"),
+            finish_reason=str(answer.get("finish_reason") or ""),
+            usage=body.get("usage"),
+            duration_ms=int((perf_counter() - started) * 1000),
+        )
         if answer.get("finish_reason") != "stop" or message.get("tool_calls") or message.get("function_call"):
             raise ValueError("Incomplete or non-text character response")
         try:

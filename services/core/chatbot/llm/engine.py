@@ -14,7 +14,7 @@ from services.core.chatbot.config.model_settings import model_config_path
 from services.core.chatbot.llm.codex_cli import CodexTimeout
 from services.core.chatbot.llm.openai_models import matches_response_model, prepare_chat_request
 from services.core.chatbot.llm.openrouter import SOL_MODEL, prepare_sol_request
-from services.core.chatbot.utils.logger import setup_logger
+from services.core.chatbot.utils.logger import full_llm_logging_enabled, record_llm_transcript, setup_logger
 from services.core.chatbot.trace.live import active as live_trace_active, emit as trace_emit, new_call_id, private_request
 
 logger = setup_logger(__name__)
@@ -46,6 +46,12 @@ def _trace_enabled() -> bool:
 
 
 def _trace_content_enabled() -> bool:
+    explicit = os.getenv("ENABLE_TRACE_CONTENT_LOGGING")
+    if explicit is not None and explicit.strip().casefold() in {"false", "0", "no", "off"}:
+        return False
+    # Full local logging overrides redaction when explicitly enabled in .env.
+    if full_llm_logging_enabled():
+        return True
     # The popup trace already stores the full wire payload.  Keep the legacy
     # content logger for ordinary runs but avoid two full copies under -trace.
     return _env_flag("ENABLE_TRACE_CONTENT_LOGGING") and not live_trace_active() and not private_request()
@@ -275,6 +281,14 @@ class LLMEngine:
                 "json": request, "timeout": httpx.Timeout(config.timeout_seconds),
             }, call_id
         except Exception as error:
+            record_llm_transcript(
+                "chat_engine",
+                model=config.model_name,
+                endpoint=f"{base_url}/chat/completions",
+                messages=oai_messages,
+                request_options={k: v for k, v in request.items() if k not in {"model", "messages"}},
+                error=f"{type(error).__name__}: {error}",
+            )
             trace_emit(
                 "model_error", f"會話模型 ← {config.model_name}",
                 status="error", call_id=call_id,
@@ -333,7 +347,19 @@ class LLMEngine:
 
     def _call_openai(self, config, messages, system_prompt=None):
         with self._http_request(config, messages, system_prompt) as (url, options, call_id):
-            return self._read_http_reply(httpx.post(url, **options), config, call_id)
+            reply = self._read_http_reply(httpx.post(url, **options), config, call_id)
+            req_json = options.get("json") or {}
+            record_llm_transcript(
+                "chat_engine",
+                model=str(getattr(reply, "model", "") or config.model_name),
+                endpoint=url,
+                messages=req_json.get("messages"),
+                request_options={k: v for k, v in req_json.items() if k not in {"model", "messages"}},
+                response=str(reply),
+                finish_reason=str(getattr(reply, "finish_reason", "") or ""),
+                usage=getattr(reply, "usage", None),
+            )
+            return reply
 
     async def _call_http_async(self, config, messages, system_prompt):
         with self._http_request(config, messages, system_prompt) as (url, options, call_id):
@@ -342,7 +368,19 @@ class LLMEngine:
             else:
                 async with httpx.AsyncClient(follow_redirects=False) as client:
                     response = await client.post(url, **options)
-            return self._read_http_reply(response, config, call_id)
+            reply = self._read_http_reply(response, config, call_id)
+            req_json = options.get("json") or {}
+            record_llm_transcript(
+                "chat_engine",
+                model=str(getattr(reply, "model", "") or config.model_name),
+                endpoint=url,
+                messages=req_json.get("messages"),
+                request_options={k: v for k, v in req_json.items() if k not in {"model", "messages"}},
+                response=str(reply),
+                finish_reason=str(getattr(reply, "finish_reason", "") or ""),
+                usage=getattr(reply, "usage", None),
+            )
+            return reply
 
     async def _call_gemini(self, config: LLMConfig, messages: List[Message], system_prompt: Optional[str] = None) -> str:
         client = genai.Client(api_key=config.api_key)

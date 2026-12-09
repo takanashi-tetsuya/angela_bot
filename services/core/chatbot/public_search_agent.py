@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from services.core.personal_dialogue_turn import DialogueRead, PersonalDialogueTurn
+from services.core.chatbot.utils.logger import setup_logger
 from .local_dialogue_provider import LocalDialogueProvider
 from .persona import get_persona_names, get_reply_language
 from .sensitive_topic_filter import detect_sensitive_topic
@@ -21,7 +22,7 @@ from .web_answer import WebEvidence
 from .web_search import MAX_RESULTS, WebSearchError, search_web
 from .web_terms import _eligible, _IGNORED, _NO_SEARCH, _PERSONA, _PUBLIC_CHARACTER, _REDACT
 
-LOG = logging.getLogger(__name__)
+LOG = setup_logger(__name__)
 _MEMORY_TOOL = "recall_personal_memory"
 _MEMORY_SCHEMA = {
     "type": "function",
@@ -126,7 +127,12 @@ async def generate_with_public_tool(engine, *, messages, system_prompt, source_t
     if sandbox_bridge is not None:
         from services.core.sandbox_dialogue_bridge import SANDBOX_EXEC_GUIDANCE, SANDBOX_EXEC_TOOL_SCHEMA
         schemas[DialogueRead.SANDBOX_EXEC] = SANDBOX_EXEC_TOOL_SCHEMA
-        sandbox_guidance = SANDBOX_EXEC_GUIDANCE
+        mode_val = getattr(getattr(sandbox_bridge, "gateway", None), "approval_mode", None)
+        mode_str = getattr(mode_val, "value", str(mode_val or "manual"))
+        sandbox_guidance = (
+            f"{SANDBOX_EXEC_GUIDANCE} "
+            f"Current Gateway approval mode for this conversation: {mode_str}."
+        )
     available = tuple(cap for cap, enabled in (
         (DialogueRead.PUBLIC_NAME, public_enabled),
         (DialogueRead.MEMORY, memory_recall is not None),

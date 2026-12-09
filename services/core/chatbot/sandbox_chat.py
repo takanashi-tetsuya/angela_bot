@@ -21,12 +21,13 @@ from typing import Sequence
 from packages.protocol.contracts.paths import application_home
 from services.core.chatbot.owner_access import ToolReply, authorized_private_owner
 from services.core.chatbot.public_search_agent import native_supported
+from services.core.chatbot.utils.logger import setup_logger
 from services.core.sandbox_dialogue_bridge import GatewaySandboxBridge, PendingSandboxApproval
 from services.tool_gateway.approval_policy import ApprovalMode, parse_approval_mode
 from services.tool_gateway.codex_sandbox import CodexSandboxConfig, CodexSandboxRunner
 from services.tool_gateway.sandbox_gateway import SandboxGateway
 
-LOG = logging.getLogger(__name__)
+LOG = setup_logger(__name__)
 ENV_SANDBOX_SHELL = "ANGELA_SANDBOX_SHELL"
 _REQ_ID_RE = re.compile(r"^[0-9a-f]{32}\Z")
 

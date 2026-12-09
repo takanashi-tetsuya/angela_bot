@@ -2,9 +2,29 @@
 from __future__ import annotations
 
 import json
+import os
+from time import perf_counter
 
 from services.core.personal_dialogue_turn import DialogueRead, ReadIntent, ReadOutcome, ReadDecision, DialogueAnswer
+from services.core.chatbot.utils.logger import full_llm_logging_enabled, record_llm_transcript, setup_logger
 from .llm.engine import GenerationText
+
+logger = setup_logger(__name__)
+
+
+def _trace_enabled() -> bool:
+    if full_llm_logging_enabled():
+        return True
+    return any(
+        os.getenv(k, "false").strip().casefold() in {"true", "1", "yes", "on"}
+        for k in ("ENABLE_TRACE_LOGGING", "ENABLE_TRACE_CONTENT_LOGGING")
+    )
+
+
+def _trace_content_enabled() -> bool:
+    return full_llm_logging_enabled() or os.getenv("ENABLE_TRACE_CONTENT_LOGGING", "false").strip().casefold() in {
+        "true", "1", "yes", "on",
+    }
 
 
 class LocalDialogueProvider:
@@ -18,9 +38,11 @@ class LocalDialogueProvider:
 
     async def decide(self, offered, *, allow_read):
         config = self.config
+        tool_schemas = [self.schemas[cap] for cap in offered]
+        tool_names = [cap.value for cap in offered]
         payload = {"model": config.model_name, "messages": self.wire,
                    "temperature": config.temperature, "max_tokens": config.max_tokens,
-                   "tools": [self.schemas[cap] for cap in offered], "tool_choice": "auto" if allow_read else "none",
+                   "tools": tool_schemas, "tool_choice": "auto" if allow_read else "none",
                    "parallel_tool_calls": False, "stream": False}
         for field in ("top_p", "top_k", "seed", "presence_penalty", "frequency_penalty", "stop"):
             value = getattr(config, field, None)
@@ -28,19 +50,69 @@ class LocalDialogueProvider:
                 payload[field] = value
         if "qwen4" in config.model_name.casefold():
             payload["chat_template_kwargs"] = {"enable_thinking": False}
-        response = await self.client.post(self.endpoint, json=payload, headers=self.headers)
-        response.raise_for_status()
-        body = response.json()
+        if _trace_enabled():
+            logger.info(
+                "[TRACE] LocalDialogue request model=%s messages=%d tools=%s tool_choice=%s",
+                config.model_name,
+                len(self.wire),
+                tool_names,
+                payload["tool_choice"],
+            )
+            if _trace_content_enabled():
+                logger.info("[TRACE-CONTENT] LocalDialogue messages: %s", self.wire)
+        started = perf_counter()
+        try:
+            response = await self.client.post(self.endpoint, json=payload, headers=self.headers)
+            response.raise_for_status()
+            body = response.json()
+        except Exception as exc:
+            duration_ms = int((perf_counter() - started) * 1000)
+            record_llm_transcript(
+                "local_dialogue_provider",
+                model=config.model_name,
+                endpoint=self.endpoint,
+                messages=list(self.wire),
+                tools=tool_names,
+                request_options={k: v for k, v in payload.items() if k not in {"model", "messages", "tools"}},
+                error=f"{type(exc).__name__}: {exc}",
+                duration_ms=duration_ms,
+            )
+            raise
+        duration_ms = int((perf_counter() - started) * 1000)
         choice = body["choices"][0]
         message = choice["message"]
+        finish_reason = str(choice.get("finish_reason") or "")
+        calls = message.get("tool_calls") if isinstance(message, dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
+        record_llm_transcript(
+            "local_dialogue_provider",
+            model=str(body.get("model") or config.model_name),
+            endpoint=self.endpoint,
+            messages=list(self.wire),
+            tools=tool_names,
+            request_options={k: v for k, v in payload.items() if k not in {"model", "messages", "tools"}},
+            response=content,
+            tool_calls=calls,
+            finish_reason=finish_reason,
+            usage=body.get("usage"),
+            duration_ms=duration_ms,
+        )
+        if _trace_enabled():
+            logger.info(
+                "[TRACE] LocalDialogue response model=%s finish_reason=%s tool_calls=%d duration_ms=%d",
+                body.get("model") or config.model_name,
+                finish_reason,
+                len(calls) if isinstance(calls, list) else 0,
+                duration_ms,
+            )
+            if _trace_content_enabled():
+                logger.info("[TRACE-CONTENT] LocalDialogue response: content=%r tool_calls=%s", content, calls)
         if not isinstance(message, dict) or message.get("refusal") or choice.get("finish_reason") == "content_filter":
             raise ValueError("Model declined native dialogue request")
-        calls = message.get("tool_calls")
         if not calls:
-            content = message.get("content")
             if not isinstance(content, str) or not content.strip():
                 raise ValueError("Missing final chat answer")
-            return DialogueAnswer(GenerationText(content, finish_reason=str(choice.get("finish_reason") or ""),
+            return DialogueAnswer(GenerationText(content, finish_reason=finish_reason,
                                   usage=body.get("usage"), model=body.get("model") or config.model_name))
         if not allow_read:
             raise ValueError("Read budget exhausted")
