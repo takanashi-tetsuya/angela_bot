@@ -123,7 +123,14 @@ async def prepare_writer(host: ConversationCoordinator, turn: RecalledTurn, role
             active_chat_engine = host.voice_chat_engine
             producer_stage = "writer_voice"
     generate = active_chat_engine.generate_response
-    writer_messages = messages
+    # Non-personal and non-local writers retain the prior bounded context.
+    from services.core.chatbot.public_search_agent import native_supported
+    personal_local = (turn.request.character_life
+                      and turn.request.character_life.allows(identity, turn.request.session_key)
+                      and native_supported(active_chat_engine) and native_supported(host.chat_engine)
+                      and not turn.request.voice_turn and not public_group_context
+                      and turn.request.source_text == turn.request.text)
+    writer_messages = messages if personal_local else messages[-20:]
     lookup_wait_started = perf_counter()
     mentioned_evidence = await mentioned_web_lookup if mentioned_web_lookup is not None else None
     lookup_wait_seconds = perf_counter() - lookup_wait_started
@@ -133,7 +140,7 @@ async def prepare_writer(host: ConversationCoordinator, turn: RecalledTurn, role
     elif public_group_context:
         # Supply room-local context only to this answer, never as the user's own memory or history.
         shared = ChatTurn("user", "The following publicly visible excerpts from this group are context only for the latest message.\n" + public_group_context)
-        writer_messages = [*messages[:-1], shared, messages[-1]]
+        writer_messages = [*writer_messages[:-1], shared, writer_messages[-1]]
     if mentioned_evidence is not None:
         # Keep external data out of the trusted persona, history, social
         # planner and memory. The actual user turn remains the final turn.
@@ -219,6 +226,8 @@ async def prepare_writer(host: ConversationCoordinator, turn: RecalledTurn, role
             float(compact_options.get("temperature", temperature_limit)),
         )
         generation_kwargs["request_options"] = compact_options
+    from services.core.chatbot.context_compaction import compact_history
+    await compact_history(host, turn, active_chat_engine, generation_kwargs)
     emit(
         "generation", "選擇回答來源", status="started",
         data={"stage": producer_stage,
@@ -313,7 +322,16 @@ async def generate_reply(host: ConversationCoordinator, turn: RecalledTurn,
                 memory_actions += 1
                 observation, result = await recall_personal(host, turn, query)
                 if result is not None:
-                    turn.memory = merge_observation(turn.memory, result)
+                    from services.core.chatbot.context_compaction import context_budget, context_cost, estimate_tokens
+                    capacity, _ = context_budget()
+                    reserve = int((generation_kwargs.get("request_options") or {}).get("max_tokens") or
+                                  getattr(active_chat_engine.configs[0], "max_tokens", 1024))
+                    if (context_cost(generation_kwargs["system_prompt"], generation_kwargs["messages"])
+                            + estimate_tokens(json.dumps(observation, ensure_ascii=False)) + reserve + 1024 > capacity):
+                        result = None
+                        observation = {"status": "unavailable", "reason": "Context budget exceeded; refine the query."}
+                    else:
+                        turn.memory = merge_observation(turn.memory, result)
                 # Keep observations for local fallback and language retry,
                 # without repeating the tool call or persisting its query.
                 prior = generation_kwargs["messages"]

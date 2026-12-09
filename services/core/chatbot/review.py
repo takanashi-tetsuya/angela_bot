@@ -140,7 +140,7 @@ def ground_draft(host: ConversationCoordinator, turn: RecalledTurn, writer: Writ
 
 async def check_private_memory(host: ConversationCoordinator, turn: RecalledTurn, prompt: str,
                                result: ReviewedReply, generation_metadata: dict[str, Any]) -> None:
-    identity, clean_text, messages = turn.request.identity, turn.request.text, turn.messages
+    identity, clean_text, messages = turn.request.identity, turn.request.text, turn.messages[-20:]
     route, memory = turn.plan.route, turn.memory
     reply = result.text
     guard_attempts: list[dict[str, Any]] = []
@@ -228,7 +228,7 @@ async def check_private_memory(host: ConversationCoordinator, turn: RecalledTurn
 
 async def check_final_answer(host: ConversationCoordinator, turn: RecalledTurn, result: ReviewedReply,
                              generation_metadata: dict[str, Any]) -> None:
-    identity, clean_text, messages = turn.request.identity, turn.request.text, turn.messages
+    identity, clean_text, messages = turn.request.identity, turn.request.text, turn.messages[-20:]
     route, query, memory = turn.plan.route, turn.plan.retrieval_question, turn.memory
     reply = result.text
     emit("route", "最終答案審核", status="started", data={"draft": reply})

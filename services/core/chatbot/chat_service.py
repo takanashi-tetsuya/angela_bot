@@ -79,6 +79,7 @@ class ConversationCoordinator:
         self.social_reasoner = social_reasoner
         self.role_state_store = role_state_store
         self._memory_receipts = {}
+        self._context_summaries = {}
 
     @staticmethod
     def route(text: str) -> MemoryRoute:
@@ -225,4 +226,6 @@ class ConversationCoordinator:
         from services.core.chatbot.memory_receipt import clear_receipt
         if self.sessions._allows(identity, session):
             clear_receipt(self, identity, session)
+            from services.core.chatbot.context_compaction import invalidate
+            invalidate(self, identity, session)
         return self.sessions.clear(session, identity=identity)

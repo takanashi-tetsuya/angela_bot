@@ -94,7 +94,7 @@ curl -fsS http://127.0.0.1:8080/v1/models
 與 `ANGELA_TELEGRAM_MIND_USER_ID`，在 config.toml 啟用 Telegram、
 保留 whitelist_enabled = true 並填入相同數字 ID 的 allowed_users。
 `bot_token_env` 必須是變數名稱 `TELEGRAM_BOT_TOKEN`，不能是實際 Token。
-`WORKING_MEMORY_WINDOW=20` 控制最近訊息數；記憶不需另行配置資料庫。
+`WORKING_MEMORY_WINDOW=512` 控制原始近期訊息上限，`ANGELA_CONTEXT_TOKENS=65536` 和 `ANGELA_COMPACT_AT=0.70` 控制自動上下文壓縮；記憶不需另行配置資料庫。
 
 一般桌寵模式維持 `./start --no-models`。若想常駐，見
 [個人助理 Core](personal-assistant.md) 的 systemd 指令及 `--attach-core`。

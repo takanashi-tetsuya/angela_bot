@@ -38,7 +38,7 @@ async def create_runtime(runtime_type, *, memory_factory: Callable[[Path], Memor
     engine_factory = engine_factory or EngineFactory.create
     batch_exchanges = int(os.getenv("MEMORY_CONVERSATION_BATCH_EXCHANGES", "4"))
     batch_chars = int(os.getenv("MEMORY_CONVERSATION_BATCH_CHARS", "3000"))
-    working_memory_window = int(os.getenv("WORKING_MEMORY_WINDOW", "20"))
+    working_memory_window = int(os.getenv("WORKING_MEMORY_WINDOW", "512"))
     max_concurrency = int(os.getenv("BOT_MAX_CONCURRENCY", "4"))
     event_ttl = float(os.getenv("ADAPTER_EVENT_TTL_SECONDS", "604800"))
     event_lease = float(os.getenv("ADAPTER_EVENT_LEASE_SECONDS", "900"))
