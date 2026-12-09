@@ -63,7 +63,8 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 使用已配置的單一本機 OpenAI-compatible Qwen4 路由時，
 在已驗證的個人桌面或 Telegram 私聊，主回答模型可選擇直接回答，
 也可自行呼叫具名 `search_public_name` 工具。Core 驗證參數、執行唯讀公開查詢，
-將結果以對應的 tool observation 回傳同一模型，讓模型繼續回答。
+將搜尋服務原本的結果以對應的 tool observation 回傳同一模型，讓模型自行判斷相關性，
+不再以逐字名稱匹配過濾搜尋結果。查詢仍限目前對話中可公開的名稱，以避免傳送私密資料。
 每輪最多一次查詢、不會執行任意命令或開啟任意網址，不會把記憶或整段聊天送到搜尋服務。
 模型自己選擇是否查，而不是由前景名稱辨識器自動觸發。
 設計參考 [OpenHands SDK 的 ToolDefinition、Action、Observation、Executor](https://github.com/OpenHands/docs/blob/main/sdk/guides/custom-tools.mdx)

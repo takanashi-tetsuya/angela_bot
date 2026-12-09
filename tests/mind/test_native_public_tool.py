@@ -90,6 +90,19 @@ class NativePublicToolTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(evidence)
         self.search.assert_not_awaited()
 
+    async def test_native_search_returns_provider_title_without_literal_result_matching(self):
+        source = "我現在看的是 昨日の春で 君を待つ"
+        term = "昨日の春で 君を待つ"
+        title = "きのうの春で、君を待つ"
+        rows = [SearchResult(title, "八目迷の小説", "https://example.org/book")]
+        responses = iter([model_response(calls=[tool_call(term)]), model_response("面白そうね。")])
+        with patch("services.core.chatbot.public_search_agent.search_web", new=AsyncMock(return_value=rows)) as search:
+            _, evidence = await generate_with_public_tool(self.engine,
+                messages=[ChatTurn("user", source)], system_prompt="Japanese persona",
+                source_text=source, platform="telegram", transport=httpx.MockTransport(lambda _: next(responses)))
+        search.assert_awaited_once_with(term)
+        self.assertEqual(evidence.results[0].title, title)
+
     async def test_unregistered_or_multiple_tools_cannot_execute(self):
         for calls in [[tool_call("八目迷", name="shell")], [tool_call("八目迷"), tool_call("八目迷")]]:
             with self.assertRaises(ValueError):
