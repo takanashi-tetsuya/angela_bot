@@ -19,7 +19,7 @@ from threading import Lock
 from typing import Sequence
 
 from packages.protocol.contracts.paths import application_home
-from services.core.chatbot.owner_access import authorized_private_owner
+from services.core.chatbot.owner_access import ToolReply, authorized_private_owner
 from services.core.chatbot.public_search_agent import native_supported
 from services.core.sandbox_dialogue_bridge import GatewaySandboxBridge, PendingSandboxApproval
 from services.tool_gateway.approval_policy import ApprovalMode, parse_approval_mode
@@ -74,15 +74,23 @@ def format_approval_preview_block(pending_items: Sequence[PendingSandboxApproval
 def _format_execution_receipt(event: dict[str, object]) -> str:
     payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
     status = str(payload.get("status", "error"))
+    sandbox = payload.get("sandbox") if isinstance(payload.get("sandbox"), dict) else {}
+    argv = sandbox.get("argv")
+    cmd_line = ""
+    if isinstance(argv, list) and argv:
+        cmd_preview = " ".join(shlex.quote(str(a)) for a in argv)
+        cmd_line = f"\nCommand: `{cmd_preview}`"
     if status == "denied":
         reason = str(payload.get("output", "Declined"))
-        return f"Sandbox command denied: {reason}"
+        return f"Sandbox command denied: {reason}{cmd_line}"
     exit_code = payload.get("exit_code")
-    sandbox = payload.get("sandbox") if isinstance(payload.get("sandbox"), dict) else {}
     output = str(payload.get("output", "")).strip()
     if len(output) > 3000:
         output = output[:2980] + "\n...[truncated]"
-    header = f"Sandbox status: {status} (exit_code={exit_code}, network={sandbox.get('network_mode', 'restricted')})"
+    header = (
+        f"Sandbox status: {status} (exit_code={exit_code}, network={sandbox.get('network_mode', 'restricted')})"
+        f"{cmd_line}"
+    )
     if not output:
         return header + "\n(no output)"
     return header + "\n\n" + output
@@ -249,4 +257,4 @@ class SandboxChatFlow:
             LOG.warning("Sandbox approval decision failed: %s", type(exc).__name__)
             return f"Sandbox decision failed: {exc}"
 
-        return _format_execution_receipt(event)
+        return ToolReply(_format_execution_receipt(event), narrated=True)

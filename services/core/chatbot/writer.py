@@ -378,7 +378,7 @@ async def generate_reply(host: ConversationCoordinator, turn: RecalledTurn,
                 except (ValueError, KeyError, IndexError, TypeError, RuntimeError, OSError, TimeoutError, httpx.HTTPError) as exc:
                     # A local server lacking function calling still supports ordinary chat.
                     # Never invent an observation or fall back to pre-classified searches.
-                    logger.warning("Native chat tool unavailable (%s)", type(exc).__name__)
+                    logger.warning("Native chat tool unavailable (%s: %s)", type(exc).__name__, exc)
                     if memory_actions:
                         options.update(messages=generation_kwargs["messages"], system_prompt=generation_kwargs["system_prompt"])
                     return await active_chat_engine.generate_response(**options)

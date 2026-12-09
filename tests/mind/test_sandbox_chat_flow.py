@@ -178,7 +178,9 @@ class TestLiveSandboxChatWiring(unittest.IsolatedAsyncioTestCase):
             )
             exec_reply = await runtime.command_reply(self.owner, f"/sandbox_approve {req_id}", conversation_key=self.session)
             self.assertIsNotNone(exec_reply)
+            self.assertTrue(getattr(exec_reply, "narrated", False))
             self.assertIn("status: ok", exec_reply)
+            self.assertIn("Command:", exec_reply)
             self.assertIn("live-ok", exec_reply)
             self.assertEqual((self.gw.default_writable_root / "hello.txt").read_text(encoding="utf-8"), "live-ok")
 
@@ -248,6 +250,16 @@ class TestLiveSandboxChatWiring(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reply.generation_metadata["native_memory_actions"], 1)
         self.assertEqual(reply.generation_metadata["native_sandbox_actions"], 1)
         self.assertNotIn("【サンドボックス実行の承認待ち】", reply.text)
+
+    def test_system_prompt_describes_sandbox_and_not_removed_diagnostics(self) -> None:
+        from services.core.chatbot.prompts.system_prompt_config import system_prompt_value
+
+        rules = system_prompt_value("chat", "rules")
+        self.assertIn("run_sandbox_command", rules)
+        self.assertIn("/sandbox_approve", rules)
+        self.assertNotIn("GPU memory usage", rules)
+        self.assertNotIn("Registered read-only operations are OS name", rules)
+        self.assertNotIn("cannot run an arbitrary command", rules)
 
 
 if __name__ == "__main__":
