@@ -303,6 +303,12 @@ async def generate_reply(host: ConversationCoordinator, turn: RecalledTurn,
     from services.core.chatbot.native_memory_tool import eligible, recall_personal, merge_observation
     memory_available = eligible(host, turn, writer)
     memory_actions = 0
+    tool_observations = []
+
+    def observe_tool(name, status):
+        if name in {"search_public_name", "recall_personal_memory"} and status in {"ok", "empty", "unavailable", "denied"}:
+            tool_observations.append({"name": name, "status": status})
+
     if turn.request.native_public_tool or memory_available:
         from services.core.chatbot.public_search_agent import (
             generate_with_public_tool, native_supported, PublicToolAnswerUnavailable,
@@ -346,7 +352,7 @@ async def generate_reply(host: ConversationCoordinator, turn: RecalledTurn,
                         active_chat_engine, messages=options["messages"],
                         system_prompt=options["system_prompt"], source_text=turn.request.source_text,
                         platform=identity.platform, request_options=options.get("request_options"),
-                        timeout=options.get("deadline_seconds", 45.0),
+                        timeout=options.get("deadline_seconds", 45.0), on_observation=observe_tool,
                         **({"memory_recall": private_recall, "public_enabled": turn.request.native_public_tool}
                            if memory_available else {}))
                 except PublicToolAnswerUnavailable as exc:
@@ -469,6 +475,7 @@ async def generate_reply(host: ConversationCoordinator, turn: RecalledTurn,
         "producer_stage": producer_stage,
         "social_reasoning": social_metadata,
         "native_memory_actions": memory_actions,
+        "native_tool_observations": tool_observations,
     }
     generation_metadata["attempts"] = writer_attempts or [dict(generation_metadata)]
     if (

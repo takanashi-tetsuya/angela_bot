@@ -8,7 +8,7 @@ import re
 from packages.protocol.contracts.memory import uses_source_ledger
 
 _INSPECTION = re.compile(
-    r"記憶|记忆|記録|記憶の根拠|根拠|依據|依据|採信|採用|哪條|哪条|memory|memories|evidence|source",
+    r"記憶|记忆|記録|記憶の根拠|根拠|依據|依据|採信|採用|哪條|哪条|工具|ツール|tool|memory|memories|evidence|source",
     re.I,
 )
 
@@ -21,6 +21,7 @@ class MemoryReceipt:
     records: tuple[dict, ...]
     prospective: bool
     native_calls: int = 0
+    tool_observations: tuple[tuple[str, str], ...] = ()
 
 
 def _eligible(host, turn):
@@ -81,10 +82,17 @@ def prepare_receipt(host, turn, reply, context):
                     rows.append(row)
     # Bound the latest receipt to a small number of source records. Never cache
     # original user text; resolve it from the authorized ledger when requested.
+    observations = tuple(
+        (row["name"], row["status"])
+        for row in reply.generation_metadata.get("native_tool_observations", ())
+        if isinstance(row, dict)
+        and row.get("name") in ("search_public_name", "recall_personal_memory")
+        and row.get("status") in ("ok", "empty", "unavailable", "denied")
+    )[:2]
     receipt = MemoryReceipt(reply.delivery_id, turn.recorded_at,
         "unavailable" if turn.memory.error else "retrieved" if rows else "no source records",
         tuple(rows[:20]), bool(raw.get("prospective_recall")),
-        reply.generation_metadata.get("native_memory_actions", 0))
+        reply.generation_metadata.get("native_memory_actions", 0), observations)
     return PendingMemoryReceipt(state, revision, receipt)
 
 
@@ -118,14 +126,18 @@ def previous_receipt(host, identity, session, life):
     except (OSError, ValueError, RuntimeError):
         return {"delivery_id": receipt.delivery_id, "recorded_at": receipt.recorded_at,
                 "status": "source verification unavailable", "prospective": receipt.prospective,
-                "records": [], "note": "Source verification failed; do not guess."}
+                "records": [], "tool_observations": [
+                    {"name": name, "status": status} for name, status in receipt.tool_observations],
+                "note": "Source verification failed; do not guess."}
     for row in receipt.records:
         text = texts[row["source_id"]]
         if text is not None:
             rows.append({**row, "source_excerpt": text[:180]})
     return {"delivery_id": receipt.delivery_id, "recorded_at": receipt.recorded_at,
             "status": receipt.status, "prospective": receipt.prospective, "native_calls": receipt.native_calls,
-            "records": rows, "note": "Retrieved source records, not proof of causal model use. "
+            "records": rows, "tool_observations": [
+                {"name": name, "status": status} for name, status in receipt.tool_observations],
+            "note": "Retrieved source records, not proof of causal model use. Tool observations record outcomes, not proof of external claims. "
             "A ledger-effective revision is not proof of the LLM's decision. Missing or forgotten sources are omitted."}
 
 
@@ -143,6 +155,8 @@ def render_receipt(receipt):
     lines = [heading, f"時刻：{receipt['recorded_at'] or '不明'}",
              f"状態：{receipt['status']}", f"追加検索：{'あり' if receipt['prospective'] else 'なし'}",
              f"記憶ツール呼び出し：{receipt.get('native_calls', 0)}"]
+    for observation in receipt.get("tool_observations", ()):
+        lines.append(f"Tool: {observation['name']} · {observation['status']}")
     for row in receipt["records"]:
         line = f"{row['source_id']} | {row.get('recorded_at', '時刻不明')} | {row['source_excerpt']}"
         if "effective_at_cutoff" in row:

@@ -21,11 +21,11 @@ def test_canon_install_and_sources(tmp_path):
     assert len(set(paths)) == 1
     with MemoryStore(paths[0]) as store:
         assert len(store.episodes()) == 6
-        assert len(store.index_nodes()) == len(store.hardlinks()) == 21
+        assert len(store.index_nodes()) == len(store.hardlinks()) == 22
         assert len(store.concepts()) == len(store.exploration_edges()) == 4
         assert len(store.associations()) == 11
         assert all(ep.source.startswith("https://") and ep.source_text for ep in store.episodes())
-        assert "丁戈" in store.get_episode("angela2014:partnership").summary
+        assert "ディンゴ" in store.get_episode("angela2014:partnership").summary
 
 
 def test_desktop_turn_scopes_its_persona():
@@ -47,8 +47,8 @@ def test_desktop_turn_scopes_its_persona():
         finally:
             await desktop.close()
         names, prompt, session = observed[0]
-        assert "アンジェラ・バルザック" in names and "Japanese" in prompt and "阿洛娜" not in prompt
-        assert "DEVA" not in prompt and "丁戈" not in prompt
+        assert "アンジェラ・バルザック" in names and "日本語" in prompt and "阿洛娜" not in prompt
+        assert "ディーヴァ" in prompt and "丁戈" not in prompt
         assert session == "desktop:local:session:default"
         assert get_persona_names() == previous
     asyncio.run(exercise())

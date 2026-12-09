@@ -35,6 +35,10 @@ The verified owner's existing admitted turn now records the actual recall, write
 
 The already-authorized private Telegram memory and agenda commands now go through the same admission, session lock and delivery outbox as desktop commands. A clear on Telegram waits for an in-flight desktop answer before clearing shared working context, and a raw command acknowledgement does not become a new conversation exchange. Group, enrollment, transport-specific check-in and mind commands retain their existing routes; no permissions change. An offline test exercises the actual desktop adapter and Telegram command handler with one Core, mocked local model and transport, real SQLite and the existing memory backend.
 
+## Native tool outcome receipt checkpoint
+
+The existing native local chat loop records each bounded memory/public-read observation's registered name and actual status. No arguments, raw responses, tool-call IDs, credentials or private text are retained in this metadata. The most recent delivered personal answer's RAM-only receipt exposes those outcomes to both authenticated surfaces and to a later model request about tool history. Failed/unacknowledged answers, withdrawn working context and process restarts do not leave a visible receipt. The executor and its previous bounds are unchanged.
+
 ## Testing / remaining migration
 
 Run `python -m unittest tests.mind.test_personal_agenda tests.mind.test_task_facade tests.mind.test_followup_agenda tests.mind.test_personal_core tests.mind.test_durable_working_context`.

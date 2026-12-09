@@ -34,6 +34,7 @@ class NativePublicToolTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.engine = SimpleNamespace(configs=[config()])
         self.user = "我最近在讀八目迷的小說"
+        self.observations = []
         self.search = AsyncMock(return_value=[SearchResult(
             "八目迷", "八目迷は日本の小説家。", "https://ja.wikipedia.org/wiki/Test")])
 
@@ -42,7 +43,8 @@ class NativePublicToolTests(unittest.IsolatedAsyncioTestCase):
         return await generate_with_public_tool(self.engine,
             messages=[ChatTurn("user", "private earlier history"), ChatTurn("user", source)],
             system_prompt="Japanese persona", source_text=source, platform="telegram",
-            search=self.search, transport=httpx.MockTransport(handler))
+            search=self.search, transport=httpx.MockTransport(handler),
+            on_observation=lambda name, status: self.observations.append((name, status)))
 
     async def test_native_action_observation_and_final_answer(self):
         seen = []
@@ -66,11 +68,13 @@ class NativePublicToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(evidence.query, "八目迷")
         self.assertIn("小説家", answer)
         self.assertEqual(len(seen), 2)
+        self.assertEqual(self.observations, [("search_public_name", "ok")])
 
     async def test_model_can_choose_direct_reply_without_search(self):
         answer, evidence = await self.run_model(lambda _: model_response("どんな小説なの？"))
         self.assertEqual(answer, "どんな小説なの？")
         self.assertIsNone(evidence)
+        self.assertEqual(self.observations, [])
         self.search.assert_not_awaited()
 
     async def test_private_term_or_generated_query_rejected(self):

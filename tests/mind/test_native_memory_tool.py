@@ -23,6 +23,7 @@ class NativeMemoryToolTests(unittest.IsolatedAsyncioTestCase):
     async def test_model_can_reformulate_query_in_two_rounds(self):
         memory = AsyncMock(side_effect=[{"status":"empty"},{"status":"ok","evidence":"prior source"}])
         seen = []
+        observations = []
         def handler(req):
             packet = json.loads(req.content)
             seen.append(packet)
@@ -40,7 +41,9 @@ class NativeMemoryToolTests(unittest.IsolatedAsyncioTestCase):
         answer, web = await generate_with_public_tool(NS(configs=[config()]),
                 messages=[ChatTurn("user","何をした？")],system_prompt="persona",
                 source_text="何をした？",platform="telegram",memory_recall=memory,
-                transport=httpx.MockTransport(handler))
+                transport=httpx.MockTransport(handler),
+                on_observation=lambda name, status: observations.append((name, status)))
+        self.assertEqual(observations, [("recall_personal_memory", "empty"), ("recall_personal_memory", "ok")])
         self.assertEqual(answer,"思い出したわ。")
         self.assertIsNone(web)
         self.assertEqual([x.args[0] for x in memory.await_args_list],["first query","second query"])
@@ -69,12 +72,15 @@ class NativeMemoryToolTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(opts["public_enabled"])
             result=await opts["memory_recall"]("自分で決めた検索")
             self.assertEqual(result["status"],"ok")
+            opts["on_observation"]("recall_personal_memory", result["status"])
             return GenerationText("展示を見に行ったんだね。",finish_reason="stop"),None
         with patch("services.core.chatbot.public_search_agent.generate_with_public_tool",side_effect=fake_native):
             reply=await host.handle(identity=PlatformIdentity("desktop","local"),
                 conversation_key="desktop:local:session:default",text="何のため？",
                 character_life=life,defer_commit=True,turn_needs=TurnNeeds(memory_scope="none",social_plan=False))
         self.assertEqual(reply.generation_metadata["native_memory_actions"],1)
+        self.assertEqual(reply.generation_metadata["native_tool_observations"],
+                         [{"name":"recall_personal_memory","status":"ok"}])
         self.assertEqual(reply.memory.raw_result["events"][0]["id"],"source")
         memory.recall.assert_awaited_once()
         self.assertEqual(memory.recall.call_args.kwargs["knowledge_bases"],())

@@ -122,7 +122,7 @@ def _generation(body, choice, message, model):
 
 async def generate_with_public_tool(engine, *, messages, system_prompt, source_text, platform,
                                     request_options=None, search=None, transport=None, timeout=45.0,
-                                    memory_recall=None, public_enabled=True):
+                                    memory_recall=None, public_enabled=True, on_observation=None):
     """Return (answer, evidence), pairing a native action and its tool observation.
     Public lookup retains its existing restrictions; private queries use an owner-bound callback.
     """
@@ -213,6 +213,10 @@ async def generate_with_public_tool(engine, *, messages, system_prompt, source_t
                                 observation = {"status": "unavailable", "reason": "No relevant public evidence was obtained."}
                         LOG.info("Public tool action: %s", observation["status"])
                         payload["tool_choice"] = "none"
+                    # This receipt contains no model-generated arguments, IDs,
+                    # excerpts, or secrets. It records only an observed outcome.
+                    if on_observation is not None:
+                        on_observation(name, observation["status"])
                     wire.append({"role": "assistant", "content": message.get("content") or "",
                                  "tool_calls": [{"id": call_id, "type": "function",
                                                  "function": {"name": name, "arguments": raw if isinstance(raw, str) and len(raw) <= 2048 else "{}"}}]})

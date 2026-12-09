@@ -94,7 +94,7 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 
 常駐 Core 可以在關掉桌寵後繼續運行，重新開啟桌寵時連回同一 Core，
 而不是建立第二個角色。配置、設定 systemd、重新連線、停止服務及測試見
-[個人助理 Core 完整教程](docs/personal-assistant.md)。本分支遷移進度及離線驗收界線見 [Agent Core 遷移紀錄](docs/personal-agent-migration-v1.md)。
+[個人助理 Core 完整教程](docs/personal-assistant.md)。本分支遷移進度及離線驗收界線見 [Agent Core 遷移紀錄](docs/personal-agent-migration-v1.md)及[第一版隔離驗收教程](docs/agent-core-acceptance-v1.md)。
 線上日曆／郵件帳號同步及自動驗證開放式文字研究仍未實作。
 
 桌面角色在 Core 啟動後即可自行留下疑問、回訪先前的念頭，並依據收到的回覆修正下一步。在聊天框問「你在想什麼？」可聽她用日語回答。從「工具 → 共享展牆」能看到她與你對同一份作品的編輯歷史，也可以問「你為什麼這樣排？」。[角色 Core 的設計、驗收與回退](docs/character-core.md)

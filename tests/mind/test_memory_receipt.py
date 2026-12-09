@@ -26,7 +26,9 @@ class MemoryReceiptTests(unittest.TestCase):
                        memory=RetrievedMemory("example", {"events":[{"id":"old"}],
                            "history":[{"source_id":"old","kind":"preference","effective_at_cutoff":False},
                                       {"source_id":"new","kind":"retract","effective_at_cutoff":False}]}))
-        self.reply = NS(delivery_id="test", generation_metadata={"producer_stage":"writer_main"})
+        self.reply = NS(delivery_id="test", generation_metadata={"producer_stage":"writer_main",
+            "native_tool_observations":[{"name":"recall_personal_memory","status":"empty","query":"do not expose"},
+                                        {"name":"recall_personal_memory","status":"ok"}]})
 
     def test_receipt_reports_real_sources_not_causal_use(self):
         remember_delivery(self.host, self.turn, self.reply)
@@ -35,6 +37,12 @@ class MemoryReceiptTests(unittest.TestCase):
         self.assertIn("not proof", receipt["note"])
         self.assertIn("不再喜歡茶", render_receipt(receipt))
         self.assertIn("old", inspection_context(self.host, self.turn))
+        self.assertEqual(receipt["tool_observations"],
+            [{"name":"recall_personal_memory","status":"empty"}, {"name":"recall_personal_memory","status":"ok"}])
+        self.assertNotIn("do not expose", str(receipt))
+        self.assertIn("recall_personal_memory", render_receipt(receipt))
+        self.turn.request.source_text = "剛才使用了什麼工具？"
+        self.assertIn("recall_personal_memory", inspection_context(self.host, self.turn))
 
     def test_shared_owner_not_other_account_or_group(self):
         remember_delivery(self.host, self.turn, self.reply)
@@ -108,7 +116,8 @@ class OutboxMemoryReceiptTests(unittest.IsolatedAsyncioTestCase):
             try:
                 box = DeliveryOutbox(ledger, host, None, memory, character_life=life)
                 def prepare():
-                    reply = ChatReply("answer", route, retrieved, generation_metadata={"producer_stage":"writer_main"},
+                    reply = ChatReply("answer", route, retrieved, generation_metadata={"producer_stage":"writer_main",
+                                        "native_tool_observations":[{"name":"search_public_name","status":"ok"}]},
                                       memory_recorded_at=turn.recorded_at)
                     reply.pending_memory_receipt = prepare_receipt(host, turn, reply, receipt_context(host, req))
                     payload = DeliveryLedger.payload(identity, session, "question", reply.text, commit=True)
@@ -124,6 +133,8 @@ class OutboxMemoryReceiptTests(unittest.IsolatedAsyncioTestCase):
                 receipt = previous_receipt(host, identity, session, life)
                 self.assertEqual(receipt["delivery_id"], confirmed["id"])
                 self.assertEqual(receipt["records"][0]["source_excerpt"], "retrieved prior source")
+                self.assertEqual(receipt["tool_observations"], [{"name":"search_public_name","status":"ok"}])
+                self.assertNotIn("search_public_name", ledger.get(confirmed["id"])["payload"])
                 self.assertNotIn("prior", ledger.get(confirmed["id"])["payload"])
                 stale = prepare()
                 async def clear_during_send(_):
