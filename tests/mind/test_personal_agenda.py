@@ -1,0 +1,83 @@
+"""Existing task and thought state projects into one owner-facing agenda."""
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+from packages.protocol.contracts.identity import PlatformIdentity
+from packages.protocol.contracts.personal_owner import PersonalOwner, DESKTOP_SESSION
+from services.core.foreground_admission import foreground_admission
+from services.mind.model import NoteDraft, ThoughtDraft
+from services.mind.personal_agenda import local_entries
+from services.mind.scheduled_work import ScheduledWork
+from services.mind.store import MindStore
+from services.mind.task_facade import authorized_dispatch
+
+
+class AgendaTests(unittest.IsolatedAsyncioTestCase):
+    async def test_same_owner_views_and_dismiss_without_completion_claim(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, now = Path(tmp), 1000.
+            work = ScheduledWork(root / "scheduled.sqlite", clock=lambda: now)
+            store = MindStore(root / "mind.sqlite", clock=lambda: now)
+            ident = work.add("Study algebra", 300)
+            source = store.append_event("desktop.dialogue", "test:1", "dialogue.delivered",
+                                        "A private conversation.", audience="local")
+            self.assertTrue(store.commit(store.snapshot(), ThoughtDraft(
+                note=NoteDraft(text="Private question", kind="question", links=[source]), revisit_after=60)))
+            note = store.snapshot().focus
+            agenda = local_entries(work, store, include_local_notes=True)
+            self.assertEqual([(row.origin, row.id) for row in agenda],
+                             [("owner", "local:" + ident), ("self", "thought:" + note)])
+            owner = PersonalOwner("42")
+            runtime = SimpleNamespace(work=work, store=store, active=True, wake=Mock(), clock=lambda: now)
+            life = SimpleNamespace(runtime=runtime, allows=owner.allows)
+            ipc = AsyncMock(return_value=[])
+            local = await authorized_dispatch(life, PlatformIdentity("desktop","local"), DESKTOP_SESSION, "/goals list", call=ipc)
+            remote = await authorized_dispatch(life, PlatformIdentity("telegram","42"), owner.telegram_session, "/goals list", call=ipc)
+            self.assertIn("Private question", local)
+            self.assertNotIn("Private question", remote)
+            self.assertIn("[Private reflection]", remote)
+            self.assertIn("thought:" + note, remote)
+            bad = await authorized_dispatch(life, PlatformIdentity("telegram","43"), "telegram:43:root:43", "/goals cancel thought:" + note, call=ipc)
+            self.assertIn("管理できない", bad)
+            before = store.snapshot()
+            result = await authorized_dispatch(life, PlatformIdentity("telegram","42"), owner.telegram_session,
+                                                "/goals cancel thought:" + note, call=ipc)
+            self.assertIn("source note remains", result)
+            self.assertFalse(store.commit(before, ThoughtDraft()))
+            self.assertEqual(store.open_followup_records(), ())
+            self.assertEqual(len(MindStore(root / "mind.sqlite").open_followup_records()), 0)
+            self.assertTrue(any(n.id == note for n in store.snapshot().notes))
+            self.assertEqual(work.list()[0]["status"], "active")
+
+    def test_foreground_lifecycle_is_owner_only_and_released_on_error(self):
+        owner = PersonalOwner("42")
+        runtime = SimpleNamespace(enter_foreground=Mock(), leave_foreground=Mock())
+        life = SimpleNamespace(runtime=runtime, allows=owner.allows)
+        with self.assertRaises(RuntimeError):
+            with foreground_admission(life, PlatformIdentity("desktop","local"), DESKTOP_SESSION):
+                runtime.enter_foreground.assert_called_once()
+                raise RuntimeError("cancelled")
+        runtime.leave_foreground.assert_called_once_with(runtime.enter_foreground.call_args.args[0])
+        with foreground_admission(life, PlatformIdentity("telegram","43"), "telegram:43:root:43"):
+            pass
+        self.assertEqual(runtime.enter_foreground.call_count, 1)
+
+    def test_bound_session_is_private_even_without_persistence(self):
+        from services.core.chatbot.conversation import ConversationSessionBuffer
+        owner = PersonalOwner("42")
+        sessions = ConversationSessionBuffer(personal_owner=owner)
+        local = PlatformIdentity("desktop", "local")
+        other = PlatformIdentity("telegram", "43")
+        sessions.add_delivered_exchange(local, DESKTOP_SESSION, "Question", "Reply",
+                                        user_id="source", reply_id="reply")
+        self.assertEqual(len(sessions.get_for(local, DESKTOP_SESSION)), 2)
+        self.assertEqual(sessions.get_for(other, owner.telegram_session), [])
+        with self.assertRaises(PermissionError):
+            sessions.add_delivered_exchange(other, owner.telegram_session, "Other", "Other",
+                                            user_id="wrong", reply_id="wrong-reply")
+        sessions.forget_exchange(owner.telegram_session, "source", identity=other)
+        self.assertEqual(len(sessions.get_for(local, DESKTOP_SESSION)), 2)
+        self.assertEqual(sessions.clear(owner.telegram_session, identity=other), 0)

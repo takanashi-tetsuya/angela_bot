@@ -462,6 +462,29 @@ class MindStore:
                                 events=sorted(events.values(), key=lambda e: e.seq),
                                 notes=sorted(notes.values(), key=lambda n: n.at, reverse=True))
 
+    def open_followup_records(self, limit=20):
+        """Read only currently valid, unresolved questions/commitments."""
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("Invalid agenda limit")
+        with self._transaction(write=False) as db:
+            rows = db.execute("""SELECT * FROM notes WHERE owner=? AND valid=1 AND revisited=0
+              AND kind IN ('question','commitment') ORDER BY revisit_at,seq LIMIT ?""",
+              (self.owner, limit)).fetchall()
+            return tuple(self._note_record(db, row) for row in rows)
+
+    def dismiss_followup(self, note_id):
+        """Close a review, not a task-completion claim; retain the source note."""
+        _key(note_id)
+        with self._transaction() as db:
+            changed = db.execute("""UPDATE notes SET revisited=1
+              WHERE owner=? AND id=? AND valid=1 AND revisited=0
+              AND kind IN ('question','commitment')""", (self.owner, note_id)).rowcount
+            if changed:
+                # Invalidates an in-flight reflection based on the previous state.
+                db.execute("""UPDATE mind_state SET version=version+1
+                    WHERE owner=?""", (self.owner,))
+            return bool(changed)
+
     def current_version(self):
         with self._transaction(write=False) as db:
             return db.execute("SELECT version FROM mind_state WHERE owner=?", (self.owner,)).fetchone()[0]

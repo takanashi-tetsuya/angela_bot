@@ -343,7 +343,9 @@ class AdapterRuntime:
             self.delivery_ledger = None
         claims = event_claims or []
         key = conversation_key or identity.key
+        from services.core.foreground_admission import foreground_admission
         async with AsyncExitStack() as locks:
+            locks.enter_context(foreground_admission(getattr(self, "character_life", None), identity, key))
             role_lock = self._role_state_lock(identity.key)
             if role_lock is not None:
                 await locks.enter_async_context(role_lock)

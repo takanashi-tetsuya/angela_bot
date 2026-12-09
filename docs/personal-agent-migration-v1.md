@@ -1,0 +1,17 @@
+# Personal Agent Core migration (v1.1)
+
+The accepted direction is a self-contained Python Core, using the public DeepSeek Harness and OpenHands architectures as references, not runtime dependencies. See [the previous architecture decision](personal-agent-architecture.md).
+
+## First integration checkpoint
+
+- The existing authenticated Core admits foreground turns through one lease, independent of transport; during migration old adapter leases are retained. Background work cannot resume until all leases are released.
+- Owner binding continues to protect the canonical conversation even when the recent-context disk store is disabled.
+- Existing scheduled text work and existing character-authored open questions/commitments are projected into one typed agenda. The stores remain authoritative; no duplicate task rows or new execution grants. Reflection review closure is not a verified task completion.
+- `/goals list` reads both sources; `/goals cancel thought:note-...` closes an existing reflection review without erasing its source. Existing owner task operations stay unchanged. Remote text does not expose local-only notes.
+- Existing self-authored reflections already persist and can be reconsidered by the character's enabled idle thought loop. This checkpoint does not create an additional autonomous execution system.
+
+## Testing / remaining migration
+
+Run `python -m unittest tests.mind.test_personal_agenda tests.mind.test_task_facade tests.mind.test_followup_agenda tests.mind.test_personal_core tests.mind.test_durable_working_context`.
+
+Cloud unit tests do not substitute for real Qwen4, Telegram, Godot, audio or GPU testing. The refactor branch is not production-ready. Remaining work: unify the actual lifecycle of dialogue, memory, and background state, test all existing entry points with the installed dependencies, verify real 64K context, and compare the existing and new branch on the operator's 3090. No migration clears or copies the original memory files. Do not merge until data and behavior parity is verified.

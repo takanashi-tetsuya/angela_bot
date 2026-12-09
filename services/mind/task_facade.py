@@ -13,7 +13,10 @@ import sqlite3
 from uuid import uuid4
 from weakref import WeakKeyDictionary
 
+from .personal_agenda import local_entries, legacy_entries
+
 _GOAL_ID = re.compile(r"(local|task):([0-9a-f]{32})\Z")
+_THOUGHT_ID = re.compile(r"thought:(note-[0-9a-f]{32})\Z")
 _PROPOSAL_ID = re.compile(r"[0-9a-f]{32}\Z")
 _TTL = 300
 _MAX_PENDING = 8
@@ -24,7 +27,7 @@ _HELP = (
     "/goals list · /goals show <local:ID|task:ID>\n"
     "/goals propose <分> <研究・計画の目標>\n"
     "/goals confirm <確認ID> · /goals decline <確認ID>\n"
-    "/goals pause|resume|cancel <local:ID>\n"
+    "/goals pause|resume|cancel <local:ID> · /goals cancel <thought:ID>\n"
     "既存の開発タスクの操作・承認は従来の /task を使ってね。"
 )
 
@@ -140,23 +143,24 @@ async def _ipc_read(operation, call, **fields):
         return await call(operation, **fields)
 
 
-async def _list(runtime, call):
-    local = runtime.work.list()[:10]
-    lines = ["文章作業（Core、先頭10件）"] + [
-        f"local:{r['id']} · {_short(r['status'], 30)} · {r['runs']}回 · {_short(r['goal'], 80)}"
-        for r in local
-    ]
-    if not local:
-        lines.append("なし")
-    lines.append("既存の開発・監視タスク（別サービス、先頭10件）")
+async def _list(runtime, call, *, include_local_notes=False):
+    entries = local_entries(runtime.work, getattr(runtime, "store", None),
+                            include_local_notes=include_local_notes)
+    lines = ["Personal agenda (owner and self-originated items)"]
+    for entry in entries[:30]:
+        count = f" · {entry.runs} runs" if entry.runs is not None else ""
+        lines.append(f"{entry.id} · {entry.origin} · {entry.state}{count} · {entry.summary}")
+    if not entries:
+        lines.append("No personal items.")
+    lines.append("Existing development tasks (separate service)")
     try:
         tasks = await _ipc_read("list", call, limit=10)
     except (ImportError, OSError, ValueError, TimeoutError):
         lines.append("サービスに接続できなかったわ。")
     else:
-        lines.extend(f"task:{r['id']} · {_short(r['state'], 30)} · {_short(r['goal'], 80)}" for r in tasks[:10])
+        lines.extend(f"{entry.id} · {entry.state} · {entry.summary}" for entry in legacy_entries(tasks))
         if not tasks:
-            lines.append("なし")
+            lines.append("No development tasks.")
     return "\n".join(lines)
 
 
@@ -197,13 +201,20 @@ async def authorized_dispatch(life, identity, session, text, *, call=None) -> st
     verb = words[1].casefold()
     value = words[2] if len(words) == 3 else ""
     if verb == "list" and not value:
-        return await _list(runtime, call)
+        return await _list(runtime, call, include_local_notes=identity.key == "desktop:local")
     if verb == "propose":
         parts = value.split(maxsplit=1)
         if len(parts) == 2 and re.fullmatch(r"[0-9]{1,5}", parts[0]):
             return _propose(runtime, parts[1], int(parts[0]))
     if verb in {"confirm", "decline"}:
         return _decide(runtime, verb, value)
+    thought = _THOUGHT_ID.fullmatch(value)
+    if thought and verb == "cancel":
+        store = getattr(runtime, "store", None)
+        if store is not None and store.dismiss_followup(thought.group(1)):
+            runtime.wake()
+            return "Reflection review closed. The source note remains."
+        return "Open reflection not found."
     match = _GOAL_ID.fullmatch(value)
     if match:
         kind, key = match.groups()

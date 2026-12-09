@@ -53,6 +53,10 @@ class ConversationSessionBuffer:
         key = str(key)
         return self.personal_owner.session_key(key) if self.personal_owner else key
 
+    def _bound_personal_scope(self, key):
+        # Ownership must not depend on whether persistence is enabled.
+        return bool(self.personal_owner and self.scope_key(key) == self.personal_owner.telegram_session)
+
     def _durable_scope(self, key):
         if self.recent_store is None:
             return None
@@ -78,6 +82,8 @@ class ConversationSessionBuffer:
                                user_id, reply_id, source_user_text=None, delivered_at=None):
         """Keep the pair in RAM after transport acknowledgement."""
         scope = self._durable_scope(session)
+        if self._bound_personal_scope(session) and not self._allows(identity, session):
+            raise PermissionError("Conversation does not belong to the verified owner")
         if scope is not None:
             if not self._allows(identity, session):
                 raise PermissionError("Conversation does not belong to the verified owner")
@@ -90,7 +96,7 @@ class ConversationSessionBuffer:
 
     def get_for(self, identity, session):
         """Bind model-facing reads to the actual authenticated identity."""
-        if self._durable_scope(session) is not None and not self._allows(identity, session):
+        if (self._bound_personal_scope(session) or self._durable_scope(session) is not None) and not self._allows(identity, session):
             return []
         return self.get(session)
 
@@ -140,6 +146,8 @@ class ConversationSessionBuffer:
         return restored[-self.max_messages:]
 
     def forget_exchange(self, session_key: str, user_source: str, *, identity=None) -> None:
+        if self._bound_personal_scope(session_key) and (identity is None or not self._allows(identity, session_key)):
+            return
         if scope := self._durable_scope(session_key):
             if identity is None or not self._allows(identity, session_key):
                 return
@@ -154,7 +162,7 @@ class ConversationSessionBuffer:
 
     def clear(self, identity_key: str, *, identity=None) -> int:
         scope = self._durable_scope(identity_key)
-        if scope is not None and (identity is None or not self._allows(identity, identity_key)):
+        if (scope is not None or (self._bound_personal_scope(identity_key) and identity is not None)) and (identity is None or not self._allows(identity, identity_key)):
             return 0
         key = self.scope_key(identity_key)
         count = len(self.get(key))
