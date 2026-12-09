@@ -13,7 +13,6 @@ from services.core.chatbot.answer_consolidator import (ConsolidationDecision, de
 from services.core.chatbot.final_answer_gate import FinalGateResult, SAFE_REPLY
 from services.core.chatbot.memory_guard import GuardResult
 from services.core.chatbot.persona import get_reply_language
-from services.core.chatbot.reply_language import looks_like_japanese
 from services.core.chatbot.prompts import knowledge_consolidation_query
 from services.core.chatbot.reply_notices import PRIVATE_GUARD_FAILURE
 from services.core.chatbot.trace.live import emit
@@ -356,10 +355,6 @@ async def review_reply(host: ConversationCoordinator, turn: RecalledTurn, writer
         await check_private_memory(host, turn, writer.options["system_prompt"], result, generation_metadata)
     if host.final_answer_gate is not None:
         await check_final_answer(host, turn, result, generation_metadata)
-    if get_reply_language() == "ja" and not looks_like_japanese(result.text):
-        # Another reviewer can replace a Japanese draft. Never translate an
-        # approved string or persist the wrong reply against its approval hash.
-        raise ValueError("Reviewed reply did not meet the persona's Japanese language contract")
     approval_block = generation_metadata.get("sandbox_approval_block")
     if isinstance(approval_block, str) and approval_block.strip():
         result.text = result.text.rstrip() + "\n\n" + approval_block.strip()

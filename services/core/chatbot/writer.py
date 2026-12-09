@@ -11,7 +11,7 @@ from time import perf_counter
 from services.core.chatbot import evidence
 from services.core.chatbot.environment_status import clock_prompt
 from services.core.chatbot.persona import get_reply_language
-from services.core.chatbot.reply_language import JAPANESE_INSTRUCTION, looks_like_japanese
+from services.core.chatbot.reply_language import JAPANESE_INSTRUCTION
 from services.core.chatbot.call_options import accepts_keyword
 from services.core.chatbot.conversation import ChatTurn
 from services.core.chatbot.final_answer_gate import GENERATION_FAILURE_REPLY
@@ -470,24 +470,6 @@ async def generate_reply(host: ConversationCoordinator, turn: RecalledTurn,
                     producer_stage = "writer_prospective_recall"
             except Exception as exc:
                 logger.warning("Prospective rewrite unavailable (%s)", type(exc).__name__)
-    if (get_reply_language() == "ja" and producer_stage.startswith("writer")
-            and getattr(raw_reply, "finish_reason", "stop") == "stop"
-            and not looks_like_japanese(str(raw_reply))):
-        # Regenerate the original answer with the successful writer. Only the
-        # chosen draft proceeds to evidence review, delivery and memory.
-        retry_engine = host.chat_engine if producer_stage == "writer_main_fallback" else active_chat_engine
-        retry_options = dict(generation_kwargs)
-        retry_options["system_prompt"] += "\nThe previous answer did not follow the required language. Regenerate the answer entirely in natural Japanese."
-        try:
-            raw_reply = await generate_attempt(retry_engine.generate_response, retry_options,
-                                               writer_attempts, "writer_language_retry")
-        except Exception:
-            raw_reply = ""
-        if looks_like_japanese(str(raw_reply)):
-            producer_stage = "writer_language_retry"
-        else:
-            raw_reply = host._persona_fallback_reply(GENERATION_FAILURE_REPLY)
-            producer_stage = "reply_language_fallback"
     generation_metadata = {
         "model": str(getattr(raw_reply, "model", "") or ""),
         "finish_reason": str(getattr(raw_reply, "finish_reason", "") or ""),
