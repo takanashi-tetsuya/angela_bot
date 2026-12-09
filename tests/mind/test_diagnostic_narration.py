@@ -26,6 +26,7 @@ class DiagnosticNarrationTests(unittest.TestCase):
             reply = asyncio.run(diagnostics.diagnostic_reply(self.identity, self.request, self.key))
             self.assertIn("かなり使われているわね。", reply)
             self.assertIn(self.result.evidence, reply)
+            self.assertTrue(reply.narrated)
             execute.assert_called_once_with("gpu_usage")
             select.assert_not_awaited()
             narrate.assert_awaited_once_with(self.request, "gpu_usage", self.result.evidence)
@@ -76,7 +77,7 @@ class DiagnosticNarrationTests(unittest.TestCase):
         with patch.object(diagnostics, "_narrate", new=AsyncMock()) as narrate, \
                 patch.object(diagnostics, "_execute", return_value=diagnostics.DiagnosticResult(False, "診断失敗")) as execute:
             with patch.dict(os.environ, {}, clear=True):
-                self.assertIn("許可されていない", asyncio.run(diagnostics.diagnostic_reply(self.identity, self.request, self.key)))
+                self.assertIn("not authorized", asyncio.run(diagnostics.diagnostic_reply(self.identity, self.request, self.key)))
                 execute.assert_not_called()
             with patch.dict(os.environ, {"ANGELA_HOST_DIAGNOSTICS": "1"}, clear=True):
                 self.assertEqual(asyncio.run(diagnostics.diagnostic_reply(self.identity, self.request, self.key)), "診断失敗")

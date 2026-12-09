@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import asyncio
-import csv
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import json
 import logging
 import os
@@ -39,7 +39,7 @@ _REQUESTS = {
 }
 _PATTERNS = {key: re.compile(pattern, re.I) for key, pattern in _REQUESTS.items()}
 _CAPABILITY = re.compile(r"(?:你|妳)(?:現在|现在|目前)?(?:能不能|可不可以|能夠|能够|可以|能|會|会)(?:在我(?:的)?電腦上|在我(?:的)?电脑上)?(?:執行|执行|運行|运行)(?:命令|指令)(?:嗎|吗|呢)?|can you (?:run|execute) commands|コマンドを実行できる(?:の)?", re.I)
-_USAGE = "私が確認できるのは、OS、UTC時刻、CPU負荷、メモリ、ディスク容量、GPUの使用状況よ。たとえば「今のGPUメモリの使用量を確認して」と普通に頼んでね。任意のシェルコマンドやシステムの変更はできないわ。"
+_USAGE = "Available read-only diagnostics: os, time, cpu, ram, disk, gpu. Specify a diagnostic; arbitrary commands and system changes are unavailable."
 
 
 def _authorized(identity, conversation_key):
@@ -138,6 +138,14 @@ class DiagnosticResult:
     evidence: str
 
 
+class ToolReply(str):
+    """A successful model narration, distinguishable from a raw tool response."""
+    def __new__(cls, text, *, narrated=False):
+        value = super().__new__(cls, text)
+        value.narrated = narrated
+        return value
+
+
 class DiagnosticNarration(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reply: str = Field(min_length=1, max_length=240)
@@ -174,39 +182,13 @@ def _execute(tool):
     if (event.get("type") != "tool.result" or payload.get("name") != tool
             or payload.get("level") != "L0" or payload.get("status") != "ok"
             or payload.get("exit_code") != 0):
-        return DiagnosticResult(False, "診断を実行できなかったわ。ローカルの診断サービスとシステムドライバーの状態を確認してね。")
+        return DiagnosticResult(False, "Diagnostic failed. Check the local diagnostic service and system driver.")
     return DiagnosticResult(True, _format_result(tool, str(payload.get("output", ""))[:3000]))
 
 
 def _format_result(tool, output):
-    # Preserve literal technical data independent of any model narration.
-    lines = output.splitlines()
-    try:
-        if tool == "gpu_usage":
-            rows = list(csv.reader(lines, skipinitialspace=True))
-            if len(rows) >= 2 and all(len(row) == 5 for row in rows):
-                details = ["{} のVRAMは {} / {}、GPU使用率は {}、温度は {} °C ね。".format(
-                    row[0], row[2], row[1], row[3], row[4]) for row in rows[1:]]
-                return "GPUの状態を確認したわ。\n" + "\n".join(details)
-        if tool == "memory_usage":
-            row = next(line.split() for line in lines if line.startswith("Mem:"))
-            if len(row) >= 7:
-                return f"メモリの使用状況を確認したわ。合計 {row[1]} MiB、使用中 {row[2]} MiB、利用可能 {row[6]} MiB ね。"
-        if tool == "cpu_load":
-            loads = output.split()
-            if len(loads) == 5 and all(re.fullmatch(r"\d+(?:\.\d+)?", n) for n in loads[:3]):
-                return f"CPUのロードアベレージは、直近1分 {loads[0]}、5分 {loads[1]}、15分 {loads[2]} ね。"
-        if tool == "disk_usage" and len(lines) >= 2:
-            row = lines[-1].split()
-            if len(row) >= 6:
-                return f"ルートファイルシステムの容量は {row[-5]}、使用中 {row[-4]}、空き {row[-3]}、使用率 {row[-2]} ね。"
-        if tool == "system_name":
-            return f"OSを確認したわ。{output} ね。"
-        if tool == "utc_time":
-            return f"現在のUTC時刻は {output} よ。"
-    except (StopIteration, ValueError, IndexError, csv.Error):
-        pass
-    return "読み取り専用の診断結果よ。\n" + output
+    # Preserve the original command output, without synthetic persona phrasing.
+    return f"Tool: {tool}\nStatus: success\nMeasured at: {datetime.now(timezone.utc).isoformat(timespec='seconds')}\n{output.strip()}"
 
 
 async def diagnostic_reply(identity, text, conversation_key=None):
@@ -219,28 +201,28 @@ async def diagnostic_reply(identity, text, conversation_key=None):
     except ValueError:
         enabled = False
     if not enabled:
-        return "この会話ではローカル診断の実行が許可されていないわ。"
+        return "Local diagnostics are not authorized in this conversation."
     if intent == "help":
         return _USAGE
     if intent is None:
         try:
             intent = await asyncio.wait_for(_model_choice(text, candidates), timeout=35)
         except Exception:
-            return "ローカルモデルで診断内容を確認できなかったわ。コマンドは実行していないよ。"
+            return "Diagnostic selection unavailable. No command was executed."
         if intent is None:
-            return "一度に確認できるのは登録済みの読み取り専用診断一つよ。どの状態を確認してほしいか教えてね。"
+            return "Specify one registered read-only diagnostic."
     tool = TOOLS[intent]
     try:
         result = await asyncio.to_thread(_execute, tool)
     except (OSError, ValueError, RuntimeError):
         logger.warning("Host diagnostic unavailable: tool=%s", tool)
-        return "診断ツールが利用できなかったわ。他のコマンドは実行していないよ。"
+        return "Diagnostic tool unavailable. No additional command was executed."
     logger.info("Host diagnostic completed: tool=%s ok=%s", tool, result.ok)
-    if not result.ok:
+    if not result.ok or text.strip().startswith("/"):
         return result.evidence
     try:
         reply = await asyncio.wait_for(_narrate(text, tool, result.evidence), timeout=35)
     except Exception:
         logger.warning("Local diagnostic narration unavailable: tool=%s; returning measured result", tool)
         return result.evidence
-    return reply + "\n\n【実測結果】\n" + result.evidence
+    return ToolReply(reply + "\n\n[Measured result]\n" + result.evidence, narrated=True)

@@ -400,15 +400,25 @@ class AdapterRuntime:
     ) -> bool:
         clean_text = text.strip()
         source_user_text = clean_text
-        async def local_send(reply_text: str) -> None:
+        async def local_send(reply_text: str, *, working_context_only=False) -> None:
             payload = await self._review_outbound(DeliveryLedger.payload(
                 identity, conversation_key, clean_text, reply_text, commit=False))
+            if working_context_only and payload["reply_text"] == reply_text:
+                payload["working_context_only"] = True
             if self.delivery_ledger is not None:
                 row = self.delivery_ledger.prepare(payload, event_claims or [])
                 if not await self.outbox.deliver(row, send_text):
                     raise RuntimeError("local reply delivery uncertain")
             else:
                 await send_text(payload["reply_text"])
+                if payload.get("working_context_only"):
+                    from uuid import uuid4
+                    from packages.protocol.contracts.delivery import exchange_turn_id
+                    delivery_id = uuid4().hex
+                    self.coordinator.sessions.add_delivered_exchange(
+                        identity, conversation_key or identity.key, clean_text, payload["reply_text"],
+                        user_id=exchange_turn_id(delivery_id, "user"),
+                        reply_id=exchange_turn_id(delivery_id, "assistant"), source_user_text=clean_text)
 
         filtered = await _send_domestic_topic_notice(identity, clean_text, local_send)
         if filtered is not None:
@@ -425,7 +435,7 @@ class AdapterRuntime:
             try:
                 emit("route", "本地指令", data={"reply": command})
                 emit("transport", "傳送指令回覆", status="started", data={"text": command})
-                await local_send(command)
+                await local_send(command, working_context_only=bool(getattr(command, "narrated", False)))
                 emit("transport", "指令回覆已送出", status="completed")
                 return True
             except Exception:

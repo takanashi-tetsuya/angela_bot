@@ -57,15 +57,15 @@ class DiagnosticSelectionTests(unittest.TestCase):
         with patch.object(diagnostics, "_execute") as execute:
             with patch.dict(os.environ, {}, clear=True):
                 with patch.object(diagnostics, "_model_choice", new=AsyncMock()) as choose:
-                    self.assertIn("許可されていない", asyncio.run(diagnostics.diagnostic_reply(who, text, "desktop:local:session:default")))
+                    self.assertIn("not authorized", asyncio.run(diagnostics.diagnostic_reply(who, text, "desktop:local:session:default")))
                     choose.assert_not_awaited()
             with patch.dict(os.environ, {"ANGELA_HOST_DIAGNOSTICS": "1"}, clear=True):
                 for side_effect in (RuntimeError("unavailable"), ValueError("invalid")):
                     with patch.object(diagnostics, "_model_choice", new=AsyncMock(side_effect=side_effect)):
                         result = asyncio.run(diagnostics.diagnostic_reply(who, text, "desktop:local:session:default"))
-                        self.assertIn("実行していない", result)
+                        self.assertIn("No command was executed", result)
                 with patch.object(diagnostics, "_model_choice", new=AsyncMock(return_value=None)):
-                    self.assertIn("一つ", asyncio.run(diagnostics.diagnostic_reply(who, text, "desktop:local:session:default")))
+                    self.assertIn("Specify one", asyncio.run(diagnostics.diagnostic_reply(who, text, "desktop:local:session:default")))
             execute.assert_not_called()
 
 

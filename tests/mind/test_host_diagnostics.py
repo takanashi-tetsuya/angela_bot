@@ -36,12 +36,12 @@ class HostDiagnosticsTests(unittest.TestCase):
                         narrate.reset_mock()
                         reply = asyncio.run(host_diagnostics.diagnostic_reply(identity, "/diag gpu", key))
                         if allowed:
-                            self.assertIn("確認したわ。", reply)
+                            self.assertNotIn("確認したわ。", reply)
                             self.assertIn("fixture result", reply)
-                            narrate.assert_awaited_once_with("/diag gpu", "gpu_usage", "fixture result")
+                            narrate.assert_not_awaited()
                             execute.assert_called_once_with("gpu_usage")
                         else:
-                            self.assertIn("許可されていない", reply)
+                            self.assertIn("not authorized", reply)
                             execute.assert_not_called()
                             narrate.assert_not_awaited()
         with patch.dict(os.environ, {}, clear=True):
@@ -106,7 +106,7 @@ class HostDiagnosticsTests(unittest.TestCase):
         with patch.object(host_diagnostics, "GatewayClient", return_value=mock):
             result = host_diagnostics._execute("gpu_usage")
             self.assertFalse(result.ok)
-            self.assertIn("実行できなかった", result.evidence)
+            self.assertIn("Diagnostic failed", result.evidence)
 
 
 if __name__ == "__main__":

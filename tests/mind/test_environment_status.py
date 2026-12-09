@@ -58,13 +58,13 @@ class EnvironmentStatusTests(unittest.TestCase):
             return httpx.Response(200, json=DATA)
         evidence = asyncio.run(status.weather("Tokyo, Japan", transport=httpx.MockTransport(handler)))
         self.assertEqual(len(seen), 2)
-        self.assertIn("気温 13.0°C", evidence)
-        self.assertIn("最大降水確率 10%", evidence)
+        self.assertIn("temperature 13.0°C", evidence)
+        self.assertIn("peak precipitation probability 10%", evidence)
         self.assertIn("Open-Meteo", evidence)
         tomorrow = asyncio.run(status.weather("Tokyo, Japan", True, transport=httpx.MockTransport(handler)))
         self.assertIn("2026-12-08", tomorrow)
-        self.assertIn("最大降水確率 80%", tomorrow)
-        self.assertNotIn("現在推定", tomorrow)
+        self.assertIn("peak precipitation probability 80%", tomorrow)
+        self.assertNotIn("current estimate", tomorrow)
 
     def test_ambiguous_city_stops_before_forecast(self):
         ambiguous = {"results": [dict(PLACE["results"][0], name="A", population=100), dict(PLACE["results"][0], name="B", population=100)]}
@@ -78,9 +78,9 @@ class EnvironmentStatusTests(unittest.TestCase):
 
     def test_unauthorized_or_invalid_request_never_calls_network(self):
         with patch.dict(os.environ, ENV, clear=True), patch.object(status, "weather", new=AsyncMock()) as weather, patch.object(status, "_narrate", new=AsyncMock()) as narrate:
-            self.assertIn("許可されていない", asyncio.run(status.environment_reply(OWNER, "天氣如何", "telegram:-99:root:42")))
+            self.assertIn("not authorized", asyncio.run(status.environment_reply(OWNER, "天氣如何", "telegram:-99:root:42")))
             self.assertIsNone(asyncio.run(status.environment_reply(OWNER, "我今天看了一部天氣的電影", ROOM)))
-            self.assertIn("都市名", asyncio.run(status.environment_reply(OWNER, "/weather https://example.org", ROOM)))
+            self.assertIn("Specify a public city name", asyncio.run(status.environment_reply(OWNER, "/weather https://example.org", ROOM)))
             weather.assert_not_awaited()
             narrate.assert_not_awaited()
 
@@ -97,7 +97,7 @@ class EnvironmentStatusTests(unittest.TestCase):
 
     def test_provider_failure_does_not_invent_weather(self):
         with patch.dict(os.environ, ENV, clear=True), patch.object(status, "weather", new=AsyncMock(side_effect=ValueError("bad response"))), patch.object(status, "_narrate", new=AsyncMock()) as narrate:
-            self.assertIn("取得できなかった", asyncio.run(status.environment_reply(OWNER, "天氣如何", ROOM)))
+            self.assertIn("Weather lookup failed", asyncio.run(status.environment_reply(OWNER, "天氣如何", ROOM)))
             narrate.assert_not_awaited()
 
 

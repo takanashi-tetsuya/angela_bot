@@ -55,7 +55,7 @@ class PromptLocaleTests(unittest.TestCase):
         who = PlatformIdentity("desktop", "local")
         with patch.dict(os.environ, {"ANGELA_HOST_DIAGNOSTICS": "1"}, clear=True):
             with patch.object(diag, "_model_choice", new=AsyncMock(return_value="gpu")) as choose:
-                with patch.object(diag, "_execute", return_value="GPUの状態を確認したわ。") as execute:
+                with patch.object(diag, "_execute", return_value=diag.DiagnosticResult(True, "GPU result")) as execute, patch.object(diag, "_narrate", new=AsyncMock(return_value="確認したわ。")):
                     reply = asyncio.run(diag.diagnostic_reply(who, phrases[0], "desktop:local:session:default"))
                     self.assertIn("確認したわ", reply)
                     choose.assert_awaited_once()
@@ -63,14 +63,14 @@ class PromptLocaleTests(unittest.TestCase):
         self.assertEqual(diag._candidates("幫我看看GPU和RAM"), ())
         self.assertEqual(diag._candidates("幫我看看GPU; arbitrary command"), ())
 
-    def test_japanese_output_uses_actual_values(self):
+    def test_raw_output_preserves_actual_values(self):
         output = "name, memory.total [MiB], memory.used [MiB], utilization.gpu [%], temperature.gpu\nNVIDIA GeForce RTX 3090, 24576 MiB, 21000 MiB, 20 %, 35"
         answer = diag._format_result("gpu_usage", output)
-        self.assertIn("21000 MiB / 24576 MiB", answer)
-        self.assertIn("GPU使用率は 20 %", answer)
-        self.assertIn("確認したわ", answer)
-        self.assertNotIn("memory.total", answer)
-        self.assertTrue(looks_like_japanese(answer))
+        self.assertIn("24576 MiB, 21000 MiB", answer)
+        self.assertIn("20 %, 35", answer)
+        self.assertNotIn("確認したわ", answer)
+        self.assertIn("memory.total", answer)
+        self.assertFalse(looks_like_japanese(answer))
         self.assertFalse(looks_like_japanese("そうね、我可以幫你查看顯存。"))
         self.assertTrue(looks_like_japanese("GPUメモリの使用量を確認したわ。"))
         self.assertTrue(looks_like_japanese("「你可以」と書かれているわ。"))

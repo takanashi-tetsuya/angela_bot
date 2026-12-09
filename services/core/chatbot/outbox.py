@@ -180,6 +180,10 @@ class DeliveryOutbox:
                                or payload["memory_store_identity"] != getattr(self.memory, "storage_identity", None)):
                 raise RuntimeError(f"pending {target_backend} delivery requires its original source ledger")
         erased = payload["commit"] and self._exchange_was_forgotten(payload, delivery_id)
+        if payload.get("working_context_only") and not payload["commit"]:
+            if row["id"] not in self._session_deliveries:
+                self._restore_exchange(payload, row["id"], row["updated"])
+                self._session_deliveries.add(row["id"])
         if payload["commit"] and not erased:
             # Delivery is already confirmed. Keep the actual exchange visible
             # even if a later subjective-state, journal or memory write fails.
