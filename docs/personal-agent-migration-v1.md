@@ -5,6 +5,7 @@ The accepted direction is a self-contained Python Core, using the public DeepSee
 ## First integration checkpoint
 
 - The existing authenticated Core admits foreground turns through one lease, independent of transport; during migration old adapter leases are retained. Background work cannot resume until all leases are released.
+- The verified personal conversation records transport-admission and acknowledgement status in a bounded RAM-only event projection, separate from model output and persistent delivery receipts. Failed or cancelled turns never become successful transport acknowledgements.
 - Owner binding continues to protect the canonical conversation even when the recent-context disk store is disabled.
 - Existing scheduled text work and existing character-authored open questions/commitments are projected into one typed agenda. The stores remain authoritative; no duplicate task rows or new execution grants. Reflection review closure is not a verified task completion.
 - `/goals list` reads both sources; `/goals cancel thought:note-...` closes an existing reflection review without erasing its source. Existing owner task operations stay unchanged. Remote text does not expose local-only notes.

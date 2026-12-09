@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from services.core.chatbot.character_life import CharacterLife
+from services.core.personal_session_state import PersonalSessionState
 from services.core.chatbot.reviewed_test import ReviewedTestFlow
 from services.core.chatbot.prompts import VISION_SYSTEM, VISION_USER
 from services.core.chatbot.chat_service import ConversationCoordinator
@@ -82,6 +83,7 @@ class AdapterRuntime:
     _delivery_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     _role_state_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     _closed: bool = False
+    session_state: PersonalSessionState = field(default_factory=PersonalSessionState, init=False, repr=False)
     _reviewed_tests: ReviewedTestFlow = field(default_factory=ReviewedTestFlow, init=False, repr=False)
     web_term_engine: Any | None = None
     # Short-lived public excerpts are scoped to the participant and conversation.
@@ -345,7 +347,12 @@ class AdapterRuntime:
         key = conversation_key or identity.key
         from services.core.foreground_admission import foreground_admission
         async with AsyncExitStack() as locks:
-            locks.enter_context(foreground_admission(getattr(self, "character_life", None), identity, key))
+            life = getattr(self, "character_life", None)
+            locks.enter_context(foreground_admission(life, identity, key))
+            if not hasattr(self, "session_state"):
+                self.session_state = PersonalSessionState()
+            send_text, settle = locks.enter_context(self.session_state.admission(
+                allowed=bool(life and life.allows(identity, key)), send=send_text))
             role_lock = self._role_state_lock(identity.key)
             if role_lock is not None:
                 await locks.enter_async_context(role_lock)
@@ -364,11 +371,14 @@ class AdapterRuntime:
                     if payload["identity"]["platform"] != identity.platform or payload["identity"]["platform_user_id"] != identity.platform_user_id or payload["conversation_key"] != key:
                         raise ValueError("delivery event identity mismatch")
                     try:
-                        return await self.outbox.deliver(row, send_text)
+                        handled = await self.outbox.deliver(row, send_text)
+                        settle(handled)
+                        return handled
                     except Exception:
                         logger.exception("Persisted delivery failed")
+                        settle(False)
                         return False
-            return await self._process_message(
+            handled = await self._process_message(
                 identity=identity, text=text, send_text=send_text,
                 conversation_key=conversation_key, set_typing=set_typing,
                 images=images, event_claims=claims,
@@ -376,6 +386,8 @@ class AdapterRuntime:
                 **({"on_presentation": on_presentation} if on_presentation else {}),
                 **({"public_group_context": public_group_context} if public_group_context else {}),
             )
+            settle(handled)
+            return handled
 
     async def _look_up_mentions(
         self, identity: PlatformIdentity, original_text: str, *, terms: tuple[str, ...] | None = None,

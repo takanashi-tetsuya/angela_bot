@@ -81,3 +81,22 @@ class AgendaTests(unittest.IsolatedAsyncioTestCase):
         sessions.forget_exchange(owner.telegram_session, "source", identity=other)
         self.assertEqual(len(sessions.get_for(local, DESKTOP_SESSION)), 2)
         self.assertEqual(sessions.clear(owner.telegram_session, identity=other), 0)
+
+    async def test_personal_session_records_actual_transport_not_model_claim(self):
+        from services.core.personal_session_state import PersonalSessionState
+        state = PersonalSessionState(clock=lambda: 1.)
+        sender = AsyncMock()
+        with state.admission(allowed=True, send=sender) as (send, settle):
+            self.assertEqual(state.snapshot()[1], 1)
+            await send("reply")
+            settle(True)
+        self.assertEqual(state.snapshot()[1], 0)
+        self.assertEqual([e.phase for e in state.snapshot()[0]], ["admitted", "transport_ack", "handled"])
+        with state.admission(allowed=True, send=sender) as (send, settle):
+            settle(False)
+        self.assertEqual(state.snapshot()[0][-1].phase, "unconfirmed")
+        with state.admission(allowed=False, send=sender) as (send, settle):
+            await send("unauthorized")
+            settle(True)
+        self.assertEqual(state.snapshot()[0][-1].phase, "unconfirmed")
+        self.assertNotIn("reply", repr(state.snapshot()))
