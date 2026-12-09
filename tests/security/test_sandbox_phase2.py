@@ -628,11 +628,12 @@ class TestSandboxGatewayFlows(unittest.TestCase):
         test_file.write_text(content, encoding="utf-8")
         digest = sha256(content.encode("utf-8")).hexdigest()
 
-        session = GatewaySession(
-            audit_path=self.home / "logs/tool_gateway.jsonl",
-            workspace=ws,
-            reviewer=lambda _cmd: True,
-        )
+        with mock.patch.dict(os.environ, {"ANGELA_APPROVAL_MODE": ""}, clear=False):
+            session = GatewaySession(
+                audit_path=self.home / "logs/tool_gateway.jsonl",
+                workspace=ws,
+                reviewer=lambda _cmd: True,
+            )
         try:
             self.assertEqual(session.approval_mode, ApprovalMode.MANUAL)
             self.assertEqual(session.set_approval_mode("full-access"), ApprovalMode.FULL_ACCESS)

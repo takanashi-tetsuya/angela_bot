@@ -130,9 +130,17 @@ class ActionIntent(Record):
     order: list[Identifier] = Field(min_length=2, max_length=32)
 
 
+class SandboxCommandDraft(Record):
+    """Optional bounded workspace command proposed during background deliberation."""
+    argv: list[Annotated[str, Field(min_length=1, max_length=256)]] = Field(min_length=1, max_length=16)
+    reason: NoteText
+    timeout_seconds: float = Field(default=15.0, ge=1.0, le=60.0)
+
+
 class ThoughtDraft(Record):
     note: NoteDraft | None = None
     intent: ActionIntent | None = None
+    sandbox_command: SandboxCommandDraft | None = None
     board_receipt: Identifier | None = None
     revisit_after: float = Field(default=600, ge=1, le=604800)
     # Revisit is a review, not a receipt of completed work. Only the currently
@@ -141,6 +149,6 @@ class ThoughtDraft(Record):
 
     @model_validator(mode="after")
     def effect_has_origin(self):
-        if self.intent is not None and self.note is None:
+        if (self.intent is not None or self.sandbox_command is not None) and self.note is None:
             raise ValueError("An effect requires an originating note")
         return self

@@ -293,6 +293,66 @@ class AdapterRuntime:
     async def retry_delivery_commits(self) -> None:
         await self._retry_delivery_commits()
 
+    async def _deliver_tool_followup(
+        self,
+        *,
+        identity: PlatformIdentity,
+        conversation_key: str | None,
+        prompt_text: str,
+        send_text: SendText,
+        set_typing: SetTyping | None = None,
+    ) -> None:
+        """Let Angela read a completed /sandbox_approve receipt and reply immediately."""
+        if set_typing is not None:
+            with suppress(Exception):
+                await set_typing(True)
+        try:
+            async with self.semaphore:
+                handle_options: dict[str, Any] = {}
+                life = getattr(self, "character_life", None)
+                if (
+                    life
+                    and life.allows(identity, conversation_key)
+                    and accepts_keyword(self.coordinator.handle, "character_life")
+                ):
+                    handle_options["character_life"] = life
+                reply = await self.coordinator.handle(
+                    identity=identity,
+                    text=prompt_text,
+                    conversation_key=conversation_key,
+                    defer_commit=True,
+                    **handle_options,
+                )
+            text = str(getattr(reply, "text", "") or "").strip()
+            if not text:
+                return
+            await send_text(text)
+            if self.delivery_ledger is None:
+                from uuid import uuid4
+                from packages.protocol.contracts.delivery import exchange_turn_id
+                delivery_id = uuid4().hex
+                self.coordinator.sessions.add_delivered_exchange(
+                    identity,
+                    conversation_key or identity.key,
+                    "[sandbox execution completed]",
+                    text,
+                    user_id=exchange_turn_id(delivery_id, "user"),
+                    reply_id=exchange_turn_id(delivery_id, "assistant"),
+                    source_user_text="[sandbox execution completed]",
+                )
+            else:
+                self.coordinator.sessions.add(
+                    conversation_key or identity.key,
+                    "assistant",
+                    text,
+                )
+        except Exception:
+            logger.exception("发送 %s 沙盒执行后续回复失败", identity.platform)
+        finally:
+            if set_typing is not None:
+                with suppress(Exception):
+                    await set_typing(False)
+
     def _turn_owner_key(self, identity: PlatformIdentity, session: str) -> str:
         # The canonical personal owner may have two transport identities.
         # Only the authenticated private surfaces share ordering.
@@ -457,6 +517,15 @@ class AdapterRuntime:
                 emit("transport", "傳送指令回覆", status="started", data={"text": command})
                 await local_send(command, working_context_only=bool(getattr(command, "narrated", False)))
                 emit("transport", "指令回覆已送出", status="completed")
+                follow_up = getattr(command, "follow_up_prompt", None)
+                if follow_up:
+                    await self._deliver_tool_followup(
+                        identity=identity,
+                        conversation_key=conversation_key,
+                        prompt_text=follow_up,
+                        send_text=send_text,
+                        set_typing=set_typing,
+                    )
                 return True
             except Exception:
                 emit("transport", "指令回覆傳送失敗", status="error")

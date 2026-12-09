@@ -261,8 +261,7 @@ class TestLiveSandboxChatWiring(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Registered read-only operations are OS name", rules)
         self.assertNotIn("cannot run an arbitrary command", rules)
 
-    async def test_prospective_recall_preserves_sandbox_capability_and_logs_llm_transcript(self) -> None:
-        from packages.protocol.contracts.memory import RetrievedMemory
+    async def test_single_tool_capable_pass_without_prospective_rewrite_and_logs_llm_transcript(self) -> None:
         from services.core.chatbot.trace.live import protect_character_request
 
         host = self._coordinator()
@@ -272,18 +271,9 @@ class TestLiveSandboxChatWiring(unittest.IsolatedAsyncioTestCase):
             writer_previous_speech=lambda *_: None,
             writer_self_state=lambda *_: {},
         )
-        captured_rewrite_prompts: list[str] = []
-
-        async def _fake_generate_response(**kwargs):
-            captured_rewrite_prompts.append(str(kwargs.get("system_prompt") or ""))
-            from services.core.chatbot.llm.engine import GenerationText
-            return GenerationText(
-                "うん、サンドボックスコマンドを提案できるわ。今は手動承認モードだよ。",
-                finish_reason="stop",
-                model="test-model",
-            )
-
-        host.chat_engine.generate_response = _fake_generate_response
+        host.chat_engine.generate_response = AsyncMock(
+            side_effect=AssertionError("outer tool-less rewrite must not run")
+        )
 
         def _handler(request: httpx.Request) -> httpx.Response:
             return model_response("できるわよ。何か試してみたいコマンドはある？")
@@ -293,12 +283,6 @@ class TestLiveSandboxChatWiring(unittest.IsolatedAsyncioTestCase):
         def _client_factory(*args, **kwargs):
             kwargs["transport"] = httpx.MockTransport(_handler)
             return real_async_client(*args, **kwargs)
-
-        supplemental_mem = RetrievedMemory(
-            context="Prior memory: user asked about sandbox earlier.",
-            raw_result={"events": [{"text": "earlier sandbox note"}]},
-            domains=("user",),
-        )
 
         log_file = Path(self._tmp.name) / "logs" / "bot.log"
         with patch.dict(
@@ -312,9 +296,6 @@ class TestLiveSandboxChatWiring(unittest.IsolatedAsyncioTestCase):
         ), patch(
             "services.core.chatbot.public_search_agent.httpx.AsyncClient",
             side_effect=_client_factory,
-        ), patch(
-            "services.core.chatbot.prospective_recall.recall_for_draft",
-            return_value=(supplemental_mem, supplemental_mem.context),
         ):
             with protect_character_request(True):
                 reply = await host.handle(
@@ -326,11 +307,9 @@ class TestLiveSandboxChatWiring(unittest.IsolatedAsyncioTestCase):
                     turn_needs=TurnNeeds(memory_scope="none", social_plan=False),
                 )
 
-        self.assertEqual(len(captured_rewrite_prompts), 1)
-        self.assertIn("CURRENT CAPABILITY STATUS", captured_rewrite_prompts[0])
-        self.assertIn("run_sandbox_command", captured_rewrite_prompts[0])
-        self.assertIn("manual", captured_rewrite_prompts[0])
-        self.assertIn("サンドボックスコマンド", reply.text)
+        self.assertEqual(reply.generation_metadata["producer_stage"], "writer_main")
+        self.assertIn("できるわよ", reply.text)
+        host.chat_engine.generate_response.assert_not_awaited()
 
         transcript_files = list((Path(self._tmp.name) / "logs" / "llm_transcripts").glob("*.jsonl"))
         self.assertEqual(len(transcript_files), 1)
@@ -339,6 +318,153 @@ class TestLiveSandboxChatWiring(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(r["source"] == "local_dialogue_provider" and "run_sandbox_command" in (r.get("tools") or []) for r in records))
         self.assertTrue(any("現在你能夠自主執行命令了嗎？" in json.dumps(r.get("messages"), ensure_ascii=False) for r in records))
         self.assertFalse(any("test-key" in line for line in transcript_files[0].read_text(encoding="utf-8").splitlines()))
+
+    async def test_sandbox_approve_triggers_automatic_angela_followup(self) -> None:
+        from services.core.sandbox_dialogue_bridge import PendingSandboxApproval
+        from services.core.chatbot.runtime import AdapterRuntime
+
+        host = self._coordinator()
+        # Pre-register a pending manual approval via SandboxGateway.
+        ev = self.gw.propose(
+            self.sandbox_flow.task_id_for(self.owner, self.session),
+            "exec-followup-1",
+            ["/bin/echo", "followup-ok"],
+        )
+        req_id = str(ev["payload"]["request_id"])
+        self.sandbox_flow.register_pending(
+            self.owner,
+            self.session,
+            [
+                PendingSandboxApproval(
+                    task_id=self.sandbox_flow.task_id_for(self.owner, self.session),
+                    execution_id="exec-followup-1",
+                    request_id=req_id,
+                    preview=dict(ev["payload"]),
+                )
+            ],
+        )
+        runtime = AdapterRuntime(
+            memory=host.memory_system,
+            journal=host.journal,
+            model_settings_store=SimpleNamespace(),
+            coordinator=host,
+            vision_engine=SimpleNamespace(accepts_images=False),
+            semaphore=asyncio.Semaphore(2),
+            event_deduplicator=SimpleNamespace(),
+            sandbox_flow=self.sandbox_flow,
+        )
+        sent: list[str] = []
+
+        async def _send(text: str) -> None:
+            sent.append(text)
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            self.assertIn("followup-ok", body["messages"][-1]["content"])
+            return model_response("承認ありがとう！実行が完了して、出力は followup-ok だったわ。")
+
+        real_async_client = httpx.AsyncClient
+
+        def _client_factory(*args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(_handler)
+            return real_async_client(*args, **kwargs)
+
+        with patch.dict(os.environ, {"ANGELA_SANDBOX_SHELL": "1", "ANGELA_NATIVE_MEMORY_TOOL": "0"}), patch(
+            "services.core.chatbot.public_search_agent.httpx.AsyncClient",
+            side_effect=_client_factory,
+        ):
+            ok = await runtime.process_message(
+                identity=self.owner,
+                conversation_key=self.session,
+                text=f"/sandbox_approve {req_id}",
+                send_text=_send,
+            )
+
+        self.assertTrue(ok)
+        self.assertEqual(len(sent), 2)
+        self.assertIn("followup-ok", sent[0])
+        self.assertIn("承認ありがとう", sent[1])
+
+    async def test_background_mind_sandbox_execution_and_manual_approval_notice(self) -> None:
+        from services.core.chatbot.telegram_life import TelegramCharacterLife
+        from services.mind.model import NoteDraft, SandboxCommandDraft, ThoughtDraft
+        from services.mind.runtime import MindRuntime
+        from services.tool_gateway.approval_policy import ApprovalMode
+
+        mind_dir = self.home / "mind_autonomy"
+        mind_dir.mkdir(parents=True, exist_ok=True)
+        now = [1_800_000_000.0]
+
+        step_num = [0]
+
+        async def _provider(data: dict) -> ThoughtDraft:
+            self.assertIn("sandbox_workspace", data)
+            step_num[0] += 1
+            src_id = data["sources"][0]["id"]
+            note_text = (
+                "ワークスペースの中身を確認してみるわ。"
+                if step_num[0] == 1
+                else "今度は自律的に直接コマンドを実行して結果を確かめるわ。"
+            )
+            return ThoughtDraft(
+                note=NoteDraft(
+                    text=note_text,
+                    links=[src_id],
+                    kind="hypothesis",
+                    audience="shareable",
+                ),
+                sandbox_command=SandboxCommandDraft(
+                    argv=["/bin/echo", "bg-mind-ok"],
+                    reason="ワークスペース状態を確認するため",
+                    timeout_seconds=10.0,
+                ),
+                revisit_after=600.0,
+            )
+
+        mind = MindRuntime(
+            mind_dir,
+            owner="telegram:8840506375",
+            provider=_provider,
+            clock=lambda: now[0],
+            min_interval=0.0,
+        )
+        self.assertTrue(await mind.start(background=False))
+        try:
+            mind.budget.set_settings("telegram:8840506375", enabled=True, silent=False, daily_llm_budget=60)
+            life = TelegramCharacterLife(mind, "8840506375")
+            with patch.dict(os.environ, {"ANGELA_SANDBOX_SHELL": "1", "ANGELA_TELEGRAM_MIND_USER_ID": "8840506375"}):
+                life.attach_sandbox(self.sandbox_flow)
+
+                # 1. Manual mode: queues approval notice & registers pending item for /sandbox_approve.
+                self.gw.set_approval_mode(ApprovalMode.MANUAL)
+                self.assertTrue(await mind.step())
+                self.assertEqual(mind.last_outcome, "sandbox_proposed")
+                sent_notices: list[str] = []
+
+                async def _send_notice(_room, text: str) -> None:
+                    sent_notices.append(text)
+
+                room = SimpleNamespace(user_id=8840506375, thread_id=None, session=self.session)
+                delivered = await life.deliver_sandbox_notice(
+                    room,
+                    can_send=lambda _: True,
+                    busy=lambda _: False,
+                    send=_send_notice,
+                )
+                self.assertTrue(delivered)
+                self.assertEqual(len(sent_notices), 1)
+                self.assertIn("/sandbox_approve", sent_notices[0])
+
+                # 2. Full-access mode: executes directly in sandbox and records sandbox.result in mind.sqlite!
+                self.gw.set_approval_mode(ApprovalMode.FULL_ACCESS)
+                now[0] += 700.0
+                self.assertTrue(await mind.step())
+                events = mind.store.snapshot().events
+                sbx_results = [e for e in events if e.producer == "sandbox.gateway" and e.kind == "sandbox.result"]
+                self.assertTrue(sbx_results)
+                self.assertIn("bg-mind-ok", sbx_results[-1].text)
+        finally:
+            await mind.close()
 
 
 if __name__ == "__main__":

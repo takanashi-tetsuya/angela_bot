@@ -37,9 +37,10 @@ def authorized_private_owner(identity, conversation_key) -> bool:
 class ToolReply(str):
     """A successful model narration, distinguishable from a raw tool response."""
 
-    def __new__(cls, text, *, narrated=False):
+    def __new__(cls, text, *, narrated=False, follow_up_prompt: str | None = None):
         value = super().__new__(cls, text)
         value.narrated = narrated
+        value.follow_up_prompt = follow_up_prompt
         return value
 
 

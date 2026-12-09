@@ -2,15 +2,19 @@
 from __future__ import annotations
 
 import asyncio
+from hashlib import sha256
 import logging
 import math
 import os
 from pathlib import Path
+import shlex
 import sqlite3
 import threading
 import time
+from uuid import uuid4
 
 from services.autonomy.store import AutonomyStore
+from services.core.chatbot.utils.logger import setup_logger
 
 from .capabilities import general_conditions, inventory
 from .deliberation import LocalThoughtModel, build_context, read_proposal, role_background
@@ -19,7 +23,7 @@ from .store import MindStore
 from .scheduled_work import ScheduledWork, ScheduledText, WorkResult
 from .work_evidence import WorkEvidence
 
-LOG = logging.getLogger(__name__)
+LOG = setup_logger(__name__)
 
 
 DEFAULT_MIN_INTERVAL_SECONDS = 300.0
@@ -37,7 +41,8 @@ def _default_min_interval() -> float:
 
 class MindRuntime:
     def __init__(self, home, *, mode="active", owner="desktop:local", provider=None, clock=time.time,
-                 timeout=45., min_interval=None, retry_delay=30., work_provider=None):
+                 timeout=45., min_interval=None, retry_delay=30., work_provider=None,
+                 sandbox_gateway=None, on_sandbox_approval=None):
         if min_interval is None:
             min_interval = _default_min_interval()
         if mode not in {"legacy", "shadow", "active"}:
@@ -51,6 +56,8 @@ class MindRuntime:
         self.min_interval, self.retry_delay = min_interval, retry_delay
         self.store = self.budget = self._canonical = self.work = self.proactive = None
         self.work_provider = work_provider if work_provider is not None else ScheduledText()
+        self.sandbox_gateway = sandbox_gateway
+        self.on_sandbox_approval = on_sandbox_approval
         self._writer = self._closed = self._stepping = False
         self.renderer = None
         self._step_finished = asyncio.Event()
@@ -220,6 +227,92 @@ class MindRuntime:
             settings = self.budget.get_settings(self.owner)
         return settings["enabled"] and not settings["busy"] and settings["daily_llm_budget"] > 0
 
+    def _sandbox_workspace_context(self) -> dict[str, object] | None:
+        gateway = self.sandbox_gateway
+        if gateway is None:
+            return None
+        try:
+            gateway.runner.verify()
+        except Exception:
+            return None
+        return {
+            "cwd": str(gateway.default_writable_root),
+            "approval_mode": gateway.approval_mode.value,
+            "network_mode": "restricted",
+        }
+
+    async def _execute_background_sandbox(self, cmd) -> None:
+        """Execute a background deliberation's sandbox command strictly through SandboxGateway."""
+        gateway = self.sandbox_gateway
+        if gateway is None or not self.active or not self._may_run() or not self._permitted():
+            return
+        task_id = "mind-" + sha256(self.owner.encode("utf-8")).hexdigest()[:24]
+        execution_id = f"{task_id}-{uuid4().hex[:10]}"
+        cmd_preview = " ".join(shlex.quote(str(a)) for a in cmd.argv)
+        try:
+            event = await asyncio.to_thread(
+                gateway.propose,
+                task_id,
+                execution_id,
+                list(cmd.argv),
+                timeout_seconds=float(cmd.timeout_seconds),
+            )
+        except Exception as exc:
+            self.store.append_event(
+                "sandbox.gateway",
+                execution_id,
+                "sandbox.result",
+                f"command={cmd_preview} status=denied reason={exc}"[:900],
+                audience="shareable",
+                foreground=True,
+            )
+            self.wake()
+            return
+        event_type = event.get("type")
+        payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        if event_type == "tool.approval_requested":
+            request_id = str(payload.get("request_id", ""))
+            self.store.append_event(
+                "sandbox.gateway",
+                execution_id,
+                "sandbox.approval_requested",
+                f"command={cmd_preview} request_id={request_id} reason={cmd.reason}"[:900],
+                audience="shareable",
+            )
+            if callable(self.on_sandbox_approval) and request_id:
+                try:
+                    from services.core.sandbox_dialogue_bridge import PendingSandboxApproval
+                    self.on_sandbox_approval(
+                        PendingSandboxApproval(
+                            task_id=task_id,
+                            execution_id=execution_id,
+                            request_id=request_id,
+                            preview=dict(payload),
+                        ),
+                        str(cmd.reason),
+                    )
+                except Exception as exc:
+                    LOG.warning("Background sandbox approval hook failed (%s)", type(exc).__name__)
+            return
+        status = str(payload.get("status", "error"))
+        exit_code = payload.get("exit_code")
+        raw_out = str(payload.get("output", "")).strip()
+        try:
+            from services.core.chatbot.context_compaction import summarize_command_output
+            bounded_out, _ = summarize_command_output(raw_out, max_tokens=256)
+        except Exception:
+            bounded_out = raw_out[:600]
+        summary = f"command={cmd_preview} status={status} exit_code={exit_code}\n{bounded_out or '(no output)'}"
+        self.store.append_event(
+            "sandbox.gateway",
+            execution_id,
+            "sandbox.result",
+            summary[:900],
+            audience="shareable",
+            foreground=True,
+        )
+        self.wake()
+
     def _dispatch_if_authorized(self):
         if self.active and self._may_run() and self._permitted():
             return self.store.apply_board_effects()
@@ -274,6 +367,10 @@ class MindRuntime:
         try:
             context = build_context(snapshot, now, self.budget.presentation_context(self.owner), feature_question=feature_question)
             context.request["self_capabilities"] = capabilities if feature_question else general_conditions(capabilities)
+            if not feature_question:
+                sbx_ctx = self._sandbox_workspace_context()
+                if sbx_ctx is not None:
+                    context.request["sandbox_workspace"] = sbx_ctx
             # A non-remembered inspection may inform one local utterance. Never commit a thought,
             # effect or transcript inferred from that view. Pending journal input gets serviced first.
             renderer = self.renderer
@@ -327,8 +424,13 @@ class MindRuntime:
                 return False
             if not feature_question:
                 self._dispatch_if_authorized()
+                if proposal.sandbox_command is not None:
+                    await self._execute_background_sandbox(proposal.sandbox_command)
             self._notify_commit()
-            self.last_outcome = "note" if proposal.note else "quiet"
+            self.last_outcome = (
+                "sandbox_proposed" if proposal.sandbox_command is not None
+                else ("note" if proposal.note else "quiet")
+            )
             return True
         except asyncio.CancelledError:
             self.last_outcome = "interrupted"
@@ -341,7 +443,7 @@ class MindRuntime:
             return False
         except Exception as exc:
             self.last_outcome = "unavailable"
-            LOG.warning("Character inference deferred (%s)", type(exc).__name__)
+            LOG.warning("Character inference deferred (%s: %s)", type(exc).__name__, exc)
             return False
         finally:
             self._provider_job = None

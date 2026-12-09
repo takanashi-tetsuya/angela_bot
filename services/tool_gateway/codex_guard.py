@@ -13,7 +13,7 @@ from time import monotonic
 
 import httpx
 
-GUARDIAN_REVIEW_TIMEOUT_SECONDS = 15.0
+GUARDIAN_REVIEW_TIMEOUT_SECONDS = 30.0
 GUARDIAN_MAX_TOKENS = 384
 GUARDIAN_MAX_RESPONSE_BYTES = 8192
 _SANDBOX_REQUEST_KEYS = frozenset(
@@ -89,6 +89,16 @@ def _assess_payload(
     parser = _executable("ANGELA_GUARDIAN_BIN", "angela-guardian")
     policy = subprocess.check_output([parser, "instructions"], text=True, timeout=3)
     schema = json.loads(subprocess.check_output([parser, "schema"], text=True, timeout=3))
+    if isinstance(schema, dict) and isinstance(schema.get("properties"), dict):
+        props = schema["properties"]
+        ordered_props = {k: props[k] for k in ("rationale", "risk_level", "user_authorization", "outcome") if k in props}
+        for k, v in props.items():
+            ordered_props.setdefault(k, v)
+        schema = {
+            **schema,
+            "properties": ordered_props,
+            "required": [k for k in ("rationale", "risk_level", "outcome") if k in ordered_props],
+        }
     action = json.dumps(action_payload, ensure_ascii=False)
     messages = [
         {"role": "system", "content": policy},
@@ -146,8 +156,8 @@ def _assess_payload(
     verdict = json.loads(result.stdout)
     outcome = verdict.get("outcome")
     risk_level = str(verdict.get("risk_level", ""))
-    if outcome == "allow" and risk_level != "critical":
-        return ReviewVerdict("allowed", risk_level=risk_level)
+    if outcome == "allow" and risk_level not in {"high", "critical"}:
+        return ReviewVerdict("allowed", risk_level=risk_level, reason=str(verdict.get("rationale", "")))
     return ReviewVerdict("denied", risk_level=risk_level, reason=str(verdict.get("rationale", "")))
 
 

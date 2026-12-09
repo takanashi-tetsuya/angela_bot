@@ -80,6 +80,8 @@ async def create_runtime(runtime_type, *, memory_factory: Callable[[Path], Memor
         psychology = psychology_factory(fast_chat_engine, role_state_path)
         role_state_store = psychology.store if psychology else None
         sandbox_flow = SandboxChatFlow(home=PROJECT_ROOT)
+        if character_life is not None and hasattr(character_life, "attach_sandbox"):
+            character_life.attach_sandbox(sandbox_flow)
         coordinator = ConversationCoordinator(
             chat_engine=chat_engine,
             voice_chat_engine=fast_chat_engine,

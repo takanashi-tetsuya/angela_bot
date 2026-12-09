@@ -258,4 +258,13 @@ class SandboxChatFlow:
             LOG.warning("Sandbox approval decision failed: %s", type(exc).__name__)
             return f"Sandbox decision failed: {exc}"
 
-        return ToolReply(_format_execution_receipt(event), narrated=True)
+        receipt = _format_execution_receipt(event)
+        follow_up = None
+        if approved:
+            follow_up = (
+                "ユーザーが承認したサンドボックスコマンドの実行が完了した。"
+                "直前の実行結果（コマンド・終了コード・出力）を確認して、"
+                "何が分かったか、次に必要なことがあれば自然な日本語で簡潔にユーザーへ報告して。\n\n"
+                + receipt
+            )
+        return ToolReply(receipt, narrated=True, follow_up_prompt=follow_up)

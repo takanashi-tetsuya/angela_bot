@@ -58,22 +58,19 @@ class ProspectiveRecallTests(unittest.IsolatedAsyncioTestCase):
         self.host.memory_system.recall.side_effect = TimeoutError()
         self.assertIsNone(await recall_for_draft(self.host, self.turn, self.writer, self.draft))
 
-    async def test_writer_rewrites_before_delivery_using_source_records(self):
+    async def test_writer_uses_single_tool_capable_pass_without_outer_rewrite(self):
         from services.core.chatbot.writer import generate_reply
         from services.core.chatbot.conversation import ChatTurn
         self.request.native_public_tool = False
         self.writer.options = {"messages": [ChatTurn("user", self.request.text)], "system_prompt": "persona"}
         self.writer.stage = "writer_main"
-        self.engine.generate_response = AsyncMock(side_effect=[
-            self.draft, GenerationText("天文展を見に行ったんだね。", finish_reason="stop")])
+        self.engine.generate_response = AsyncMock(side_effect=[self.draft])
         self.host.final_answer_gate = None
-        answer, metadata = await generate_reply(self.host, self.turn, self.writer, NS(metadata={}))
-        self.assertEqual(answer, "天文展を見に行ったんだね。")
-        self.assertEqual(metadata["producer_stage"], "writer_prospective_recall")
-        self.assertEqual(self.engine.generate_response.await_count, 2)
-        self.assertIn("museum exhibition reason", self.engine.generate_response.call_args.kwargs["system_prompt"])
-        self.assertIn("latest explicit user correction", self.engine.generate_response.call_args.kwargs["system_prompt"])
-        self.assertEqual(self.turn.memory.raw_result["events"], self.records)
+        with patch.dict("os.environ", {"ANGELA_NATIVE_MEMORY_TOOL": "0"}):
+            answer, metadata = await generate_reply(self.host, self.turn, self.writer, NS(metadata={}))
+        self.assertEqual(answer, "博物館に行く理由は何なの？")
+        self.assertEqual(metadata["producer_stage"], "writer_main")
+        self.assertEqual(self.engine.generate_response.await_count, 1)
 
     async def test_access_timestamp_is_not_new_evidence(self):
         self.turn.memory.raw_result["events"] = [{**self.records[0], "recalled_at": "old"}]

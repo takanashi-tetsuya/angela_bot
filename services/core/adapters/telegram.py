@@ -333,8 +333,11 @@ async def _checkin_loop(application, runtime, checkins):
                 from services.core.chatbot.checkin_preferences import blocking_topics
                 def permits_text(text):
                     return not blocking_topics(checkins._policy(room)[1], text)
-                notified = await life.deliver_work_notice(
-                    room, can_send=_can_check_in, busy=busy, send=send, permits_text=permits_text)
+                notified = await life.deliver_sandbox_notice(
+                    room, can_send=_can_check_in, busy=busy, send=send)
+                if not notified:
+                    notified = await life.deliver_work_notice(
+                        room, can_send=_can_check_in, busy=busy, send=send, permits_text=permits_text)
                 if not notified:
                     await life.deliver_thought(room, can_send=_can_check_in, busy=busy, send=send,
                                                permits_text=permits_text)
@@ -508,7 +511,8 @@ async def handle_command(
         elif command_name == "/checkin" and checkins and private:
             reply = checkins.command(private, command_parts[1:], event=event_id)
         elif (allowed and command_name in {"/clear", "/memory_status", "/memory_evidence",
-                                           "/episodes", "/forget_episode", "/tei", "/work", "/goals"}
+                                           "/episodes", "/forget_episode", "/tei", "/work", "/goals",
+                                           "/sandbox_approve", "/sandbox_deny", "/sandbox_mode", "/sandbox_status"}
                 and (life := getattr(runtime, "character_life", None)) is not None
                 and life.allows(identity, conversation_key)):
             # The verified owner shares a canonical Core session with the desktop.
