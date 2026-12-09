@@ -21,6 +21,9 @@ class AuditLog:
                 event.update(task_id=request.task_id, execution_id=request.execution_id)
             event.update(request_id=request.request_id, name=command.name, level=command.level,
                          argv=command.audit_argv, sandbox=command.sandbox)
+            if command.name == "write_file":
+                event["before_revision"] = command.revision
+                event["after_revision"] = sha256(command.argv[2].encode()).hexdigest()
             if action in {"ok", "error", "denied"}:
                 event["exit_code"] = exit_code
                 if command.name in {"read_file", "reviewed_run_test"} and output:

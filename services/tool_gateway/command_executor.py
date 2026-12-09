@@ -93,7 +93,10 @@ def execute(command: Command, workspace: Workspace, *, read_limit: int = MAX_OUT
         return Outcome(data, 0)
     if command.name == "write_file":
         workspace.write(command.argv[1], command.argv[2], command.revision)
-        return Outcome(f"Saved {command.argv[1]}", 0)
+        receipt = f"Saved {command.argv[1]}"
+        if command.revision != "new":
+            receipt += f"; prior revision preserved: {command.revision}"
+        return Outcome(receipt, 0)
     if command.name == "fetch_url":
         return _fetch(command.argv[1])
     if command.name == "fetch_issue":

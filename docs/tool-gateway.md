@@ -84,3 +84,7 @@ ANGELA_TEST_PODMAN=1 .venv/bin/python -m unittest tests.mind.test_native_diagnos
 ### Native diagnostic proposal review
 
 設定 `ANGELA_REVIEWED_DIAGNOSTIC_AGENT=1` 可讓有權限的自然語言本機診斷使用原生 tool call；模型提交 argv 和理由，獨立本地規則只將與既有已註冊唯讀診斷完全一致的提案交給原有 Gateway。Gateway 再次驗證並執行固定診斷模組，模型收到與 call ID 配對的真實 tool observation，最後生成自然語言回覆。未知命令不執行，已有的 Podman 註冊測試仍走一次性人工審核。沒有新增主機 Shell 執行器。斜線診斷仍直接輸出英文實測資料。
+
+### Workspace recovery
+
+既有受審核的 `write_file` 變更現在在覆寫前，以 SHA-256 保存舊版本於同一資料夾的私有 `.angela-recovery/<digest>`。若備份失敗，原檔案不會被覆寫。審核日誌記錄變更前後的雜湊，而不記錄舊檔內容；成功結果顯示舊版本雜湊。資料夾不屬於模型的檔案存取範圍，操作者可在本機查看舊檔並手動復原；只有已存在的檔案被覆寫時才建立備份，新建檔案不需要備份。備份不會自動刪除，操作者可依需要管理。這不是任意 Shell 或系統層復原功能，Podman 測試依然不直接掛載主機工作區。
