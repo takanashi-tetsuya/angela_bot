@@ -14,6 +14,7 @@ from weakref import WeakValueDictionary
 from services.core.chatbot.character_life import CharacterLife, private_desktop
 from services.core.chatbot.delivery import DeliveryLedger, write_exchange
 from services.core.chatbot.messages import split_reply_paragraphs
+from services.core.chatbot.memory_receipt import PendingMemoryReceipt
 from services.core.chatbot.qq_topic_review import QQ_TOPIC_POLICY_ID
 from services.core.chatbot.reply_notices import is_known_failure_notice
 from services.core.chatbot.sensitive_topic_filter import SENSITIVE_TOPIC_REPLY, qq_party_topic
@@ -102,6 +103,8 @@ class DeliveryOutbox:
         default_factory=dict, init=False, repr=False,
     )
 
+    _memory_receipts: dict[str, PendingMemoryReceipt] = field(default_factory=dict, init=False, repr=False)
+
     _commit_locks: WeakValueDictionary[str, asyncio.Lock] = field(
         default_factory=WeakValueDictionary, init=False, repr=False,
     )
@@ -136,6 +139,10 @@ class DeliveryOutbox:
                                   pending_answer=record is not None)
         if record is not None:
             self._answer_receipts[row["id"]] = record
+        pending = getattr(reply, "pending_memory_receipt", None)
+        if (isinstance(pending, PendingMemoryReceipt) and payload.get("commit")
+                and self.character_life and self.character_life.allows(identity, payload["conversation_key"])):
+            self._memory_receipts[row["id"]] = pending
         return row
 
     def _context_scope(self, payload):
@@ -277,8 +284,10 @@ class DeliveryOutbox:
         ledger = self.ledger
         state = row["state"]
         if state == "committed":
+            self._memory_receipts.pop(row["id"], None)
             return True
         if state in {"sending", "delivery_uncertain"}:
+            self._memory_receipts.pop(row["id"], None)
             logger.error("Delivery uncertain; automatic resend blocked: %s", row["id"])
             return False
         if state == "prepared":
@@ -296,6 +305,7 @@ class DeliveryOutbox:
                 await send_final_reply(payload["reply_text"], send_text)
             except BaseException:
                 self._answer_receipts.pop(row["id"], None)
+                self._memory_receipts.pop(row["id"], None)
                 ledger.transition(row["id"], "sending", "delivery_uncertain")
                 raise
             try:
@@ -306,9 +316,21 @@ class DeliveryOutbox:
                     ledger.transition(row["id"], "sending", "delivered", context_scope=scope)
             except Exception:
                 self._answer_receipts.pop(row["id"], None)
+                self._memory_receipts.pop(row["id"], None)
                 # Acknowledged sends cannot be undone. Recovery treats sending as uncertain.
                 logger.exception("Sends acknowledged but delivery receipt write failed: %s", row["id"])
                 return True
+        pending = self._memory_receipts.pop(row["id"], None)
+        if pending is not None:
+            try:
+                payload = json.loads(ledger.get(row["id"])["payload"])
+                identity = PlatformIdentity(**payload["identity"])
+                if (payload.get("commit") and self.character_life
+                        and self.character_life.allows(identity, payload["conversation_key"])):
+                    pending.acknowledge(self.coordinator, identity, payload["conversation_key"], row["id"])
+            except Exception as exc:
+                # Diagnostic metadata must not change a confirmed delivery's outcome.
+                logger.warning("Memory receipt unavailable (%s)", type(exc).__name__)
         try:
             await self.commit(ledger.get(row["id"]))
         except Exception:

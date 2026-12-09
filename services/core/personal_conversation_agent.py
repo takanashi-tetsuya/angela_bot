@@ -13,6 +13,7 @@ from typing import Any
 from services.core.chatbot.call_options import accepts_keyword
 from services.core.chatbot.character_life import private_desktop
 from services.core.chatbot.commit import commit_turn
+from services.core.chatbot.memory_receipt import prepare_receipt, receipt_context
 from services.core.chatbot.reply import ChatReply
 from services.core.chatbot.retrieval import prepare_turn
 from services.core.chatbot.review import review_reply
@@ -58,6 +59,7 @@ class PersonalConversationAgent:
 
     async def run(self, host, request: IncomingTurn, *, defer_commit: bool, started: float) -> ChatReply:
         lifecycle = TurnLifecycle()
+        memory_context = receipt_context(host, request)
         turn = await prepare_turn(host, request)
         lifecycle = lifecycle.advance("recalled")
         role = await plan_reaction(host, turn)
@@ -104,6 +106,7 @@ class PersonalConversationAgent:
             delivery_id=turn.delivery_id, memory_recorded_at=turn.recorded_at,
             dialog_clarification_of=turn.clarification_of, timings=timings,
         )
+        result.pending_memory_receipt = prepare_receipt(host, turn, result, memory_context)
         result._finalizer = partial(commit_turn, host, turn, result, started, delivered=defer_commit)
         if not defer_commit:
             await result.finalize()

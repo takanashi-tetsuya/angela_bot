@@ -36,6 +36,7 @@ class ChatReply:
     _finalizer: Callable[[], Awaitable[None]] | None = field(
         default=None, repr=False
     )
+    pending_memory_receipt: Any | None = field(default=None, repr=False)
     _finalized: bool = field(default=False, repr=False)
     _finalize_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
 

@@ -78,3 +78,57 @@ class MemoryReceiptTests(unittest.TestCase):
         remember_delivery(self.host,self.turn,self.reply)
         self.host.sessions.clear(DESKTOP_SESSION, identity=desktop)
         self.assertIsNone(previous_receipt(self.host,self.identity,self.session,self.life))
+
+class OutboxMemoryReceiptTests(unittest.IsolatedAsyncioTestCase):
+    async def test_only_acknowledged_reply_publishes_bound_receipt(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import AsyncMock
+        from services.core.chatbot.delivery import DeliveryLedger
+        from services.core.chatbot.outbox import DeliveryOutbox
+        from services.core.chatbot.memory_receipt import receipt_context, prepare_receipt
+        from services.core.chatbot.reply import ChatReply
+
+        owner = PersonalOwner("123")
+        identity = PlatformIdentity("telegram", "123")
+        session = owner.telegram_session
+        life = NS(allows=owner.allows, mode="off")
+        sessions = ConversationSessionBuffer(personal_owner=owner)
+        memory = NS(backend_name="mem0", storage_identity="test",
+                    delivered_source_text=lambda *_: "retrieved prior source",
+                    source_was_forgotten=lambda *_: False)
+        host = NS(sessions=sessions, memory_system=memory)
+        req = NS(identity=identity, session_key=session, character_life=life,
+                 public_group_context="", web=None)
+        route = MemoryRoute(True, False, False, "test")
+        retrieved = RetrievedMemory("context", {"events":[{"id":"prior"}]})
+        turn = NS(request=req, plan=NS(route=route), memory=retrieved, recorded_at="2026-12-09T12:00:00+09:00")
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = DeliveryLedger(Path(tmp) / "delivery.db")
+            try:
+                box = DeliveryOutbox(ledger, host, None, memory, character_life=life)
+                def prepare():
+                    reply = ChatReply("answer", route, retrieved, generation_metadata={"producer_stage":"writer_main"},
+                                      memory_recorded_at=turn.recorded_at)
+                    reply.pending_memory_receipt = prepare_receipt(host, turn, reply, receipt_context(host, req))
+                    payload = DeliveryLedger.payload(identity, session, "question", reply.text, commit=True)
+                    return box.prepare_reply(payload, reply, [], identity=identity,
+                                             source_user_text="question", remember_user_text=True)
+                failed = prepare()
+                self.assertIsNone(previous_receipt(host, identity, session, life))
+                with self.assertRaises(ConnectionError):
+                    await box.deliver(failed, AsyncMock(side_effect=ConnectionError("uncertain")))
+                self.assertIsNone(previous_receipt(host, identity, session, life))
+                confirmed = prepare()
+                await box.deliver(confirmed, AsyncMock())
+                receipt = previous_receipt(host, identity, session, life)
+                self.assertEqual(receipt["delivery_id"], confirmed["id"])
+                self.assertEqual(receipt["records"][0]["source_excerpt"], "retrieved prior source")
+                self.assertNotIn("prior", ledger.get(confirmed["id"])["payload"])
+                stale = prepare()
+                async def clear_during_send(_):
+                    sessions.clear(DESKTOP_SESSION, identity=PlatformIdentity("desktop", "local"))
+                await box.deliver(stale, clear_during_send)
+                self.assertIsNone(previous_receipt(host, identity, session, life))
+            finally:
+                ledger.close()

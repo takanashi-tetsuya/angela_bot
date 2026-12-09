@@ -19,6 +19,10 @@ The session buffer now owns the ephemeral compaction summary and last delivered 
 
 The existing delivery ledger now marks future acknowledged personal exchanges eligible for recent-context recovery, without duplicating conversation text or writing the recent-context snapshot on ordinary turns. Startup replays a bounded recent window from confirmed rows into RAM before retrying pending commits. Old unmarked deliveries, unacknowledged sends, raw command notices and changed owner bindings are not imported. Clear/forget tombstones remain authoritative. The new ledger columns are additive; the previous database and data are retained.
 
+## Delivery-bound memory evidence checkpoint
+
+The conversation agent captures source-reference metadata against the current working-context revision before handing a reply to either finalization path. The actual delivery outbox now publishes that receipt only after confirmed acknowledgement, not at preparation or on uncertain sends. Clear/forget invalidates pending candidates; they never move across owner scopes. Receipts are intentionally RAM-only and not presented as proof of the model's internal reasoning. Recovery after a full process restart restores dialogue only, not unrecorded evidence metadata.
+
 ## Testing / remaining migration
 
 Run `python -m unittest tests.mind.test_personal_agenda tests.mind.test_task_facade tests.mind.test_followup_agenda tests.mind.test_personal_core tests.mind.test_durable_working_context`.

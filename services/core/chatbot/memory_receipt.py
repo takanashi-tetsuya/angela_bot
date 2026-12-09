@@ -29,14 +29,38 @@ def _eligible(host, turn):
                 and not request.public_group_context and uses_source_ledger(host.memory_system))
 
 
-def remember_delivery(host, turn, reply):
-    """Only a delivered result gets a receipt; no new durable conversation data."""
-    if not _eligible(host, turn):
-        return
-    request = turn.request
+@dataclass(frozen=True)
+class PendingMemoryReceipt:
+    """A RAM-only candidate bound to the generation's authorized history revision."""
+    state: object
+    revision: int
+    receipt: MemoryReceipt
+
+    def acknowledge(self, host, identity, session, delivery_id):
+        state = host.sessions.derived_context(identity, session)
+        if (state is self.state and state.revision == self.revision
+                and self.receipt.delivery_id == delivery_id):
+            state.receipt = self.receipt
+
+
+def receipt_context(host, request):
+    if (not request.character_life or not request.character_life.allows(request.identity, request.session_key)
+            or request.public_group_context or not uses_source_ledger(host.memory_system)):
+        return None
     state = host.sessions.derived_context(request.identity, request.session_key)
-    if state is None:
-        return
+    return (state, state.revision) if state is not None else None
+
+
+def prepare_receipt(host, turn, reply, context):
+    """Capture reference metadata, without recording an undelivered response."""
+    if context is None or not _eligible(host, turn):
+        return None
+    state, revision = context
+    if state.revision != revision:
+        return None
+    request = turn.request
+    if host.sessions.derived_context(request.identity, request.session_key) is not state:
+        return None
     stage = reply.generation_metadata.get("producer_stage", "")
     raw = turn.memory.raw_result
     rows = []
@@ -57,10 +81,18 @@ def remember_delivery(host, turn, reply):
                     rows.append(row)
     # Bound the latest receipt to a small number of source records. Never cache
     # original user text; resolve it from the authorized ledger when requested.
-    state.receipt = MemoryReceipt(reply.delivery_id, turn.recorded_at,
+    receipt = MemoryReceipt(reply.delivery_id, turn.recorded_at,
         "unavailable" if turn.memory.error else "retrieved" if rows else "no source records",
         tuple(rows[:20]), bool(raw.get("prospective_recall")),
         reply.generation_metadata.get("native_memory_actions", 0))
+    return PendingMemoryReceipt(state, revision, receipt)
+
+
+def remember_delivery(host, turn, reply):
+    context = receipt_context(host, turn.request)
+    pending = prepare_receipt(host, turn, reply, context)
+    if pending is not None:
+        pending.acknowledge(host, turn.request.identity, turn.request.session_key, reply.delivery_id)
 
 
 def clear_receipt(host, identity, session):
