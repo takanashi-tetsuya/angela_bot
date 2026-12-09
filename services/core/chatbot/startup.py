@@ -82,6 +82,11 @@ async def create_runtime(runtime_type, *, memory_factory: Callable[[Path], Memor
         sandbox_flow = SandboxChatFlow(home=PROJECT_ROOT)
         if character_life is not None and hasattr(character_life, "attach_sandbox"):
             character_life.attach_sandbox(sandbox_flow)
+        from services.core.chatbot.memory_notes import MemoryNotes
+        memory_notes = MemoryNotes(
+            _project_path("ANGELA_MEMORY_NOTES_PATH", "data/memory_notes.json"),
+            personal_owner.telegram_id,
+        ) if personal_owner else None
         coordinator = ConversationCoordinator(
             chat_engine=chat_engine,
             voice_chat_engine=fast_chat_engine,
@@ -97,6 +102,7 @@ async def create_runtime(runtime_type, *, memory_factory: Callable[[Path], Memor
             social_reasoner=psychology.reasoner if psychology else None,
             role_state_store=role_state_store,
             sandbox_flow=sandbox_flow,
+            memory_notes=memory_notes,
         )
         event_deduplicator = PersistentEventDeduplicator(
             _project_path("ADAPTER_EVENT_DB_PATH", "data/adapter_events.db"),

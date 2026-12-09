@@ -42,6 +42,7 @@ class ConversationCoordinator:
         social_reasoner: Any | None = None,
         role_state_store: Any | None = None,
         sandbox_flow: Any | None = None,
+        memory_notes: Any | None = None,
     ):
         self.chat_engine = chat_engine
         self.fast_chat_engine = fast_chat_engine
@@ -60,6 +61,7 @@ class ConversationCoordinator:
         self.social_reasoner = social_reasoner
         self.role_state_store = role_state_store
         self.sandbox_flow = sandbox_flow
+        self.memory_notes = memory_notes
         self.agent = PersonalConversationAgent()
 
     @staticmethod

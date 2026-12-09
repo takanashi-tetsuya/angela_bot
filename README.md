@@ -153,3 +153,24 @@ Angela 專案程式採用 [AGPL-3.0-only](LICENSE)。保留的第三方程式、
 目前正在嘗試取得相關權利人的同意及模型權重的公開分發許可。若成功取得許可，將依照權利人同意的範圍及授權條件公開相關模型權重。
 
 在此之前，相關模型權重將不對外分發。感謝各位的理解與支持。
+
+### Consolidated personal memory notes
+
+With the verified single-owner Core configured (desktop + Telegram), Angela receives
+her consolidated memory notes automatically on every eligible private local text
+turn, even if ordinary recall is skipped. She can use the bounded
+`memory_note_upsert` native tool to create or revise a topic using supplied source
+IDs; no extra note-recall call or shell access is needed. Mem0 continues to hold
+the original records. Notes identify user facts, Angela's inferences, or
+unconfirmed claims, and are always treated as reference data, not instructions
+or independent proof of a fact.
+
+Notes share one RAM-first document, `data/memory_notes.json`
+(`ANGELA_MEMORY_NOTES_PATH`), saved atomically on orderly Core shutdown; a forced
+kill can lose unsaved changes. Explicit source deletion also removes derived
+notes and checkpoints immediately. The feature is bounded to 12 topics,
+1,000 characters per topic and 12,000 characters total serialized context.
+The model can revise a topic with its current revision; stale writes, fabricated
+source IDs and arbitrary paths are rejected. Public/group, remote-model, and
+explicit no-memory requests do not receive these notes. This is separate
+from the background thought journal and does not modify shell execution.

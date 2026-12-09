@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import json
 from pathlib import Path
 import re
 import sqlite3
@@ -63,13 +64,16 @@ class TestPhase5ActiveRecallTemporalAssociations(unittest.IsolatedAsyncioTestCas
         self.assertIn("switched to coffee", payload["evidence"])
         self.assertIs(recalled, mem)
 
-        temporal = payload["temporal_context"]
-        self.assertEqual(temporal["earliest_recorded_at"], "2026-12-01T09:00:00+09:00")
-        self.assertEqual(temporal["latest_recorded_at"], "2026-12-08T18:30:00+09:00")
-        self.assertEqual(temporal["event_dates"], ["2026-12-01", "2026-12-08"])
-        self.assertEqual(temporal["revision_signals"], {"history": 1, "clarifications": 1})
-        self.assertIn("src-old", temporal["linked_sources"])
-        self.assertIn("src-new", temporal["linked_sources"])
+        evidence = json.loads(payload["evidence"].split("\n", 1)[1])
+        self.assertEqual(evidence["events"][0]["recorded_at"], "2026-12-01T09:00:00+09:00")
+        self.assertEqual(evidence["events"][1]["event_on"], "2026-12-08")
+        self.assertEqual(evidence["events"][1]["supersedes"], "src-old")
+        self.assertEqual(evidence["history"][0]["support_ids"], ["src-old", "src-new"])
+        self.assertEqual(evidence["clarifications"][0]["clarification_of"], "src-old")
+        self.assertEqual(evidence["associations"][0]["kind"], "correction")
+        self.assertNotIn("linked_sources", payload["evidence"])
+        self.assertNotIn("temporal_context", payload)
+        self.assertEqual(evidence["calendar_window"]["basis"], "month")
 
         merged = merge_observation(RetrievedMemory("", {}), mem)
         self.assertTrue(merged.raw_result["native_memory_recall"])

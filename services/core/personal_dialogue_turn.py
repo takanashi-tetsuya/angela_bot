@@ -23,6 +23,7 @@ MAX_SANDBOX_STEPS_LIMIT = 6
 
 class DialogueRead(str, Enum):
     MEMORY = "recall_personal_memory"
+    MEMORY_NOTE = "memory_note_upsert"
     PUBLIC_NAME = "search_public_name"
     SANDBOX_EXEC = "run_sandbox_command"
 
@@ -169,6 +170,12 @@ class PersonalDialogueTurn:
                     continue
                 next_available.append(cap)
             self.available = tuple(next_available)
+        elif outcome.intent.capability is DialogueRead.MEMORY_NOTE:
+            # One bounded note update per turn. Notes are supplied automatically.
+            self.available = tuple(cap for cap in self.available if cap not in
+                                   {DialogueRead.MEMORY_NOTE, DialogueRead.PUBLIC_NAME})
+            self._offered = tuple(cap for cap in self._offered if cap not in
+                                  {DialogueRead.MEMORY_NOTE, DialogueRead.PUBLIC_NAME})
         elif outcome.intent.capability is DialogueRead.PUBLIC_NAME:
             # Public lookup remains a single bounded read unless sandbox execution is also admitted.
             self.available = tuple(cap for cap in self.available if cap is DialogueRead.SANDBOX_EXEC)
@@ -190,6 +197,7 @@ class PersonalDialogueTurn:
         *,
         read_memory,
         read_public_name,
+        write_memory_note=None,
         run_sandbox=None,
         on_observation=None,
     ):
@@ -202,6 +210,9 @@ class PersonalDialogueTurn:
         if DialogueRead.SANDBOX_EXEC in self.available and run_sandbox is None:
             raise ValueError("Sandbox capability requires a Gateway-backed run_sandbox handler")
 
+        if DialogueRead.MEMORY_NOTE in self.available and write_memory_note is None:
+            raise ValueError("Memory note capability requires an owner-bound handler")
+
         while not self.finished:
             decision = await provider.decide(self.offered, allow_read=bool(self.available))
             if isinstance(decision, DialogueAnswer):
@@ -213,6 +224,9 @@ class PersonalDialogueTurn:
             self.accept(intent)
             if intent.capability is DialogueRead.MEMORY:
                 result = await read_memory(intent.values)
+            elif intent.capability is DialogueRead.MEMORY_NOTE:
+                assert write_memory_note is not None
+                result = await write_memory_note(intent.values)
             elif intent.capability is DialogueRead.PUBLIC_NAME:
                 result = await read_public_name(intent.values)
             elif intent.capability is DialogueRead.SANDBOX_EXEC:

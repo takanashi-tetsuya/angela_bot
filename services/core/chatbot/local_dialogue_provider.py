@@ -126,7 +126,7 @@ class LocalDialogueProvider:
             raise ValueError("Malformed dialogue read")
         capability = DialogueRead(function.get("name"))
         raw = function.get("arguments")
-        intent = ReadIntent(call_id, capability, raw if isinstance(raw, str) and len(raw) <= 2048 else None)
+        intent = ReadIntent(call_id, capability, raw if isinstance(raw, str) and len(raw) <= (8192 if capability is DialogueRead.MEMORY_NOTE else 2048) else None)
         return ReadDecision(intent, message.get("content") or "")
 
     def observe(self, outcome: ReadOutcome, assistant_content: str):

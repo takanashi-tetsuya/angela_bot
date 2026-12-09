@@ -137,6 +137,12 @@ class AdapterRuntime:
                 close_sessions()
         except Exception as exc:
             results.append(exc)
+        try:
+            notes = getattr(self.coordinator, "memory_notes", None)
+            if notes is not None:
+                notes.close()
+        except Exception as exc:
+            results.append(exc)
         psychology = self.psychology_plugin or getattr(self.coordinator, "role_state_store", None)
         if psychology is not None:
             try:
@@ -256,6 +262,9 @@ class AdapterRuntime:
         )
 
     def _forget_character_source(self, identity, session, source_id) -> None:
+        notes = getattr(self.coordinator, "memory_notes", None)
+        if notes is not None:
+            notes.forget_source(source_id)
         self.character_life.forget(identity, session, source_id)
         roles = getattr(self.coordinator, "role_state_store", None)
         if roles is not None or self.role_state_path is not None:
