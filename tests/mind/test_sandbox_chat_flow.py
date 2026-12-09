@@ -138,22 +138,26 @@ class TestLiveSandboxChatWiring(unittest.IsolatedAsyncioTestCase):
             kwargs["transport"] = httpx.MockTransport(_transport_handler)
             return real_async_client(*args, **kwargs)
 
-        with patch.dict(os.environ, {"ANGELA_SANDBOX_SHELL": "1", "ANGELA_NATIVE_MEMORY_TOOL": "1"}):
-            with patch("services.core.chatbot.public_search_agent.httpx.AsyncClient", side_effect=_client_factory):
-                reply = await host.handle(
-                    identity=self.owner,
-                    conversation_key=self.session,
-                    text="工作區に hello.txt を作って中身を見せて",
-                    character_life=life,
-                    defer_commit=True,
-                    turn_needs=TurnNeeds(memory_scope="none", social_plan=False),
-                )
+        with (
+            patch.dict(os.environ, {"ANGELA_SANDBOX_SHELL": "1", "ANGELA_NATIVE_MEMORY_TOOL": "1"}),
+            patch("services.core.chatbot.writer.get_reply_language", return_value="ja"),
+            patch("services.core.chatbot.review.get_reply_language", return_value="ja"),
+            patch("services.core.chatbot.public_search_agent.httpx.AsyncClient", side_effect=_client_factory),
+        ):
+            reply = await host.handle(
+                identity=self.owner,
+                conversation_key=self.session,
+                text="工作區に hello.txt を作って中身を見せて",
+                character_life=life,
+                defer_commit=True,
+                turn_needs=TurnNeeds(memory_scope="none", social_plan=False),
+            )
 
         # Model received BOTH recall_personal_memory and run_sandbox_command!
         self.assertIn("run_sandbox_command", seen_tools[0])
         self.assertIn("recall_personal_memory", seen_tools[0])
         self.assertEqual(reply.generation_metadata["native_sandbox_actions"], 1)
-        self.assertIn("[Sandbox approval required]", reply.text)
+        self.assertIn("【サンドボックス実行の承認待ち】", reply.text)
         match = re.search(r"/sandbox_approve ([0-9a-f]{32})", reply.text)
         self.assertIsNotNone(match, reply.text)
         req_id = match.group(1)
@@ -243,7 +247,7 @@ class TestLiveSandboxChatWiring(unittest.IsolatedAsyncioTestCase):
         self.assertIn("inline-sandbox-42", reply.text)
         self.assertEqual(reply.generation_metadata["native_memory_actions"], 1)
         self.assertEqual(reply.generation_metadata["native_sandbox_actions"], 1)
-        self.assertNotIn("[Sandbox approval required]", reply.text)
+        self.assertNotIn("【サンドボックス実行の承認待ち】", reply.text)
 
 
 if __name__ == "__main__":

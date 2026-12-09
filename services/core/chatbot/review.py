@@ -360,6 +360,9 @@ async def review_reply(host: ConversationCoordinator, turn: RecalledTurn, writer
         # Another reviewer can replace a Japanese draft. Never translate an
         # approved string or persist the wrong reply against its approval hash.
         raise ValueError("Reviewed reply did not meet the persona's Japanese language contract")
+    approval_block = generation_metadata.get("sandbox_approval_block")
+    if isinstance(approval_block, str) and approval_block.strip():
+        result.text = result.text.rstrip() + "\n\n" + approval_block.strip()
     web = turn.request.web or writer.mentioned
     if web is not None and result.text != sourced_draft:
         web.check_reviewed_links(result.text)

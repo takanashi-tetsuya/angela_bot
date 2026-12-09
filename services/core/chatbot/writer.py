@@ -523,6 +523,9 @@ async def generate_reply(host: ConversationCoordinator, turn: RecalledTurn,
     reply_text = str(raw_reply)
     if sandbox_flow is not None and sandbox_bridge is not None and sandbox_bridge.pending_approvals:
         sandbox_flow.register_pending(identity, turn.request.session_key, sandbox_bridge.pending_approvals)
-        preview_block = format_approval_preview_block(sandbox_bridge.pending_approvals)
-        reply_text = reply_text.rstrip() + "\n\n" + preview_block
+        # Attach approval preview via metadata so review_reply validates Angela's
+        # Japanese prose first and appends the exact gateway preview verbatim afterwards.
+        generation_metadata["sandbox_approval_block"] = format_approval_preview_block(
+            sandbox_bridge.pending_approvals
+        )
     return reply_text, generation_metadata

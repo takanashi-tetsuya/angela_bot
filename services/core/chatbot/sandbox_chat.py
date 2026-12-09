@@ -48,23 +48,23 @@ def format_approval_preview_block(pending_items: Sequence[PendingSandboxApproval
         p = entry.preview
         argv = p.get("argv") or []
         cmd_preview = " ".join(shlex.quote(str(a)) for a in argv) if isinstance(argv, list) else str(argv)
-        roots = ", ".join(str(r) for r in (p.get("writable_roots") or [])) or "(none)"
-        new_roots = [str(r) for r in (p.get("new_writable_roots") or [])]
-        domains = ", ".join(str(d) for d in (p.get("allowed_domains") or [])) or "none"
+        roots = ", ".join(f"`{r}`" for r in (p.get("writable_roots") or [])) or "`none`"
+        new_roots = [f"`{r}`" for r in (p.get("new_writable_roots") or [])]
+        domains = ", ".join(f"`{d}`" for d in (p.get("allowed_domains") or [])) or "`none`"
         net_mode = str(p.get("network_mode", "restricted"))
         lines = [
-            "[Sandbox approval required]",
-            f"Command: {cmd_preview}",
-            f"CWD: {p.get('cwd', '')}",
-            f"Writable roots: {roots}",
+            "【サンドボックス実行の承認待ち】",
+            f"コマンド: `{cmd_preview}`",
+            f"作業ディレクトリ: `{p.get('cwd', '')}`",
+            f"書き込み許可: {roots}",
         ]
         if new_roots:
-            lines.append(f"New writable roots (first-time confirmation): {', '.join(new_roots)}")
+            lines.append(f"初回確認ディレクトリ: {', '.join(new_roots)}")
         lines.extend(
             [
-                f"Network: {net_mode} (allowed domains: {domains})",
-                f"Approve: /sandbox_approve {entry.request_id}",
-                f"Deny: /sandbox_deny {entry.request_id}",
+                f"ネットワーク: `{net_mode}`（許可ドメイン: {domains}）",
+                f"承認: /sandbox_approve {entry.request_id}",
+                f"拒否: /sandbox_deny {entry.request_id}",
             ]
         )
         blocks.append("\n".join(lines))
