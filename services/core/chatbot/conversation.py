@@ -52,14 +52,23 @@ class ConversationSessionBuffer:
     def _durable_scope(self, key):
         if self.recent_store is None:
             return None
-        canonical = self.personal_owner.telegram_session if self.personal_owner else DESKTOP_SESSION
         scoped = self.scope_key(key)
-        return scoped if scoped == canonical else None
+        if self.personal_owner:
+            return scoped if scoped == self.personal_owner.telegram_session else None
+        if scoped == DESKTOP_SESSION or re.fullmatch(r"telegram:([1-9][0-9]{0,18}):root:\1", scoped):
+            return scoped
+        return None
 
     def _allows(self, identity, session):
         if self.personal_owner:
             return self.personal_owner.allows(identity, session)
-        return identity.key == "desktop:local" and session == DESKTOP_SESSION
+        if identity.key == "desktop:local" and session == DESKTOP_SESSION:
+            return True
+        # Only the exact authenticated private Telegram root; groups, other
+        # speakers and topics never inherit this durable context.
+        return (identity.platform == "telegram"
+                and re.fullmatch(r"[1-9][0-9]{0,18}", identity.platform_user_id) is not None
+                and session == f"telegram:{identity.platform_user_id}:root:{identity.platform_user_id}")
 
     def add_delivered_exchange(self, identity, session, user_text, reply_text, *,
                                user_id, reply_id, source_user_text=None, delivered_at=None):

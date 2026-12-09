@@ -66,8 +66,8 @@ async def create_runtime(runtime_type, *, memory_factory: Callable[[Path], Memor
                 "USER_MODEL_SETTINGS_PATH", "data/user_model_settings.json"
             )
         )
-        recent_store = (RecentContextStore(PROJECT_ROOT / "data/recent_context.sqlite")
-                        if character_life is not None else None)
+        # Working context is independent of background character-life mode.
+        recent_store = RecentContextStore(PROJECT_ROOT / "data/recent_context.sqlite")
         sessions = ConversationSessionBuffer(working_memory_window, recent_store=recent_store,
                                              personal_owner=personal_owner)
         request_planner = ChatRequestPlanner(

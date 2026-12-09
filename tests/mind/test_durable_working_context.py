@@ -72,6 +72,24 @@ class DurableWorkingContext(unittest.TestCase):
             self.add(b, "c"*32, "spoofed", identity=OTHER, session=OWNER.telegram_session)
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
 
+    def test_private_telegram_restart_without_character_life_owner_binding(self):
+        b = self.open(owner=None)
+        self.add(b, "a"*32, "previous private turn", identity=TELEGRAM,
+                 session=OWNER.telegram_session)
+        self.add(b, "b"*32, "desktop separately")
+        self.add(b, "c"*32, "group conversation", identity=OTHER,
+                 session="telegram:-100:root:group:-100:root:43")
+        restored = self.open(owner=None)
+        self.assertEqual([t.content for t in restored.get_for(TELEGRAM, OWNER.telegram_session)],
+                         ["previous private turn", "答え：previous private turn"])
+        self.assertEqual([t.content for t in restored.get_for(DESKTOP, DESKTOP_SESSION)],
+                         ["desktop separately", "答え：desktop separately"])
+        self.assertFalse(restored.get_for(OTHER, OWNER.telegram_session))
+        self.assertFalse(restored.get_for(OTHER, "telegram:-100:root:group:-100:root:43"))
+        self.assertEqual(restored.clear(OWNER.telegram_session, identity=OTHER), 0)
+        self.assertEqual(restored.clear(OWNER.telegram_session, identity=TELEGRAM), 2)
+        self.assertFalse(self.open(owner=None).get_for(TELEGRAM, OWNER.telegram_session))
+
     def test_unconfirmed_and_other_session_not_persisted(self):
         b = self.open()
         b.add(DESKTOP_SESSION, "assistant", "ephemeral speech")
@@ -120,6 +138,40 @@ class DurableWorkingContext(unittest.TestCase):
 
 
 class DeliveryEntryPointTests(unittest.IsolatedAsyncioTestCase):
+    async def test_startup_enables_context_without_character_life(self):
+        from unittest.mock import AsyncMock, Mock, patch
+        from services.core.chatbot import startup
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            memory = Mock(backend_name="sennmem", supports_documents=False)
+            memory.initialize = AsyncMock()
+            memory.close = AsyncMock()
+            def runtime_type(**kwargs):
+                return SimpleNamespace(**kwargs, retry_delivery_commits=AsyncMock())
+            async def launch():
+                with patch.object(startup, "PROJECT_ROOT", root), patch.dict("os.environ", {
+                    "CONVERSATION_INBOX_DIR": "data/inbox",
+                    "USER_MODEL_SETTINGS_PATH": "data/settings.json",
+                    "ADAPTER_EVENT_DB_PATH": "data/events.db",
+                    "ADAPTER_DELIVERY_DB_PATH": "data/delivery.db",
+                }):
+                    return await startup.create_runtime(runtime_type, memory_factory=lambda _: memory,
+                        psychology_factory=lambda *_: None, engine_factory=lambda _: Mock(), character_life=None)
+            first = await launch()
+            try:
+                first.coordinator.sessions.add_delivered_exchange(TELEGRAM, OWNER.telegram_session,
+                    "前の会話", "覚えているわ", user_id="startup-user", reply_id="startup-reply")
+            finally:
+                first.delivery_ledger.close()
+                first.event_deduplicator.close()
+            second = await launch()
+            try:
+                self.assertEqual([t.content for t in second.coordinator.sessions.get_for(TELEGRAM, OWNER.telegram_session)],
+                                 ["前の会話", "覚えているわ"])
+            finally:
+                second.delivery_ledger.close()
+                second.event_deduplicator.close()
+
     async def test_outbox_persists_only_acknowledged_turns(self):
         from services.core.chatbot.delivery import DeliveryLedger
         from services.core.chatbot.outbox import DeliveryOutbox
