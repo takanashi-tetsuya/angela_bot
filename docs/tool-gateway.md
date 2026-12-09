@@ -80,3 +80,7 @@ ANGELA_TEST_PODMAN=1 .venv/bin/python -m unittest tests.mind.test_native_diagnos
 主模型的每次正常回覆都附有應用程式提供的當前時鐘，精確至分鐘，不會將時間當作歷史記憶。已授權私聊可在 `.env` 設定 `ANGELA_TIMEZONE=Asia/Tokyo`，未設定時使用主機時區；其他會話只取得 UTC。明確詢問「現在幾點」或「今何時？」會即時讀取時鐘並由本機模型組織回覆。
 
 天氣功能預設關閉；操作者可在 `.env` 選擇 `ANGELA_WEATHER_ENABLED=1` 並設定 `ANGELA_WEATHER_LOCATION=Tokyo, Japan`（可省略，當未指定城市時會詢問）。僅在已授權私聊的明確查詢中使用固定的 Open-Meteo HTTPS 地理編碼與預報接口，傳送公開城市名及氣象查詢座標，不傳送對話、記憶、憑證或精確住址。支援今日、明日與目前天氣，例如「東京明天天氣」「今日の天気を教えて」，也可使用 `/weather Tokyo, Japan`。城市模糊或外部接口失敗時不猜測。自然語言回覆由本機模型組織並附上帶時間與地點的原始氣象數值及來源，送達後進入工作記憶；斜線命令及模型敘述失敗只回傳英文資料，不進入工作記憶。氣象資料是模型推估與預報，不是直接觀測；服務依其使用條款及來源標註使用。[Open-Meteo 預報 API](https://open-meteo.com/en/docs) · [城市查詢 API](https://open-meteo.com/en/docs/geocoding-api)。
+
+### Native diagnostic proposal review
+
+設定 `ANGELA_REVIEWED_DIAGNOSTIC_AGENT=1` 可讓有權限的自然語言本機診斷使用原生 tool call；模型提交 argv 和理由，獨立本地規則只將與既有已註冊唯讀診斷完全一致的提案交給原有 Gateway。Gateway 再次驗證並執行固定診斷模組，模型收到與 call ID 配對的真實 tool observation，最後生成自然語言回覆。未知命令不執行，已有的 Podman 註冊測試仍走一次性人工審核。沒有新增主機 Shell 執行器。斜線診斷仍直接輸出英文實測資料。

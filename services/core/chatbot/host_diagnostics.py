@@ -204,6 +204,14 @@ async def diagnostic_reply(identity, text, conversation_key=None):
         return "Local diagnostics are not authorized in this conversation."
     if intent == "help":
         return _USAGE
+    if not text.strip().startswith("/") and os.getenv("ANGELA_REVIEWED_DIAGNOSTIC_AGENT") == "1":
+        from services.core.chatbot.reviewed_diagnostics_agent import agent_reply
+        permitted = (TOOLS[intent],) if intent in TOOLS else tuple(TOOLS[name] for name in candidates)
+        try:
+            return await agent_reply(text, permitted, _execute)
+        except (OSError, ValueError, RuntimeError):
+            logger.warning("Reviewed diagnostic agent configuration unavailable")
+            return "Diagnostic agent unavailable. No operation was executed."
     if intent is None:
         try:
             intent = await asyncio.wait_for(_model_choice(text, candidates), timeout=35)
