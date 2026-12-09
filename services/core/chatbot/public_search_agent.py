@@ -104,24 +104,40 @@ def permitted_term(term, source_text, platform, persona_names=()):
 
 async def generate_with_public_tool(engine, *, messages, system_prompt, source_text, platform,
                                     request_options=None, search=None, transport=None, timeout=45.0,
-                                    memory_recall=None, public_enabled=True, on_observation=None):
-    """Return (answer, evidence), pairing a native action and its tool observation.
-    Public lookup retains its existing restrictions; private queries use an owner-bound callback.
+                                    memory_recall=None, public_enabled=True, sandbox_bridge=None,
+                                    on_observation=None):
+    """Return (answer, evidence), pairing native actions and their tool observations.
+    Public lookup retains its existing restrictions; private queries use an owner-bound callback;
+    sandbox commands are admitted only when an explicit GatewaySandboxBridge is supplied.
     """
     if not native_supported(engine):
         raise ValueError("Native public tool requires one local text model")
     public_enabled = bool(public_enabled and not _NO_SEARCH.search(source_text))
-    if not public_enabled and memory_recall is None:
+    if not public_enabled and memory_recall is None and sandbox_bridge is None:
         raise ValueError("No native tool authorized on this turn")
     config = engine.configs[0].with_options(request_options)
     if not all(isinstance(msg.content, str) and msg.role in {"user", "assistant", "system"} for msg in messages):
         raise ValueError("Native public lookup accepts text only")
-    schemas = {DialogueRead.PUBLIC_NAME: _TOOL_SCHEMA, DialogueRead.MEMORY: _MEMORY_SCHEMA}
+    schemas = {
+        DialogueRead.PUBLIC_NAME: _TOOL_SCHEMA,
+        DialogueRead.MEMORY: _MEMORY_SCHEMA,
+    }
+    sandbox_guidance = ""
+    if sandbox_bridge is not None:
+        from services.core.sandbox_dialogue_bridge import SANDBOX_EXEC_GUIDANCE, SANDBOX_EXEC_TOOL_SCHEMA
+        schemas[DialogueRead.SANDBOX_EXEC] = SANDBOX_EXEC_TOOL_SCHEMA
+        sandbox_guidance = SANDBOX_EXEC_GUIDANCE
     available = tuple(cap for cap, enabled in (
-        (DialogueRead.PUBLIC_NAME, public_enabled), (DialogueRead.MEMORY, memory_recall is not None)) if enabled)
+        (DialogueRead.PUBLIC_NAME, public_enabled),
+        (DialogueRead.MEMORY, memory_recall is not None),
+        (DialogueRead.SANDBOX_EXEC, sandbox_bridge is not None),
+    ) if enabled)
     state = PersonalDialogueTurn(available)
-    guidance = "\n\n".join(filter(None, (_TOOL_PROMPT if public_enabled else "",
-                                           _MEMORY_PROMPT if memory_recall is not None else "")))
+    guidance = "\n\n".join(filter(None, (
+        _TOOL_PROMPT if public_enabled else "",
+        _MEMORY_PROMPT if memory_recall is not None else "",
+        sandbox_guidance,
+    )))
     wire = [{"role": "system", "content": system_prompt + "\n\n" + guidance}]
     wire += [{"role": msg.role, "content": msg.content} for msg in messages]
     limit = min(float(timeout), float(config.timeout_seconds or timeout))
@@ -149,7 +165,7 @@ async def generate_with_public_tool(engine, *, messages, system_prompt, source_t
         return {"status": "ok", "evidence": json.loads(evidence.writer_message())}
 
     def observed(name, status):
-        LOG.info("Personal dialogue read %s: %s", name, status)
+        LOG.info("Personal dialogue action %s: %s", name, status)
         if on_observation is not None:
             on_observation(name, status)
 
@@ -158,8 +174,13 @@ async def generate_with_public_tool(engine, *, messages, system_prompt, source_t
                                      transport=transport, timeout=limit) as client:
             provider = LocalDialogueProvider(config, wire=wire, client=client, schemas=schemas)
             try:
-                answer = await state.run(provider, read_memory=read_memory, read_public_name=read_public_name,
-                                         on_observation=observed)
+                answer = await state.run(
+                    provider,
+                    read_memory=read_memory,
+                    read_public_name=read_public_name,
+                    run_sandbox=sandbox_bridge.execute_intent if sandbox_bridge is not None else None,
+                    on_observation=observed,
+                )
                 return answer, evidence
             except (ValueError, KeyError, IndexError, TypeError, RuntimeError, OSError, TimeoutError, httpx.HTTPError):
                 if evidence is not None:

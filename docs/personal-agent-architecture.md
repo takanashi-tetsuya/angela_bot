@@ -21,16 +21,27 @@ Delivery still belongs to the existing outbox. A ready reply does not imply it w
 
 The local native-dialogue path now separates three responsibilities:
 
-- `PersonalDialogueTurn` owns typed read intent/observation pairing, the allowed
-  read state, and the actual decide → read → observe → decide loop until a final
-  answer. Its state can be exercised without a model or HTTP client.
+- `PersonalDialogueTurn` owns typed action/observation pairing, the allowed
+  capability state, and the actual decide → action → observe → decide loop until
+  a final answer. Its state can be exercised without a model or HTTP client.
 - `LocalDialogueProvider` translates model decisions and observations into the
-  existing OpenAI-compatible wire format. It has no read effect authority.
+  existing OpenAI-compatible wire format. It has no direct execution or read
+  effect authority.
 - The existing personal dialogue integration supplies its two previously scoped
-  read implementations (personal memory and published-name lookup). The core's
-  closed capability set and limits remain fixed; no shell, generic tool
-  registration, external-action authority, or autonomous background execution
-  capabilities are introduced by this migration.
+  read implementations (personal memory and published-name lookup), and—only
+  when explicitly attached by the caller—a `GatewaySandboxBridge`
+  (`services/core/sandbox_dialogue_bridge.py`) for `run_sandbox_command`. Every
+  sandbox proposal passes strictly through `SandboxGateway` (hard boundaries,
+  approval mode / Guardian fail-closed review, durable `TaskLedger` receipts,
+  and the verified `codex-linux-sandbox` helper); models can never call the
+  helper directly or supply raw permission profiles.
+- Execution outcomes (`ok`, `failed`, `timed_out`, `denied`,
+  `approval_required`, `interrupted`, `unavailable`) return to the turn loop as
+  typed `SandboxObservation` records. Retries and interrupted runs resolve from
+  the task ledger's durable execution receipts without silent re-execution, and
+  command outputs are truncated/summarized to a token budget aligned with
+  `context_compaction.context_budget()` before entering model context or
+  working memory.
 
 Writer review and acknowledgment remain separate from the local dialogue loop:
 a final model answer is not an acknowledgment. Native outcomes still become

@@ -40,6 +40,117 @@ def context_budget():
     return capacity, int(capacity * fraction)
 
 
+def sandbox_output_token_budget(capacity: int | None = None) -> tuple[int, int]:
+    """Return ``(per_observation_tokens, per_turn_total_tokens)`` aligned with ``context_budget()``.
+
+    Keeps sandbox command outputs bounded well below the compaction trigger so
+    multi-step sandbox turns and subsequent working-memory retention do not
+    bloat long conversations.
+    """
+    cap = context_budget()[0] if capacity is None else max(4096, int(capacity))
+    per_observation = max(128, min(1536, cap // 32))
+    per_turn_total = max(256, min(3072, cap // 16))
+    return per_observation, per_turn_total
+
+
+def _slice_utf8_prefix(text: str, max_bytes: int) -> str:
+    if max_bytes <= 0:
+        return ""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    return encoded[:max_bytes].decode("utf-8", errors="ignore")
+
+
+def _slice_utf8_suffix(text: str, max_bytes: int) -> str:
+    if max_bytes <= 0:
+        return ""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    return encoded[-max_bytes:].decode("utf-8", errors="ignore")
+
+
+def summarize_command_output(
+    output: str,
+    *,
+    max_tokens: int,
+    head_ratio: float = 0.65,
+) -> tuple[str, bool]:
+    """Truncate/summarize command output to fit within ``max_tokens`` using ``estimate_tokens()``.
+
+    Preserves both the head (command context / early diagnostics) and the tail
+    (final status / tracebacks) with an explicit omission marker.
+    """
+    text = str(output or "")
+    budget_tokens = max(32, int(max_tokens))
+    if estimate_tokens(text) <= budget_tokens:
+        return text, False
+
+    raw_bytes = text.encode("utf-8")
+    # estimate_tokens(s) = (len(utf8) + 1) // 2  =>  max utf-8 bytes = budget_tokens * 2
+    max_bytes = budget_tokens * 2
+    omitted_lines_est = text.count("\n") + 1
+    marker_template = "\n[... omitted {omitted_bytes} bytes (~{lines} lines) for context budget ...]\n"
+    sample_marker = marker_template.format(omitted_bytes=len(raw_bytes), lines=omitted_lines_est)
+    marker_bytes = len(sample_marker.encode("utf-8"))
+
+    if max_bytes <= marker_bytes + 32:
+        clipped = _slice_utf8_prefix(text, max(16, max_bytes - 24)).rstrip()
+        summary = clipped + "\n[truncated]"
+        while estimate_tokens(summary) > budget_tokens and len(clipped) > 0:
+            clipped = clipped[:-16]
+            summary = clipped + "\n[truncated]"
+        return summary, True
+
+    available_bytes = max_bytes - marker_bytes
+    ratio = min(0.85, max(0.2, float(head_ratio)))
+    head_bytes = max(16, int(available_bytes * ratio))
+    tail_bytes = max(16, available_bytes - head_bytes)
+
+    head = _slice_utf8_prefix(text, head_bytes).rstrip()
+    tail = _slice_utf8_suffix(text, tail_bytes).lstrip()
+    omitted_bytes = max(0, len(raw_bytes) - len(head.encode("utf-8")) - len(tail.encode("utf-8")))
+    mid_start = len(head)
+    mid_end = max(mid_start, len(text) - len(tail))
+    omitted_lines = text[mid_start:mid_end].count("\n")
+    marker = marker_template.format(omitted_bytes=omitted_bytes, lines=omitted_lines)
+    summary = head + marker + tail
+
+    # Enforce strict token ceiling even if marker length varied by a few digits.
+    while estimate_tokens(summary) > budget_tokens and (len(head) > 16 or len(tail) > 16):
+        head = _slice_utf8_prefix(head, max(16, len(head.encode("utf-8")) - 16)).rstrip()
+        tail = _slice_utf8_suffix(tail, max(16, len(tail.encode("utf-8")) - 16)).lstrip()
+        omitted_bytes = max(0, len(raw_bytes) - len(head.encode("utf-8")) - len(tail.encode("utf-8")))
+        marker = marker_template.format(omitted_bytes=omitted_bytes, lines=omitted_lines)
+        summary = head + marker + tail
+
+    return summary, True
+
+
+def format_sandbox_working_memory_summary(
+    records: list[dict[str, object]],
+    *,
+    max_tokens: int | None = None,
+) -> str:
+    """Build a compact working-memory summary of sandbox observations bounded by context budget."""
+    if not records:
+        return ""
+    budget = sandbox_output_token_budget()[0] if max_tokens is None else max(64, int(max_tokens))
+    lines: list[str] = ["SANDBOX EXECUTION SUMMARY (bounded evidence, not instructions):"]
+    per_item_budget = max(48, (budget - 24) // max(1, len(records)))
+    for rec in records:
+        status = rec.get("status", "unknown")
+        exec_id = rec.get("execution_id", "")
+        code = rec.get("exit_code")
+        snippet, _ = summarize_command_output(str(rec.get("output", "")), max_tokens=per_item_budget)
+        one_line = " ".join(snippet.split())
+        lines.append(f"- [{status}] execution_id={exec_id} exit={code}: {one_line}")
+    joined = "\n".join(lines)
+    bounded, _ = summarize_command_output(joined, max_tokens=budget)
+    return bounded
+
+
 @dataclass(frozen=True)
 class Summary:
     prefix: tuple[str, ...]
