@@ -151,6 +151,8 @@ class NativePublicToolTests(unittest.IsolatedAsyncioTestCase):
             self.engine.generate_response.assert_not_awaited()
             self.assertIn("八目迷", actual.text)
             self.assertNotIn("[1]", actual.text)
+            self.assertEqual([row["phase"] for row in actual.generation_metadata["agent_turn_events"]],
+                             ["admitted", "recalled", "prepared", "generated", "reviewed", "reply_ready"])
 
     async def test_runtime_does_not_preschedule_search_on_native_owner_turn(self):
         import asyncio
