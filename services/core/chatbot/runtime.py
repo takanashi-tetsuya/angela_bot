@@ -290,6 +290,12 @@ class AdapterRuntime:
     async def retry_delivery_commits(self) -> None:
         await self._retry_delivery_commits()
 
+    def _turn_owner_key(self, identity: PlatformIdentity, session: str) -> str:
+        # The canonical personal owner may have two transport identities.
+        # Only the authenticated private surfaces share ordering.
+        owner = getattr(getattr(self.coordinator, "sessions", None), "personal_owner", None)
+        return owner.memory_scope(identity, session)[0].key if owner and owner.allows(identity, session) else identity.key
+
     def _role_state_lock(self, identity_key: str) -> asyncio.Lock | None:
         if getattr(self.coordinator, "role_state_store", None) is None:
             return None
@@ -310,7 +316,7 @@ class AdapterRuntime:
                     await self.outbox.commit(row)
                     continue
                 payload = json.loads(row["payload"])
-                owner = PlatformIdentity(**payload["identity"]).key
+                owner = self._turn_owner_key(PlatformIdentity(**payload["identity"]), payload["conversation_key"])
                 if identity_key is not None and owner != identity_key:
                     continue
                 if role_lock_held:
@@ -349,7 +355,8 @@ class AdapterRuntime:
                 self.session_state = PersonalSessionState()
             send_text, settle = locks.enter_context(self.session_state.admission(
                 allowed=bool(life and life.allows(identity, key)), send=send_text))
-            role_lock = self._role_state_lock(identity.key)
+            owner_key = self._turn_owner_key(identity, key)
+            role_lock = self._role_state_lock(owner_key)
             if role_lock is not None:
                 await locks.enter_async_context(role_lock)
             scope = getattr(getattr(self.coordinator, "sessions", None), "scope_key", lambda value: value)(key)
@@ -359,7 +366,7 @@ class AdapterRuntime:
             else:
                 # This lock spans planning, generation, sending and commit.
                 # Other users' pending writes must acquire their own locks.
-                await self._retry_delivery_commits(identity_key=identity.key, role_lock_held=True)
+                await self._retry_delivery_commits(identity_key=owner_key, role_lock_held=True)
             if claims and self.delivery_ledger is not None:
                 row = self.delivery_ledger.find(claims)
                 if row is not None:

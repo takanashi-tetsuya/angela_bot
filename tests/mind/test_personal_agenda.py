@@ -100,3 +100,34 @@ class AgendaTests(unittest.IsolatedAsyncioTestCase):
             settle(True)
         self.assertEqual(state.snapshot()[0][-1].phase, "unconfirmed")
         self.assertNotIn("reply", repr(state.snapshot()))
+
+    async def test_verified_surfaces_share_recovery_order(self):
+        import json
+        from types import SimpleNamespace as NS
+        from services.core.chatbot.runtime import AdapterRuntime
+        from packages.protocol.contracts.personal_owner import PersonalOwner, DESKTOP_SESSION
+        from services.core.chatbot.conversation import ConversationSessionBuffer
+        owner = PersonalOwner("42")
+        local = PlatformIdentity("desktop", "local")
+        telegram = PlatformIdentity("telegram", "42")
+        other = PlatformIdentity("telegram", "43")
+        sessions = ConversationSessionBuffer(personal_owner=owner)
+        runtime = AdapterRuntime.__new__(AdapterRuntime)
+        runtime.coordinator = NS(sessions=sessions, role_state_store=object())
+        runtime._role_state_locks = {}
+        def row(identity, key, identifier):
+            return {"id": identifier, "payload": json.dumps({"identity": {
+                "platform": identity.platform, "platform_user_id": identity.platform_user_id},
+                "conversation_key": key})}
+        rows = [row(local, DESKTOP_SESSION, "desktop"), row(telegram, owner.telegram_session, "telegram"),
+                row(other, owner.telegram_session, "other")]
+        runtime.delivery_ledger = NS(pending_commits=lambda: rows)
+        from unittest.mock import Mock, patch, PropertyMock
+        outbox = NS(commit=AsyncMock(), retry_mind_handoffs=Mock())
+        with patch.object(AdapterRuntime, "outbox", new_callable=PropertyMock, return_value=outbox):
+            key = runtime._turn_owner_key(local, DESKTOP_SESSION)
+            self.assertEqual(key, runtime._turn_owner_key(telegram, owner.telegram_session))
+            self.assertNotEqual(key, runtime._turn_owner_key(other, owner.telegram_session))
+            async with runtime._role_state_lock(key):
+                await runtime._retry_delivery_commits(identity_key=key, role_lock_held=True)
+            self.assertEqual([c.args[0]["id"] for c in outbox.commit.await_args_list], ["desktop","telegram"])
