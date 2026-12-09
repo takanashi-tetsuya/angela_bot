@@ -45,6 +45,10 @@ class ConversationSessionBuffer:
         self.recent_store = recent_store
         self._messages: OrderedDict[str, deque[ChatTurn]] = OrderedDict()
 
+    def close(self):
+        if self.recent_store is not None:
+            self.recent_store.close()
+
     def scope_key(self, key):
         key = str(key)
         return self.personal_owner.session_key(key) if self.personal_owner else key
@@ -72,7 +76,7 @@ class ConversationSessionBuffer:
 
     def add_delivered_exchange(self, identity, session, user_text, reply_text, *,
                                user_id, reply_id, source_user_text=None, delivered_at=None):
-        """Persist the pair atomically only after transport acknowledgement."""
+        """Keep the pair in RAM after transport acknowledgement."""
         scope = self._durable_scope(session)
         if scope is not None:
             if not self._allows(identity, session):

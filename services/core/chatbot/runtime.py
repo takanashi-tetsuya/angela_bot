@@ -127,6 +127,13 @@ class AdapterRuntime:
                 await reviewed.close()
         except Exception as exc:
             results.append(exc)
+        try:
+            sessions = getattr(self.coordinator, "sessions", None)
+            close_sessions = getattr(sessions, "close", None)
+            if close_sessions is not None:
+                close_sessions()
+        except Exception as exc:
+            results.append(exc)
         psychology = self.psychology_plugin or getattr(self.coordinator, "role_state_store", None)
         if psychology is not None:
             try:

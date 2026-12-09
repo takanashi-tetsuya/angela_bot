@@ -1,12 +1,13 @@
 """Bounded, locally persisted working context for the verified personal owner.
 
-This is a projection of confirmed delivery, never a log of pending model output.
+Confirmed exchanges are projected into RAM and batch-saved on orderly shutdown.
+Explicit privacy deletions persist immediately; no ordinary turn touches disk.
 Source identifiers (without content) prevent retry from resurrecting cleared,
 forgotten, or evicted exchanges. Old outbox rows are not bulk imported.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, closing
 import os
 from pathlib import Path
 import sqlite3
@@ -20,7 +21,7 @@ class RecentContextStore:
         self.clock = clock
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._validate_path(create=True)
-        with self._db(write=True) as db:
+        with self._disk(write=True) as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS recent_exchange (
                     scope TEXT NOT NULL,
@@ -42,6 +43,16 @@ class RecentContextStore:
                     cleared_at REAL NOT NULL
                 );
             """)
+        self._ram = sqlite3.connect(":memory:")
+        self._ram.row_factory = sqlite3.Row
+        self._ram.execute("PRAGMA secure_delete=ON")
+        # Read the prior snapshot once, outside a transaction.
+        self._validate_path()
+        with closing(sqlite3.connect(self.path, timeout=5)) as disk:
+            disk.backup(self._ram)
+        self._pending = set()
+        self._limits = {}
+        self._closed = False
 
     def _validate_path(self, *, create=False):
         # SQLite uses paths for its rollback journal. Require an operator-owned,
@@ -66,7 +77,7 @@ class RecentContextStore:
             os.close(directory)
 
     @contextmanager
-    def _db(self, *, write=False):
+    def _disk(self, *, write=False):
         self._validate_path()
         db = sqlite3.connect(self.path, timeout=5)
         db.row_factory = sqlite3.Row
@@ -78,6 +89,48 @@ class RecentContextStore:
         finally:
             db.close()
 
+    @contextmanager
+    def _db(self, *, write=False):
+        if self._closed:
+            raise RuntimeError("Recent context is closed")
+        with self._ram:
+            yield self._ram
+
+    @staticmethod
+    def _prune(db, scope, max_messages):
+        db.execute("""DELETE FROM recent_exchange WHERE scope=? AND source_id IN (
+            SELECT source_id FROM recent_exchange WHERE scope=?
+            ORDER BY delivered_at DESC, source_id DESC LIMIT -1 OFFSET ?)""",
+                   (scope, scope, max(1, max_messages // 2)))
+
+    def flush(self):
+        """Merge only this process's new IDs and bounded live rows in one commit."""
+        if self._closed or not self._pending:
+            return
+        with self._disk(write=True) as disk:
+            for scope, source_id in self._pending:
+                seen = disk.execute("INSERT OR IGNORE INTO recent_seen VALUES (?, ?)", (scope, source_id))
+                if seen.rowcount != 1:
+                    continue
+                row = self._ram.execute("SELECT * FROM recent_exchange WHERE scope=? AND source_id=?",
+                                        (scope, source_id)).fetchone()
+                if row is None:
+                    continue
+                cutoff = disk.execute("SELECT cleared_at FROM recent_clear WHERE scope=?", (scope,)).fetchone()
+                if cutoff is not None and row["delivered_at"] <= cutoff[0]:
+                    continue
+                disk.execute("INSERT INTO recent_exchange VALUES (?, ?, ?, ?, ?, ?, ?)", tuple(row))
+            for scope, limit in self._limits.items():
+                self._prune(disk, scope, limit)
+        self._pending.clear()
+        self._limits.clear()
+
+    def close(self):
+        if not self._closed:
+            self.flush()
+            self._ram.close()
+            self._closed = True
+
     def append(self, scope, source_id, reply_id, user_text, source_user_text, reply_text,
                *, delivered_at, max_messages):
         with self._db(write=True) as db:
@@ -85,6 +138,8 @@ class RecentContextStore:
                               (scope, source_id))
             if seen.rowcount != 1:
                 return
+            self._pending.add((scope, source_id))
+            self._limits[scope] = max_messages
             cutoff = db.execute("SELECT cleared_at FROM recent_clear WHERE scope=?",
                                 (scope,)).fetchone()
             if cutoff is not None and delivered_at <= cutoff[0]:
@@ -94,10 +149,7 @@ class RecentContextStore:
                         delivered_at))
             # Keep complete exchanges, never an orphaned reply. Seen IDs contain
             # no message content, and survive eviction to make retries idempotent.
-            db.execute("""DELETE FROM recent_exchange WHERE scope=? AND source_id IN (
-                SELECT source_id FROM recent_exchange WHERE scope=?
-                ORDER BY delivered_at DESC, source_id DESC LIMIT -1 OFFSET ?)""",
-                       (scope, scope, max(1, max_messages // 2)))
+            self._prune(db, scope, max_messages)
 
     def read(self, scope, max_messages):
         with self._db() as db:
@@ -109,15 +161,24 @@ class RecentContextStore:
         return list(reversed(rows)), cutoff[0] if cutoff else -1.0
 
     def clear(self, scope):
+        cutoff = self.clock()
+        # Explicit deletion is a privacy action: commit its tombstone even if
+        # the program subsequently crashes, without saving unrelated turns.
+        with self._disk(write=True) as db:
+            db.execute("DELETE FROM recent_exchange WHERE scope=?", (scope,))
+            db.execute("""INSERT INTO recent_clear VALUES (?, ?)
+                ON CONFLICT(scope) DO UPDATE SET cleared_at=max(cleared_at, excluded.cleared_at)""",
+                       (scope, cutoff))
         with self._db(write=True) as db:
             count = db.execute("DELETE FROM recent_exchange WHERE scope=?", (scope,)).rowcount
             db.execute("""INSERT INTO recent_clear VALUES (?, ?)
                 ON CONFLICT(scope) DO UPDATE SET cleared_at=max(cleared_at, excluded.cleared_at)""",
-                       (scope, self.clock()))
+                       (scope, cutoff))
         return count * 2
 
     def forget(self, scope, source_id):
-        with self._db(write=True) as db:
-            db.execute("INSERT OR IGNORE INTO recent_seen VALUES (?, ?)", (scope, source_id))
-            db.execute("DELETE FROM recent_exchange WHERE scope=? AND source_id=?",
-                       (scope, source_id))
+        for transaction in (self._disk, self._db):
+            with transaction(write=True) as db:
+                db.execute("INSERT OR IGNORE INTO recent_seen VALUES (?, ?)", (scope, source_id))
+                db.execute("DELETE FROM recent_exchange WHERE scope=? AND source_id=?",
+                           (scope, source_id))
