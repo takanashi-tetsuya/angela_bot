@@ -10,6 +10,25 @@ The platform-independent `PersonalConversationAgent` now owns the admitted conve
 
 Delivery still belongs to the existing outbox. A ready reply does not imply it was sent, and only confirmed delivery may become persistent dialogue. The existing bounded read-only tool paths, permission checks, and context compaction stay unchanged. No new execution grants are introduced. This is a structural first migration, not a complete general-purpose Agent runtime.
 
+## Protocol-independent personal dialogue turn loop
+
+The local native-dialogue path now separates three responsibilities:
+
+- `PersonalDialogueTurn` owns typed read intent/observation pairing, the allowed
+  read state, and the actual decide → read → observe → decide loop until a final
+  answer. Its state can be exercised without a model or HTTP client.
+- `LocalDialogueProvider` translates model decisions and observations into the
+  existing OpenAI-compatible wire format. It has no read effect authority.
+- The existing personal dialogue integration supplies its two previously scoped
+  read implementations (personal memory and published-name lookup). The core's
+  closed capability set and limits remain fixed; no shell, generic tool
+  registration, external-action authority, or autonomous background execution
+  capabilities are introduced by this migration.
+
+Writer review and acknowledgment remain separate from the local dialogue loop:
+a final model answer is not an acknowledgment. Native outcomes still become
+the existing owner-scoped receipt only through confirmed delivery.
+
 ## Direction
 
 - Keep one canonical personal session, using existing RAM-backed recent context and verified delivery records as the source of dialogue history.

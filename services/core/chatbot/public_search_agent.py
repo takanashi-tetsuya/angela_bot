@@ -9,12 +9,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 from urllib.parse import urlsplit
 
 import httpx
 
-from .llm.engine import GenerationText
+from services.core.personal_dialogue_turn import DialogueRead, PersonalDialogueTurn
+from .local_dialogue_provider import LocalDialogueProvider
 from .persona import get_persona_names, get_reply_language
 from .sensitive_topic_filter import detect_sensitive_topic
 from .web_answer import WebEvidence
@@ -102,24 +102,6 @@ def permitted_term(term, source_text, platform, persona_names=()):
     return _eligible(term, safe, excluded)
 
 
-def _read_choice(response):
-    response.raise_for_status()
-    body = response.json()
-    choice = body["choices"][0]
-    message = choice["message"]
-    if not isinstance(message, dict) or message.get("refusal") or choice.get("finish_reason") == "content_filter":
-        raise ValueError("Model declined native tool request")
-    return body, choice, message
-
-
-def _generation(body, choice, message, model):
-    content = message.get("content")
-    if not isinstance(content, str) or not content.strip():
-        raise ValueError("Missing final chat answer")
-    return GenerationText(content, finish_reason=str(choice.get("finish_reason") or ""),
-                          usage=body.get("usage"), model=body.get("model") or model)
-
-
 async def generate_with_public_tool(engine, *, messages, system_prompt, source_text, platform,
                                     request_options=None, search=None, transport=None, timeout=45.0,
                                     memory_recall=None, public_enabled=True, on_observation=None):
@@ -134,94 +116,51 @@ async def generate_with_public_tool(engine, *, messages, system_prompt, source_t
     config = engine.configs[0].with_options(request_options)
     if not all(isinstance(msg.content, str) and msg.role in {"user", "assistant", "system"} for msg in messages):
         raise ValueError("Native public lookup accepts text only")
-    tools = ([_TOOL_SCHEMA] if public_enabled else []) + ([_MEMORY_SCHEMA] if memory_recall is not None else [])
+    schemas = {DialogueRead.PUBLIC_NAME: _TOOL_SCHEMA, DialogueRead.MEMORY: _MEMORY_SCHEMA}
+    available = tuple(cap for cap, enabled in (
+        (DialogueRead.PUBLIC_NAME, public_enabled), (DialogueRead.MEMORY, memory_recall is not None)) if enabled)
+    state = PersonalDialogueTurn(available)
     guidance = "\n\n".join(filter(None, (_TOOL_PROMPT if public_enabled else "",
                                            _MEMORY_PROMPT if memory_recall is not None else "")))
     wire = [{"role": "system", "content": system_prompt + "\n\n" + guidance}]
     wire += [{"role": msg.role, "content": msg.content} for msg in messages]
-    endpoint = config.base_url.rstrip("/") + "/chat/completions"
-    payload = {"model": config.model_name, "messages": wire,
-               "temperature": config.temperature, "max_tokens": config.max_tokens,
-               "tools": tools, "tool_choice": "auto", "parallel_tool_calls": False,
-               "stream": False}
-    for field in ("top_p", "top_k", "seed", "presence_penalty", "frequency_penalty", "stop"):
-        value = getattr(config, field, None)
-        if value is not None:
-            payload[field] = value
-    if "qwen4" in config.model_name.casefold():
-        payload["chat_template_kwargs"] = {"enable_thinking": False}
-    headers = {"Authorization": f"Bearer {config.api_key}"} if config.api_key else {}
     limit = min(float(timeout), float(config.timeout_seconds or timeout))
     evidence = None
+
+    async def read_memory(args):
+        query = args.get("query") if isinstance(args, dict) and set(args) == {"query"} else None
+        if isinstance(query, str) and 0 < len(query.strip()) <= 400:
+            return await memory_recall(query.strip())
+        return {"status": "denied", "reason": "Provide one bounded text query."}
+
+    async def read_public_name(args):
+        nonlocal evidence
+        term = args.get("term") if isinstance(args, dict) and set(args) == {"term"} else None
+        if not permitted_term(term, source_text, platform, get_persona_names()):
+            return {"status": "denied", "reason": "Use one literal public name from the current user message only."}
+        try:
+            rows = await (search or search_web)(term)
+        except WebSearchError:
+            rows = []
+        if not rows:
+            return {"status": "unavailable", "reason": "No relevant public evidence was obtained."}
+        evidence = WebEvidence(term, tuple(rows[:MAX_RESULTS]), get_reply_language() or "",
+                               result_terms=tuple(term for _ in rows[:MAX_RESULTS]))
+        return {"status": "ok", "evidence": json.loads(evidence.writer_message())}
+
+    def observed(name, status):
+        LOG.info("Personal dialogue read %s: %s", name, status)
+        if on_observation is not None:
+            on_observation(name, status)
+
     async with asyncio.timeout(limit):
         async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
                                      transport=transport, timeout=limit) as client:
-            memory_actions = 0
-            allowed = ({_TOOL} if public_enabled else set()) | ({_MEMORY_TOOL} if memory_recall is not None else set())
-            seen_ids = set()
+            provider = LocalDialogueProvider(config, wire=wire, client=client, schemas=schemas)
             try:
-                while True:
-                    body, choice, message = _read_choice(await client.post(endpoint, json=payload, headers=headers))
-                    calls = message.get("tool_calls")
-                    if not calls:
-                        return _generation(body, choice, message, config.model_name), evidence
-                    if payload["tool_choice"] == "none":
-                        raise ValueError("Tool budget exhausted")
-                    if not isinstance(calls, list) or len(calls) != 1:
-                        raise ValueError("Expected a single native tool action")
-                    call = calls[0]
-                    if not isinstance(call, dict) or call.get("type") != "function":
-                        raise ValueError("Invalid native tool action")
-                    call_id, function = call.get("id"), call.get("function")
-                    if (not isinstance(call_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", call_id)
-                            or call_id in seen_ids or not isinstance(function, dict)
-                            or function.get("name") not in allowed):
-                        raise ValueError("Unregistered or invalid native tool action")
-                    seen_ids.add(call_id)
-                    name = function["name"]
-                    raw = function.get("arguments")
-                    try:
-                        args = json.loads(raw) if isinstance(raw, str) and len(raw) <= 2048 else None
-                    except (ValueError, RecursionError):
-                        args = None
-                    if name == _MEMORY_TOOL:
-                        query = args.get("query") if isinstance(args, dict) and set(args) == {"query"} else None
-                        if isinstance(query, str) and 0 < len(query.strip()) <= 400:
-                            observation = await memory_recall(query.strip())
-                        else:
-                            observation = {"status": "denied", "reason": "Provide one bounded text query."}
-                        memory_actions += 1
-                        LOG.info("Personal memory tool action: %s", observation["status"])
-                        # Never allow a private memory observation to lead to an
-                        # external search. A second private recall is permitted.
-                        allowed = {_MEMORY_TOOL}
-                        payload["tools"] = [_MEMORY_SCHEMA]
-                        payload["tool_choice"] = "auto" if memory_actions < 2 else "none"
-                    else:
-                        term = args.get("term") if isinstance(args, dict) and set(args) == {"term"} else None
-                        observation = {"status": "denied", "reason": "Use one literal public name from the current user message only."}
-                        if permitted_term(term, source_text, platform, get_persona_names()):
-                            try:
-                                rows = await (search or search_web)(term)
-                            except WebSearchError:
-                                rows = []
-                            if rows:
-                                evidence = WebEvidence(term, tuple(rows[:MAX_RESULTS]), get_reply_language() or "",
-                                                       result_terms=tuple(term for _ in rows[:MAX_RESULTS]))
-                                observation = {"status": "ok", "evidence": json.loads(evidence.writer_message())}
-                            else:
-                                observation = {"status": "unavailable", "reason": "No relevant public evidence was obtained."}
-                        LOG.info("Public tool action: %s", observation["status"])
-                        payload["tool_choice"] = "none"
-                    # This receipt contains no model-generated arguments, IDs,
-                    # excerpts, or secrets. It records only an observed outcome.
-                    if on_observation is not None:
-                        on_observation(name, observation["status"])
-                    wire.append({"role": "assistant", "content": message.get("content") or "",
-                                 "tool_calls": [{"id": call_id, "type": "function",
-                                                 "function": {"name": name, "arguments": raw if isinstance(raw, str) and len(raw) <= 2048 else "{}"}}]})
-                    wire.append({"role": "tool", "tool_call_id": call_id,
-                                 "content": json.dumps(observation, ensure_ascii=False)})
+                answer = await state.run(provider, read_memory=read_memory, read_public_name=read_public_name,
+                                         on_observation=observed)
+                return answer, evidence
             except (ValueError, KeyError, IndexError, TypeError, RuntimeError, OSError, TimeoutError, httpx.HTTPError):
                 if evidence is not None:
                     raise PublicToolAnswerUnavailable(evidence) from None
