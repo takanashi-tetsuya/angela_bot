@@ -48,9 +48,9 @@ _NO_SEARCH = re.compile(
     r"(?:(?:automatically|please|web|online|internet)\s+)*(?:look\s+(?:it\s+|this\s+|that\s+)?up|"
     r"looking\s+\w*\s*up|search\w*|googl\w*|brows\w*)\b|"
     r"(?:調べ|ググら|検索し)(?:ないで|なくて(?:も)?(?:いい|よい))", re.I)
-_CHARACTER_NAMES = ("阿洛娜", "阿罗娜", "阿羅娜", "アロナ", "Arona")
+_CHARACTER_NAMES = ("アンジェラ・バルザック",)
 _PUBLIC_CHARACTER = frozenset(name.casefold() for name in _CHARACTER_NAMES)
-_PERSONA = (*_CHARACTER_NAMES, "老師", "老师", "先生", "Sensei")
+_PERSONA = _CHARACTER_NAMES
 _CHARACTER_BEFORE = re.compile(
     r"(?:遊戲|游戏|動畫|动画|作品|蔚藍檔案|蔚蓝档案|碧藍檔案|碧蓝档案)(?:》|」)?"
     r"(?:中|裡|裏|里)?(?:的)?(?:角色)?\s*$|(?:遊戲角色|游戏角色|登場人物|ゲームの|作中の|キャラクターの?)\s*$|"
@@ -250,7 +250,8 @@ async def _classify(text, engine, persona_names, *, route_turn, include_public_t
     text = text.strip()
     if not text or text.startswith("/") or _NO_SEARCH.search(text):
         return TurnNeeds()
-    aliases = tuple(dict.fromkeys((*_PERSONA, *(name for name in persona_names if name))))
+    provided = tuple(name for name in persona_names if name)
+    aliases = tuple(dict.fromkeys(provided or _PERSONA))
     excluded = _IGNORED | ({alias.casefold() for alias in aliases} - _PUBLIC_CHARACTER)
     if re.fullmatch(_JAPANESE_ADDRESS_REQUEST, _trim_address(text, aliases)):
         return TurnNeeds(memory_scope="private")

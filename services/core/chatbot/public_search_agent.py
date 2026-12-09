@@ -98,7 +98,7 @@ def permitted_term(term, source_text, platform, persona_names=()):
             or source_text.strip().startswith("/") or detect_sensitive_topic(platform, term)):
         return False
     safe = _REDACT.sub(" … ", source_text)
-    aliases = {*_PERSONA, *persona_names}
+    aliases = {*(persona_names or _PERSONA)}
     excluded = _IGNORED | ({x.casefold() for x in aliases} - _PUBLIC_CHARACTER)
     return _eligible(term, safe, excluded)
 

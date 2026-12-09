@@ -19,6 +19,8 @@ class ConversationalSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.terms, ("八目迷",))
         self.assertEqual(engine.generate_response.await_count, 2)
         self.assertEqual(engine.generate_response.await_args.kwargs["task_context"], "web:public-mentions")
+        payload = json.loads(engine.generate_response.await_args.kwargs["messages"][0].content)
+        self.assertEqual(payload["participant_names"], ["アンジェラ・バルザック"])
 
     async def test_unknown_published_author_gets_second_chance(self):
         engine = SimpleNamespace(generate_response=AsyncMock(side_effect=[
