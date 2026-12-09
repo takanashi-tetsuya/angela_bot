@@ -60,7 +60,8 @@ class PersonalCoreTests(unittest.TestCase):
         self.assertFalse(sessions.get("telegram:42:1:42"))
         sessions.add(owner.telegram_session, "assistant", "聞かせて。")
         self.assertEqual(len(sessions.get(DESKTOP_SESSION)), 2)
-        self.assertEqual(sessions.clear(owner.telegram_session), 2)
+        self.assertEqual(sessions.clear(owner.telegram_session), 0)
+        self.assertEqual(sessions.clear(owner.telegram_session, identity=PlatformIdentity('telegram','42')), 2)
         self.assertFalse(sessions.get(DESKTOP_SESSION))
 
     def test_one_mind_and_remote_note_restricted_to_text_sources(self):

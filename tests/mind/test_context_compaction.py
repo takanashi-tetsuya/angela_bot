@@ -1,3 +1,4 @@
+import asyncio
 import os
 import unittest
 from types import SimpleNamespace as NS
@@ -42,7 +43,7 @@ class ContextCompactionTests(unittest.IsolatedAsyncioTestCase):
         await compact_history(self.host,self.turn,self.engine,self.opts)
         self.assertEqual(self.engine.generate_response.await_count,1)
         invalidate(self.host,self.identity,self.session)
-        self.assertEqual(self.host._context_summaries,{})
+        self.assertIsNone(self.host.sessions.derived_context(self.identity,self.session).summary)
 
     async def test_below_threshold_is_not_summarized(self):
         self.turn.messages=[self.latest]
@@ -55,7 +56,7 @@ class ContextCompactionTests(unittest.IsolatedAsyncioTestCase):
         self.engine.generate_response.side_effect=TimeoutError()
         await compact_history(self.host,self.turn,self.engine,self.opts)
         self.assertIn("omitted",self.opts["messages"][0].content)
-        self.assertEqual(self.host._context_summaries,{})
+        self.assertIsNone(self.host.sessions.derived_context(self.identity,self.session).summary)
         self.assertEqual(self.turn.messages,[*self.old,self.latest])
 
     async def test_owner_scope_and_invalidation(self):
@@ -68,3 +69,13 @@ class ContextCompactionTests(unittest.IsolatedAsyncioTestCase):
         self.opts["messages"]=[*self.old[2:],self.supplement,self.latest]
         await compact_history(self.host,self.turn,self.engine,self.opts)
         self.assertEqual(self.engine.generate_response.await_count,2)
+
+    async def test_clear_during_summary_does_not_restore_derived_state(self):
+        async def clear_while_waiting(**kwargs):
+            self.host.sessions.clear(self.session, identity=self.identity)
+            return GenerationText("Stale conversation", finish_reason="stop")
+        self.engine.generate_response.side_effect = clear_while_waiting
+        with self.assertRaises(asyncio.CancelledError):
+            await compact_history(self.host,self.turn,self.engine,self.opts)
+        self.assertIsNone(self.host.sessions.derived_context(self.identity,self.session).summary)
+        self.assertEqual(self.opts["messages"],[*self.old,self.supplement,self.latest])

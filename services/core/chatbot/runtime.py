@@ -261,10 +261,6 @@ class AdapterRuntime:
                 roles.forget_source(identity, source_id, known_source=known)
             else:
                 forget_inactive_relationship(self.role_state_path, identity, source_id, known_source=known)
-        from services.core.chatbot.memory_receipt import clear_receipt
-        clear_receipt(self.coordinator, identity, session)
-        from services.core.chatbot.context_compaction import invalidate
-        invalidate(self.coordinator, identity, session)
         self.coordinator.sessions.forget_exchange(session, source_id, identity=identity)
         self._mention_cache.pop((identity.key, session), None)
 

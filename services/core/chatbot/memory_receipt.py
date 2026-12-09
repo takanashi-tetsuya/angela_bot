@@ -23,11 +23,6 @@ class MemoryReceipt:
     native_calls: int = 0
 
 
-def _key(host, identity, session):
-    # The existing authenticated owner mapping is authoritative.
-    return host.sessions.scope_key(session)
-
-
 def _eligible(host, turn):
     request = turn.request
     return bool(request.character_life and request.character_life.allows(request.identity, request.session_key)
@@ -39,7 +34,9 @@ def remember_delivery(host, turn, reply):
     if not _eligible(host, turn):
         return
     request = turn.request
-    key = _key(host, request.identity, request.session_key)
+    state = host.sessions.derived_context(request.identity, request.session_key)
+    if state is None:
+        return
     stage = reply.generation_metadata.get("producer_stage", "")
     raw = turn.memory.raw_result
     rows = []
@@ -60,25 +57,24 @@ def remember_delivery(host, turn, reply):
                     rows.append(row)
     # Bound the latest receipt to a small number of source records. Never cache
     # original user text; resolve it from the authorized ledger when requested.
-    if not hasattr(host, "_memory_receipts"):
-        host._memory_receipts = {}
-    host._memory_receipts[key] = MemoryReceipt(reply.delivery_id, turn.recorded_at,
+    state.receipt = MemoryReceipt(reply.delivery_id, turn.recorded_at,
         "unavailable" if turn.memory.error else "retrieved" if rows else "no source records",
         tuple(rows[:20]), bool(raw.get("prospective_recall")),
         reply.generation_metadata.get("native_memory_actions", 0))
 
 
 def clear_receipt(host, identity, session):
-    store = getattr(host, "_memory_receipts", None)
-    if store is not None:
-        store.pop(_key(host, identity, session), None)
+    state = host.sessions.derived_context(identity, session)
+    if state is not None:
+        state.receipt = None
 
 
 def previous_receipt(host, identity, session, life):
     """Return only verified private evidence still present in the source ledger."""
     if not life or not life.allows(identity, session):
         return None
-    receipt = getattr(host, "_memory_receipts", {}).get(_key(host, identity, session))
+    state = host.sessions.derived_context(identity, session)
+    receipt = state.receipt if state is not None else None
     if receipt is None:
         return None
     rows = []

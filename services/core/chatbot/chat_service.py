@@ -58,8 +58,6 @@ class ConversationCoordinator:
         self.generation_options_factory = generation_options_factory
         self.social_reasoner = social_reasoner
         self.role_state_store = role_state_store
-        self._memory_receipts = {}
-        self._context_summaries = {}
         self.agent = PersonalConversationAgent()
 
     @staticmethod
@@ -161,9 +159,4 @@ class ConversationCoordinator:
         conversation_key: str | None = None,
     ) -> int:
         session = conversation_key or identity.key
-        from services.core.chatbot.memory_receipt import clear_receipt
-        if self.sessions._allows(identity, session):
-            clear_receipt(self, identity, session)
-            from services.core.chatbot.context_compaction import invalidate
-            invalidate(self, identity, session)
         return self.sessions.clear(session, identity=identity)

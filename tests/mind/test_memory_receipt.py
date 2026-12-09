@@ -16,8 +16,7 @@ class MemoryReceiptTests(unittest.TestCase):
         self.session = self.owner.telegram_session
         self.host = NS(sessions=ConversationSessionBuffer(personal_owner=self.owner),
                        memory_system=NS(backend_name="mem0", delivered_source_text=Mock(
-                           side_effect=lambda identity, session, sid: {"old":"以前喜歡茶", "new":"不再喜歡茶"}.get(sid))),
-                       _memory_receipts={})
+                           side_effect=lambda identity, session, sid: {"old":"以前喜歡茶", "new":"不再喜歡茶"}.get(sid))))
         self.life = NS(allows=self.owner.allows)
         self.turn = NS(request=NS(identity=self.identity, session_key=self.session,
                                   character_life=self.life, public_group_context="", web=None,
@@ -61,3 +60,21 @@ class MemoryReceiptTests(unittest.TestCase):
         self.reply.delivery_id="different"
         remember_delivery(self.host,self.turn,self.reply)
         self.assertEqual(previous_receipt(self.host,self.identity,self.session,self.life)["delivery_id"],"test")
+
+    def test_clear_or_forget_invalidates_both_surfaces(self):
+        remember_delivery(self.host,self.turn,self.reply)
+        state = self.host.sessions.derived_context(self.identity,self.session)
+        state.summary = object()
+        desktop = PlatformIdentity("desktop","local")
+        other = PlatformIdentity("telegram","456")
+        self.assertIs(state,self.host.sessions.derived_context(desktop,DESKTOP_SESSION))
+        self.assertIsNone(self.host.sessions.derived_context(other,self.session))
+        self.host.sessions.clear(self.session, identity=other)
+        self.assertIsNotNone(state.receipt)
+        self.host.sessions.forget_exchange(DESKTOP_SESSION,"old",identity=desktop)
+        self.assertIsNone(state.receipt)
+        self.assertIsNone(state.summary)
+        self.assertIsNone(previous_receipt(self.host,self.identity,self.session,self.life))
+        remember_delivery(self.host,self.turn,self.reply)
+        self.host.sessions.clear(DESKTOP_SESSION, identity=desktop)
+        self.assertIsNone(previous_receipt(self.host,self.identity,self.session,self.life))

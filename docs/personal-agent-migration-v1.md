@@ -11,6 +11,10 @@ The accepted direction is a self-contained Python Core, using the public DeepSee
 - `/goals list` reads both sources; `/goals cancel thought:note-...` closes an existing reflection review without erasing its source. Existing owner task operations stay unchanged. Remote text does not expose local-only notes.
 - Existing self-authored reflections already persist and can be reconsidered by the character's enabled idle thought loop. This checkpoint does not create an additional autonomous execution system.
 
+## Working-context lifecycle checkpoint
+
+The session buffer now owns the ephemeral compaction summary and last delivered memory receipt under the same authenticated canonical owner scope as the dialogue. Desktop and Telegram see the same derived state; clearing or forgetting source dialogue invalidates both derived artifacts. In-flight summarization is cancelled if that state is invalidated while the model is running. Original working-context persistence and delivery recovery are unchanged. No model tools or execution permissions are added.
+
 ## Testing / remaining migration
 
 Run `python -m unittest tests.mind.test_personal_agenda tests.mind.test_task_facade tests.mind.test_followup_agenda tests.mind.test_personal_core tests.mind.test_durable_working_context`.

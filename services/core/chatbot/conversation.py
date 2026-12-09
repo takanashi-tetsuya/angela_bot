@@ -34,6 +34,19 @@ class ChatTurn:
             raise ValueError("source_user_text requires a user turn and text")
 
 
+@dataclass(slots=True)
+class WorkingContextDerived:
+    """RAM-only artifacts from the authorized working history."""
+    revision: int = 0
+    summary: object | None = None
+    receipt: object | None = None
+
+    def invalidate(self) -> None:
+        self.revision += 1
+        self.summary = None
+        self.receipt = None
+
+
 class ConversationSessionBuffer:
     """Bounded working context, optionally durable for the verified personal owner."""
 
@@ -44,8 +57,24 @@ class ConversationSessionBuffer:
         self.personal_owner = personal_owner
         self.recent_store = recent_store
         self._messages: OrderedDict[str, deque[ChatTurn]] = OrderedDict()
+        self._derived: dict[str, WorkingContextDerived] = {}
+
+    def derived_context(self, identity, session) -> WorkingContextDerived | None:
+        """Derived artifacts share the same owner mapping as working history."""
+        if not self._allows(identity, session):
+            return None
+        return self._derived.setdefault(self.scope_key(session), WorkingContextDerived())
+
+    def _invalidate_derived(self, scope: str) -> None:
+        state = self._derived.pop(scope, None)
+        if state is not None:
+            # In-flight summarizers may still hold this object, so invalidate it
+            # before detaching it from the canonical session.
+            state.invalidate()
 
     def close(self):
+        for scope in tuple(self._derived):
+            self._invalidate_derived(scope)
         if self.recent_store is not None:
             self.recent_store.close()
 
@@ -153,6 +182,7 @@ class ConversationSessionBuffer:
                 return
             self.recent_store.forget(scope, user_source)
         session_key = self.scope_key(session_key)
+        self._invalidate_derived(session_key)
         turns = self._messages.get(session_key)
         if turns:
             self._messages[session_key] = deque(
@@ -162,13 +192,14 @@ class ConversationSessionBuffer:
 
     def clear(self, identity_key: str, *, identity=None) -> int:
         scope = self._durable_scope(identity_key)
-        if (scope is not None or (self._bound_personal_scope(identity_key) and identity is not None)) and (identity is None or not self._allows(identity, identity_key)):
+        if (scope is not None or self._bound_personal_scope(identity_key)) and (identity is None or not self._allows(identity, identity_key)):
             return 0
         key = self.scope_key(identity_key)
         count = len(self.get(key))
         if scope is not None:
             self.recent_store.clear(scope)
         self._messages.pop(key, None)
+        self._invalidate_derived(key)
         return count
 
 
