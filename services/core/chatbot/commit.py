@@ -38,6 +38,8 @@ async def commit_turn(host: ConversationCoordinator, turn: RecalledTurn, chat_re
     source_id = exchange_turn_id(delivery_id, "user")
     reply_id = exchange_turn_id(delivery_id, "assistant")
     if delivered:
+        from services.core.chatbot.memory_receipt import remember_delivery
+        remember_delivery(host, turn, chat_reply)
         host.sessions.add_delivered_exchange(
             identity, session_key, clean_text, reply, user_id=source_id,
             reply_id=reply_id, source_user_text=memory_user_text)

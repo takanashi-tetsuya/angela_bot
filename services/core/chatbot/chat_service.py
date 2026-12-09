@@ -78,6 +78,7 @@ class ConversationCoordinator:
         self.generation_options_factory = generation_options_factory
         self.social_reasoner = social_reasoner
         self.role_state_store = role_state_store
+        self._memory_receipts = {}
 
     @staticmethod
     def route(text: str) -> MemoryRoute:
@@ -220,4 +221,8 @@ class ConversationCoordinator:
         *,
         conversation_key: str | None = None,
     ) -> int:
-        return self.sessions.clear(conversation_key or identity.key, identity=identity)
+        session = conversation_key or identity.key
+        from services.core.chatbot.memory_receipt import clear_receipt
+        if self.sessions._allows(identity, session):
+            clear_receipt(self, identity, session)
+        return self.sessions.clear(session, identity=identity)

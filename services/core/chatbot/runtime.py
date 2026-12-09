@@ -229,6 +229,12 @@ class AdapterRuntime:
                 return "確認好了，這段對話的近期內容原本就是空的。長期記憶仍保留。"
             count = f" {removed} 則" if removed is not None else ""
             return f"已清空這段對話的{count}近期訊息。長期記憶仍保留。"
+        if command == "memory_evidence":
+            from services.core.chatbot.memory_receipt import previous_receipt, render_receipt
+            life = getattr(self, "character_life", None)
+            if not life or not life.allows(identity, conversation_key):
+                return "この会話では記憶参照記録を確認できないわ。"
+            return render_receipt(previous_receipt(self.coordinator, identity, conversation_key, life))
         if command == "memory_status":
             return await self.memory_status(identity, conversation_key=conversation_key)
         if command in {"tei", "episodes", "forget_episode"}:
@@ -241,7 +247,7 @@ class AdapterRuntime:
             return apply_model_setting(self.model_settings_store, identity, args)
         return (
             "未知命令。可用命令：/start、/source、/identity、/clear、"
-            "/memory_status、/episodes、/forget_episode、/tei、/search、/model。"
+            "/memory_status、/memory_evidence、/episodes、/forget_episode、/tei、/search、/model。"
         )
 
     def _forget_character_source(self, identity, session, source_id) -> None:
@@ -253,6 +259,8 @@ class AdapterRuntime:
                 roles.forget_source(identity, source_id, known_source=known)
             else:
                 forget_inactive_relationship(self.role_state_path, identity, source_id, known_source=known)
+        from services.core.chatbot.memory_receipt import clear_receipt
+        clear_receipt(self.coordinator, identity, session)
         self.coordinator.sessions.forget_exchange(session, source_id, identity=identity)
         self._mention_cache.pop((identity.key, session), None)
 
