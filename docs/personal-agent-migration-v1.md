@@ -50,6 +50,17 @@ Existing read permissions, privacy boundaries and result budgets remain
 unchanged. This migrates one real foreground inference path, not every model
 provider or background task runner.
 
+## Reviewed registered test lifecycle
+
+The existing explicitly registered sandbox test's approval request, submitted
+decision, denial, confirmed completion and unconfirmed/failed result are
+recorded as metadata-only events of the verified personal Core turn. The
+Telegram review commands use the same Core admission and acknowledgement
+pipeline as desktop review commands. No command, output, token or approval ID
+is copied into session status; the existing Gateway remains authoritative.
+This does not introduce arbitrary shell execution or extend the allowed
+operations.
+
 ## Testing / remaining migration
 
 Run `python -m unittest tests.mind.test_personal_agenda tests.mind.test_task_facade tests.mind.test_followup_agenda tests.mind.test_personal_core tests.mind.test_durable_working_context`.
