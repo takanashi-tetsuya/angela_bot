@@ -17,6 +17,7 @@ Phase 1 posture:
 """
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import dataclass
 import hashlib
 import hmac
@@ -30,6 +31,8 @@ import stat
 import subprocess
 from time import monotonic
 from typing import Iterable, Sequence
+
+from .managed_proxy import ManagedAllowlistProxy, ProxyPolicyError, validate_allowed_domains
 
 HELPER_BASENAME = "codex-linux-sandbox"
 DEFAULT_HELPER_PATH = Path("/usr/local/lib/angela/codex-linux-sandbox")
@@ -148,6 +151,8 @@ class SandboxResult:
     writable_roots: tuple[str, ...]
     working_dir: str
     network_mode: str = "restricted"
+    allowed_domains: tuple[str, ...] = ()
+    proxy_summary: dict[str, object] | None = None
 
 
 def _is_under(path: Path, prefix: Path) -> bool:
@@ -520,14 +525,32 @@ def build_permission_profile(
     }
 
 
-def scrubbed_environment() -> dict[str, str]:
-    """Return a minimal environment stripped of host credentials, proxies, and HOME."""
-    return {
+def scrubbed_environment(*, proxy_url: str | None = None) -> dict[str, str]:
+    """Return a minimal environment stripped of host credentials, proxies, and HOME.
+
+    When ``proxy_url`` is provided for managed-proxy mode, sets only the loopback
+    proxy variables that ``codex-linux-sandbox`` rewrites inside the netns.
+    """
+    env = {
         "PATH": SCRUBBED_PATH,
         "LC_ALL": "C.UTF-8",
         "LANG": "C.UTF-8",
         "HOME": "/nonexistent",
     }
+    if proxy_url is not None:
+        env.update(
+            {
+                "HTTP_PROXY": proxy_url,
+                "HTTPS_PROXY": proxy_url,
+                "ALL_PROXY": proxy_url,
+                "http_proxy": proxy_url,
+                "https_proxy": proxy_url,
+                "all_proxy": proxy_url,
+                "NO_PROXY": "",
+                "no_proxy": "",
+            }
+        )
+    return env
 
 
 def _validate_command_argv(argv: Sequence[str]) -> tuple[str, ...]:
@@ -572,6 +595,8 @@ class CodexSandboxRunner:
         *,
         writable_roots: Sequence[str | Path],
         cwd: str | Path | None = None,
+        allowed_domains: Sequence[str] = (),
+        managed_proxy: ManagedAllowlistProxy | None = None,
         timeout_seconds: float | None = None,
         max_output_bytes: int | None = None,
         stdin_data: bytes = b"",
@@ -600,6 +625,17 @@ class CodexSandboxRunner:
             raise SandboxPolicyError("stdin_data must be bytes")
         pending_stdin = bytes(stdin_data)
 
+        try:
+            validated_domains = validate_allowed_domains(allowed_domains)
+        except ProxyPolicyError as exc:
+            raise SandboxPolicyError(str(exc)) from None
+
+        if managed_proxy is not None:
+            if not validated_domains:
+                raise SandboxPolicyError("Cannot attach a managed proxy with an empty domain allowlist")
+            if managed_proxy.allowed_domains != validated_domains:
+                raise SandboxPolicyError("Managed proxy allowlist does not match declared allowed_domains")
+
         validated_roots = validate_writable_roots(writable_roots)
         working_dir = validate_working_dir(cwd, validated_roots)
         verified = self.verify(writable_roots=validated_roots)
@@ -607,126 +643,145 @@ class CodexSandboxRunner:
         profile = build_permission_profile(validated_roots, helper_path=verified.path)
         profile_json = json.dumps(profile, separators=(",", ":"), ensure_ascii=True)
 
-        helper_argv: list[str] = [
-            str(verified.path),
-            "--sandbox-policy-cwd",
-            str(working_dir),
-            "--command-cwd",
-            str(working_dir),
-            "--permission-profile",
-            profile_json,
-        ]
-        if self.config.no_proc:
-            helper_argv.append("--no-proc")
-        helper_argv.append("--")
-        helper_argv.extend(command)
+        use_managed_proxy = bool(validated_domains)
+        network_mode = "managed_proxy" if use_managed_proxy else "restricted"
+        active_proxy: ManagedAllowlistProxy | None = None
 
-        start = monotonic()
-        deadline = start + timeout
-        stdout_buf = bytearray()
-        stderr_buf = bytearray()
-        total_bytes = 0
-        timed_out = False
-        output_truncated = False
+        with ExitStack() as stack:
+            proxy_url: str | None = None
+            if use_managed_proxy:
+                active_proxy = (
+                    managed_proxy
+                    if managed_proxy is not None
+                    else ManagedAllowlistProxy(validated_domains)
+                )
+                stack.enter_context(active_proxy)
+                proxy_url = active_proxy.url
 
-        proc = subprocess.Popen(
-            helper_argv,
-            env=scrubbed_environment(),
-            cwd=str(working_dir),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-            close_fds=True,
-            bufsize=0,
-        )
+            helper_argv: list[str] = [
+                str(verified.path),
+                "--sandbox-policy-cwd",
+                str(working_dir),
+                "--command-cwd",
+                str(working_dir),
+                "--permission-profile",
+                profile_json,
+            ]
+            if use_managed_proxy:
+                helper_argv.extend(["--managed-network", "{}"])
+            if self.config.no_proc:
+                helper_argv.append("--no-proc")
+            helper_argv.append("--")
+            helper_argv.extend(command)
 
-        try:
-            assert proc.stdin is not None
-            assert proc.stdout is not None
-            assert proc.stderr is not None
+            start = monotonic()
+            deadline = start + timeout
+            stdout_buf = bytearray()
+            stderr_buf = bytearray()
+            total_bytes = 0
+            timed_out = False
+            output_truncated = False
 
-            with selectors.DefaultSelector() as selector:
-                selector.register(proc.stdout, selectors.EVENT_READ, data="stdout")
-                selector.register(proc.stderr, selectors.EVENT_READ, data="stderr")
-                if pending_stdin:
-                    os.set_blocking(proc.stdin.fileno(), False)
-                    selector.register(proc.stdin, selectors.EVENT_WRITE, data="stdin")
-                else:
-                    proc.stdin.close()
+            proc = subprocess.Popen(
+                helper_argv,
+                env=scrubbed_environment(proxy_url=proxy_url),
+                cwd=str(working_dir),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+                close_fds=True,
+                bufsize=0,
+            )
 
-                while selector.get_map():
-                    remaining = deadline - monotonic()
-                    if remaining <= 0:
-                        timed_out = True
-                        break
-                    events = selector.select(remaining)
-                    if not events:
-                        if monotonic() >= deadline:
+            try:
+                assert proc.stdin is not None
+                assert proc.stdout is not None
+                assert proc.stderr is not None
+
+                with selectors.DefaultSelector() as selector:
+                    selector.register(proc.stdout, selectors.EVENT_READ, data="stdout")
+                    selector.register(proc.stderr, selectors.EVENT_READ, data="stderr")
+                    if pending_stdin:
+                        os.set_blocking(proc.stdin.fileno(), False)
+                        selector.register(proc.stdin, selectors.EVENT_WRITE, data="stdin")
+                    else:
+                        proc.stdin.close()
+
+                    while selector.get_map():
+                        remaining = deadline - monotonic()
+                        if remaining <= 0:
                             timed_out = True
                             break
-                        continue
+                        events = selector.select(remaining)
+                        if not events:
+                            if monotonic() >= deadline:
+                                timed_out = True
+                                break
+                            continue
 
-                    for key, _ in events:
-                        stream = key.data
-                        if stream == "stdin":
-                            try:
-                                written = os.write(proc.stdin.fileno(), pending_stdin[:4096])
-                                pending_stdin = pending_stdin[written:]
-                            except BlockingIOError:
+                        for key, _ in events:
+                            stream = key.data
+                            if stream == "stdin":
+                                try:
+                                    written = os.write(proc.stdin.fileno(), pending_stdin[:4096])
+                                    pending_stdin = pending_stdin[written:]
+                                except BlockingIOError:
+                                    continue
+                                except BrokenPipeError:
+                                    pending_stdin = b""
+                                if not pending_stdin:
+                                    selector.unregister(proc.stdin)
+                                    proc.stdin.close()
                                 continue
-                            except BrokenPipeError:
-                                pending_stdin = b""
-                            if not pending_stdin:
-                                selector.unregister(proc.stdin)
-                                proc.stdin.close()
-                            continue
 
-                        fd = key.fileobj.fileno()
-                        chunk = os.read(fd, 4096)
-                        if not chunk:
-                            selector.unregister(key.fileobj)
-                            continue
+                            fd = key.fileobj.fileno()
+                            chunk = os.read(fd, 4096)
+                            if not chunk:
+                                selector.unregister(key.fileobj)
+                                continue
 
-                        remaining_budget = output_limit - total_bytes
-                        target_buf = stdout_buf if stream == "stdout" else stderr_buf
-                        if len(chunk) > remaining_budget:
-                            if remaining_budget > 0:
-                                target_buf.extend(chunk[:remaining_budget])
-                                total_bytes += remaining_budget
-                            output_truncated = True
+                            remaining_budget = output_limit - total_bytes
+                            target_buf = stdout_buf if stream == "stdout" else stderr_buf
+                            if len(chunk) > remaining_budget:
+                                if remaining_budget > 0:
+                                    target_buf.extend(chunk[:remaining_budget])
+                                    total_bytes += remaining_budget
+                                output_truncated = True
+                                break
+
+                            target_buf.extend(chunk)
+                            total_bytes += len(chunk)
+
+                        if output_truncated:
                             break
 
-                        target_buf.extend(chunk)
-                        total_bytes += len(chunk)
-
-                    if output_truncated:
-                        break
-
-            if timed_out or output_truncated:
-                _kill_process_group(proc)
-                exit_code = EXIT_CODE_TIMEOUT if timed_out else EXIT_CODE_OUTPUT_LIMIT
-            else:
-                remaining = max(0.0, deadline - monotonic())
-                try:
-                    exit_code = proc.wait(timeout=remaining)
-                except subprocess.TimeoutExpired:
-                    timed_out = True
+                if timed_out or output_truncated:
                     _kill_process_group(proc)
-                    exit_code = EXIT_CODE_TIMEOUT
-        finally:
-            if proc.poll() is None:
-                _kill_process_group(proc)
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                pass
-            for pipe in (proc.stdin, proc.stdout, proc.stderr):
-                if pipe is not None and not pipe.closed:
+                    exit_code = EXIT_CODE_TIMEOUT if timed_out else EXIT_CODE_OUTPUT_LIMIT
+                else:
+                    remaining = max(0.0, deadline - monotonic())
                     try:
-                        pipe.close()
-                    except OSError:
-                        pass
+                        exit_code = proc.wait(timeout=remaining)
+                    except subprocess.TimeoutExpired:
+                        timed_out = True
+                        _kill_process_group(proc)
+                        exit_code = EXIT_CODE_TIMEOUT
+            finally:
+                if proc.poll() is None:
+                    _kill_process_group(proc)
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+                for pipe in (proc.stdin, proc.stdout, proc.stderr):
+                    if pipe is not None and not pipe.closed:
+                        try:
+                            pipe.close()
+                        except OSError:
+                            pass
+
+            proxy_summary = active_proxy.summary() if active_proxy is not None else None
 
         duration_ms = int((monotonic() - start) * 1000)
         return SandboxResult(
@@ -739,7 +794,9 @@ class CodexSandboxRunner:
             duration_ms=duration_ms,
             writable_roots=tuple(str(r) for r in validated_roots),
             working_dir=str(working_dir),
-            network_mode="restricted",
+            network_mode=network_mode,
+            allowed_domains=validated_domains,
+            proxy_summary=proxy_summary,
         )
 
 

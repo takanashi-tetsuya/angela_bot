@@ -37,6 +37,10 @@ class AuditLog:
                       "request_id": request_id, "name": name, "level": "L3", "argv": [name],
                       "exit_code": None, "output": "Manual workflow required"})
 
+    def record_sandbox(self, action: str, **fields) -> None:
+        event = {"time": datetime.now(timezone.utc).isoformat(), "action": action, **fields}
+        self._append(event)
+
     def _append(self, event):
         payload = (json.dumps(event, separators=(",", ":")) + "\n").encode("utf-8")
         self.path.parent.mkdir(mode=0o700, exist_ok=True, parents=True)

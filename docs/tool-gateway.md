@@ -82,8 +82,14 @@ OPENSSL_DIR=/usr LIBRARY_PATH=/usr/lib/openssl-3 CFLAGS="-I/usr/include/openssl-
   注意三層 tag：profile 用 `type`（`managed`/`disabled`/`external`），路徑用 `type`（`path`/`glob_pattern`/`special`），special path 用 `kind`（`minimal`/`root`/`tmpdir`/…）。`minimal` 可讀根會自動帶入 `/bin /sbin /usr /etc /lib /lib64` 等平台預設路徑；缺漏時沙盒內連 `/bin/true` 都會因缺動態連結器而 `execvp ... No such file or directory`（此錯誤訊息易誤導為掛載失敗）。可寫根內的私有 `.angela-recovery` 目錄由 Gateway 以 `"access": "none"` 遮蔽。
 - **`/proc` 策略**：一般主機保留預設（不傳 `--no-proc`，由 helper 掛載私有 `--proc /proc`，且上游內建 `preflight_proc_mount_support` 失敗回退）；在已知不允許掛載 `/proc` 的受限容器環境中，可在 `.env` 設定 `ANGELA_SANDBOX_NO_PROC=1`（或驗證時帶 `--no-proc`）顯式跳過 `/proc` 掛載並重新驗證。
 - **資源與環境限制**：Gateway 清除子程序環境（只保留 `PATH`、`LC_ALL`、`LANG` 與 `HOME=/nonexistent`），預設逾時 30 秒（硬上限 120 秒，超時回傳碼 124 並終止整個程序群組），stdout+stderr 合併上限預設 32 KiB（硬上限 256 KiB，超限回傳碼 122 並終止）。
-- **網路**：未啟用 managed-proxy 前一律固定 `network: "restricted"`（bwrap `--unshare-net`，封鎖所有直接網路連線）。managed-proxy 網域白名單模式待 Gateway proxy 實作後接線（`--managed-network` + `--proxy-route-spec`）。
-- 已驗證隔離效果：可寫根內寫入成功；`/etc`、未宣告路徑唯讀或不可見；家目錄與隱藏路徑不可見；`.angela-recovery` 拒絕存取；直連網路被封鎖；超時與輸出上限可確實終止子程序；本機環境預設 `/proc` 與 `--no-proc` 皆已通過驗證。
+- **網路（Managed Proxy 白名單）**：未宣告網域白名單（空白名單）時固定 `network: "restricted"`（bwrap `--unshare-net` + seccomp 封鎖 `AF_INET`，不啟動 proxy）。宣告網域白名單時，Gateway 啟動純 Python 標準庫的 loopback HTTP/CONNECT proxy（[managed_proxy.py](../services/tool_gateway/managed_proxy.py)），並透過 `codex-linux-sandbox --managed-network "{}"` 將 proxy 橋接進隔離的網路命名空間；沙盒內直連仍被封鎖，proxy 僅放行白名單網域與允許埠號（預設 80/443），且拒絕非公網 IP（防 SSRF/DNS rebinding），不進行 TLS 攔截。
+- **核准模式、永久邊界與預覽/回執**（[approval_policy.py](../services/tool_gateway/approval_policy.py) · [sandbox_gateway.py](../services/tool_gateway/sandbox_gateway.py)）：
+  - 操作者可透過 `.env` 的 `ANGELA_APPROVAL_MODE`（預設 `manual`）或操作者介面切換 `manual`、`auto-review`、`full-access`；未知值一律 fail-closed 拒絕。
+  - **永久邊界（所有模式包含 `full-access` 皆由 Gateway 拒絕）**：`sudo`/權限提升、系統配置與檔案刪除命令由 Gateway 硬政策直接回傳 L3 拒絕（此為命令層防禦深度，實體邊界仍由 bwrap/seccomp/`PR_SET_NO_NEW_PRIVS` 強制）。
+  - **首次宣告額外可寫根**：預設可寫根為 `tool_workspace/`；任務首次宣告額外可寫目錄時，在任何模式（含 `auto-review` 與 `full-access`）都必須經一次人工確認，確認後記錄於 `receipts.sqlite` 的 `confirmed_roots` 表供同一任務後續沿用，跨任務不共用。
+  - **Guardian 風格覆核（`auto-review`）**：[codex_guard.py](../services/tool_gateway/codex_guard.py) 的 `review_sandbox_request` 只傳送本次工具請求欄位（不含對話歷史），透過 `local_reviewer.review_endpoint()` 按需啟動並在審查結束立即釋放，逾時上限 15 秒；在 `auto-review` 模式下，未配置、逾時、審查器故障、前景忙碌或輸出無效一律 fail-closed 拒絕。
+  - **預覽、回執與相容性**：批准預覽與 `receipts.sqlite` 持久回執皆記錄命令、`writable_roots`、`allowed_domains`、`network_mode` 與 proxy 摘要；審計日誌僅記錄輸出 SHA-256 摘要不落盤正文。既有 `/test_review`、`/test_approve`、`/test_deny`（`reviewed_run_test`）在任何模式下皆維持一次性人工核准不變。
+- 已驗證隔離效果：可寫根內寫入成功；`/etc`、未宣告路徑唯讀或不可見；家目錄與隱藏路徑不可見；`.angela-recovery` 拒絕存取；空白名單直連網路被封鎖；managed-proxy 僅放行白名單網域並封鎖非白名單與直連；超時與輸出上限可確實終止子程序；本機環境預設 `/proc` 與 `--no-proc` 皆已通過驗證。
 
 Guardian 使用上游同步審查模板、租戶政策、結構化 schema 和直接編譯的 Rust 判讀程式。Angela 把這次操作交給本機模型，再把判讀結果交給硬性政策。模型拒絕、故障或輸出無效時，已啟用的審查流程拒絕該操作。模型准許的 L2 仍須人工批准。審查只使用此次工具請求；聊天帳號的完整對話及其他應用的歷史不提供給審查模型。Codex 託管服務的 reviewer 權重與服務端狀態由 OpenAI 管理。[OpenAI Docs 的自動審查說明](https://developers.openai.com/api/docs/guides/agents-api/sessions/approvals)
 

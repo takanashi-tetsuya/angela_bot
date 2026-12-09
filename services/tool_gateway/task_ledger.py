@@ -25,6 +25,22 @@ CREATE TABLE IF NOT EXISTS history (
     seq INTEGER PRIMARY KEY, task_id TEXT NOT NULL, execution_id TEXT,
     timestamp REAL NOT NULL, action TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS confirmed_roots (
+    task_id TEXT NOT NULL,
+    root_path TEXT NOT NULL,
+    confirmed_at REAL NOT NULL,
+    PRIMARY KEY (task_id, root_path)
+);
+CREATE TABLE IF NOT EXISTS sandbox_executions (
+    execution_id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    request_json TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('pending','started','finished')),
+    request_id TEXT NOT NULL,
+    deadline REAL NOT NULL DEFAULT 0,
+    event TEXT
+);
+CREATE INDEX IF NOT EXISTS sandbox_executions_by_task ON sandbox_executions(task_id, state);
 """
 
 
