@@ -21,6 +21,7 @@ from services.core.chatbot.role_guidance import plan_reaction, relationship_dial
 from services.core.chatbot.trace.live import protect_character_request
 from services.core.chatbot.turn import IncomingTurn
 from services.core.chatbot.writer import generate_reply, prepare_writer
+from services.core.personal_session_state import observe_generation_phase
 from packages.protocol.contracts.memory import uses_source_ledger
 
 
@@ -57,22 +58,28 @@ def _omit_social_guidance(value: Any, guidance: str) -> Any:
 class PersonalConversationAgent:
     """Single owner of an admitted conversational turn, not a mutable model object."""
 
+    @staticmethod
+    def _advance(lifecycle: TurnLifecycle, phase: str) -> TurnLifecycle:
+        updated = lifecycle.advance(phase)
+        observe_generation_phase(phase)
+        return updated
+
     async def run(self, host, request: IncomingTurn, *, defer_commit: bool, started: float) -> ChatReply:
         lifecycle = TurnLifecycle()
         memory_context = receipt_context(host, request)
         turn = await prepare_turn(host, request)
-        lifecycle = lifecycle.advance("recalled")
+        lifecycle = self._advance(lifecycle, "recalled")
         role = await plan_reaction(host, turn)
         writing_started = perf_counter()
         writer = await prepare_writer(host, turn, role)
-        lifecycle = lifecycle.advance("prepared")
+        lifecycle = self._advance(lifecycle, "prepared")
         with protect_character_request(writer.includes_character_notes):
             draft, metadata = await generate_reply(host, turn, writer, role)
-            lifecycle = lifecycle.advance("generated")
+            lifecycle = self._advance(lifecycle, "generated")
             turn.timings["chat_generation_seconds"] = round(
                 perf_counter() - writing_started - turn.timings["web_lookup_wait_seconds"], 6)
             reviewed = await review_reply(host, turn, writer, draft, metadata)
-            lifecycle = lifecycle.advance("reviewed")
+            lifecycle = self._advance(lifecycle, "reviewed")
         if writer.includes_character_notes:
             for attempt in metadata.get("attempts", ()):
                 for key in ("request", "response", "messages", "system_prompt"):
@@ -97,7 +104,7 @@ class PersonalConversationAgent:
             "postprocess_seconds": 0.0,
             "deadline_remaining_seconds": None,
         }
-        lifecycle = lifecycle.advance("reply_ready")
+        lifecycle = self._advance(lifecycle, "reply_ready")
         metadata["agent_turn_events"] = lifecycle.events
         result = ChatReply(
             text=reviewed.text, route=turn.plan.route, memory=turn.memory,

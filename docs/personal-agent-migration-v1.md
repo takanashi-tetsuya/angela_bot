@@ -27,6 +27,10 @@ The conversation agent captures source-reference metadata against the current wo
 
 The unified agenda now shows whether an existing owner entry is a reminder or text-work draft, and the next scheduled time (UTC) only when it is active. The same authenticated owner can inspect a reflection by ID from either frontend; private reflections remain redacted remotely, and a reflection awaiting review is never reported as verified work. Paused reminders and text tasks retain their state after restart; no new execution modes were introduced.
 
+## Joined model and transport lifecycle checkpoint
+
+The verified owner's existing admitted turn now records the actual recall, writer preparation, generation, review and reply-ready stages in its bounded in-process status history, on the same turn ID as transport acknowledgement. Direct commands and recovered deliveries do not invent model stages. Cancelled turns keep their observed stage but do not claim successful delivery, and concurrent or late child tasks cannot attach events to another completed turn. The metadata contains no conversation text or execution grants.
+
 ## Testing / remaining migration
 
 Run `python -m unittest tests.mind.test_personal_agenda tests.mind.test_task_facade tests.mind.test_followup_agenda tests.mind.test_personal_core tests.mind.test_durable_working_context`.

@@ -311,9 +311,21 @@ class DeliveryEntryPointTests(unittest.IsolatedAsyncioTestCase):
             engine = SimpleNamespace(generate_response=AsyncMock(side_effect=respond))
             coordinator = ConversationCoordinator(chat_engine=engine, memory_system=memory,
                 system_prompt_factory=lambda _: "system", sessions=restored)
-            await coordinator.handle(identity=TELEGRAM, conversation_key=OWNER.telegram_session,
-                text="さっきの続き", defer_commit=True,
-                turn_needs=TurnNeeds(terms=(), memory_scope="none", social_plan=False))
+            from services.core.personal_session_state import PersonalSessionState
+            session_state = PersonalSessionState()
+            sender = AsyncMock()
+            with session_state.admission(allowed=True, send=sender) as (send, settle):
+                reply = await coordinator.handle(identity=TELEGRAM, conversation_key=OWNER.telegram_session,
+                    text="さっきの続き", defer_commit=True,
+                    turn_needs=TurnNeeds(terms=(), memory_scope="none", social_plan=False))
+                self.assertEqual([event.phase for event in session_state.snapshot()[0]],
+                    ["admitted", "recalled", "prepared", "generated", "reviewed", "reply_ready"])
+                await send(reply.text)
+                settle(True)
+            events, active = session_state.snapshot()
+            self.assertEqual(active, 0)
+            self.assertEqual([event.phase for event in events][-2:], ["transport_ack", "handled"])
+            self.assertEqual(len({event.turn_id for event in events}), 1)
             self.assertEqual(recorded[-1], [("user", "整数論を勉強しています"), ("assistant", "いいわね"),
                                            ("user", "さっきの続き")])
             self.assertEqual(len(restored.get(DESKTOP_SESSION)), 2)
