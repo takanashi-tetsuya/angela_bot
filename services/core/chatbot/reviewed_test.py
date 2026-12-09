@@ -15,6 +15,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from services.core.chatbot.owner_access import authorized_private_owner as _authorized
+from services.core.personal_session_state import observe_generation_phase
 from services.mind.local_text import LocalThoughtText
 from services.tool_gateway.client import GatewayClient
 from services.tool_gateway.policy_engine import load_policy
@@ -119,20 +120,31 @@ class ReviewedTestFlow:
                 if not valid:
                     await self._drop()
                     return "登録内容が変更されたので、もう一度確認を依頼してね。"
+                observe_generation_phase("registered_test_review_submitted")
                 try:
                     event = await asyncio.to_thread(pending.client.decide, pending.request_id, verb == "/test_approve")
                     payload = event.get("payload", {})
                     if (event.get("type") != "tool.result" or payload.get("request_id") != pending.request_id
                             or payload.get("name") != _NAME or payload.get("level") != "L2"):
+                        observe_generation_phase("registered_test_result_unconfirmed")
                         return "テストの実行結果を確認できなかったわ。"
                     status = payload.get("status")
                     if status == "denied":
+                        observe_generation_phase("registered_test_denied")
                         return "承認されなかったので、テストは実行していないわ。"
+                    if verb == "/test_deny":
+                        # A declined proposal can never be reported as a success
+                        # even if an inconsistent receipt arrives.
+                        observe_generation_phase("registered_test_result_unconfirmed")
+                        return "拒否後の結果を確認できなかったわ。再実行はしないよ。"
                     result = str(payload.get("output", ""))[:3000]
                     if status == "ok" and payload.get("exit_code") == 0:
+                        observe_generation_phase("registered_test_completed")
                         return "登録済みテストがサンドボックスで完了したわ。\n\n【実行結果】\n" + result
+                    observe_generation_phase("registered_test_failed")
                     return "テストに失敗したか実行できなかったわ。\n\n【実行結果】\n" + result
                 except (OSError, ValueError, RuntimeError, TypeError):
+                    observe_generation_phase("registered_test_result_unconfirmed")
                     return "承認または結果の確認に失敗したわ。勝手に再実行はしないよ。"
                 finally:
                     await self._drop()
@@ -162,6 +174,7 @@ class ReviewedTestFlow:
                     return "審査で承認提案を作成できなかったわ。テストは実行していないよ。"
                 self._pending = _Pending(client, owner, request_id, argv, monotonic() + 60)
                 self._expiry = asyncio.create_task(self._expire(request_id))
+                observe_generation_phase("registered_test_approval_requested")
                 return ("登録済みテストを提案するわ。まだ実行していないよ。\n"
                         f"対象: {argv[3]}\n操作: Python unittest（Rootless Podman 内、ネットワークなし）\n"
                         f"内容: {argv[4]}\n承認期限: 最大60秒、今回限り。\n"

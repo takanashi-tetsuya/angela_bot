@@ -512,7 +512,8 @@ async def handle_command(
             reply = checkins.command(private, command_parts[1:], event=event_id)
         elif (allowed and command_name in {"/clear", "/memory_status", "/memory_evidence",
                                            "/episodes", "/forget_episode", "/tei", "/work", "/goals",
-                                           "/sandbox_approve", "/sandbox_deny", "/sandbox_mode", "/sandbox_status"}
+                                           "/sandbox_approve", "/sandbox_deny", "/sandbox_mode", "/sandbox_status",
+                                           "/test_review", "/test_approve", "/test_deny"}
                 and (life := getattr(runtime, "character_life", None)) is not None
                 and life.allows(identity, conversation_key)):
             # The verified owner shares a canonical Core session with the desktop.

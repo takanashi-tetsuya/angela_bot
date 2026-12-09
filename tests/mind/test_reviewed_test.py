@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from packages.protocol.contracts.identity import PlatformIdentity
 from services.core.chatbot import reviewed_test
+from services.core.personal_session_state import PersonalSessionState
 from services.tool_gateway import command_executor
 from services.tool_gateway.command_executor import Outcome
 from services.tool_gateway.policy_engine import load_policy
@@ -124,6 +125,37 @@ class ChatReviewTests(unittest.IsolatedAsyncioTestCase):
             self.client.decide.assert_called_once_with(self.request_id, True)
             self.assertIn("未使用", await self.flow.reply(self.owner, "/test_approve " + self.request_id, self.room))
             self.client.close.assert_called_once()
+
+    async def test_registered_review_is_observed_in_core_session_without_sensitive_content(self):
+        state = PersonalSessionState()
+        with patch.dict(os.environ, self.env, clear=True), patch.object(reviewed_test, "GatewayClient", return_value=self.client):
+            with state.admission(allowed=True, send=AsyncMock()) as (send, settle):
+                preview = await self.flow.reply(self.owner, "/test_review", self.room)
+                await send(preview)
+                settle(True)
+            self.client.decide.assert_not_called()
+            with state.admission(allowed=True, send=AsyncMock()) as (send, settle):
+                result = await self.flow.reply(self.owner, "/test_approve " + self.request_id, self.room)
+                await send(result)
+                settle(True)
+            phases = [event.phase for event in state.snapshot()[0]]
+            self.assertEqual(phases, ["admitted", "registered_test_approval_requested", "transport_ack", "handled",
+                                      "admitted", "registered_test_review_submitted", "registered_test_completed",
+                                      "transport_ack", "handled"])
+            self.assertNotIn(self.request_id, repr(state.snapshot()))
+            self.assertNotIn(DIGEST, repr(state.snapshot()))
+
+    async def test_inconsistent_denial_receipt_is_not_reported_as_completion(self):
+        state = PersonalSessionState()
+        with patch.dict(os.environ, self.env, clear=True), patch.object(reviewed_test, "GatewayClient", return_value=self.client):
+            await self.flow.reply(self.owner, "/test_review", self.room)
+            with state.admission(allowed=True, send=AsyncMock()) as (_, settle):
+                reply = await self.flow.reply(self.owner, "/test_deny " + self.request_id, self.room)
+                settle(True)
+            self.assertIn("確認できなかった", reply)
+            self.assertEqual([event.phase for event in state.snapshot()[0]],
+                             ["admitted", "registered_test_review_submitted", "registered_test_result_unconfirmed", "handled"])
+            self.client.decide.assert_called_once_with(self.request_id, False)
 
     async def test_no_model_on_unrelated_and_no_execution_without_review(self):
         with patch.dict(os.environ, self.env, clear=True), patch.object(reviewed_test, "GatewayClient", return_value=self.client) as factory, \
