@@ -4,7 +4,7 @@
 
 Angela is a single-person companion with multiple input/output surfaces, rather than a coding assistant with a companion skin. Keep Python and the existing authenticated Core. Use the [OpenHands SDK architecture](https://github.com/OpenHands/docs/blob/main/docs/sdk/arch/overview.mdx) as the main reference for typed events, separated conversation lifecycle, and immutable configuration. Borrow the capability/provider separation and session-log projections from [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/architecture.md). Do not import their entire runtimes or imply that Angela implements their full capability set.
 
-Execution and review follow the OpenAI Codex model. The vendored `third_party/codex` snapshot (pinned at `rust-v0.166.0`) already carries the upstream Linux sandbox helper (bubblewrap + seccomp with a legacy Landlock path) and the Guardian reviewer template and schema. Angela builds on that snapshot as the reference for two things it does not yet run:
+Execution and review follow the OpenAI Codex model. The vendored `third_party/codex` snapshot (pinned at `rust-v0.166.0`) supplies the upstream Linux sandbox helper (`codex-linux-sandbox`: bubblewrap + seccomp) and the Guardian reviewer template and schema. Angela enforces two layers on top of that snapshot:
 
 - **Sandboxed command execution.** General shell capability is admitted only through the Codex-style sandbox helper: read-only by default, writable roots declared per task, network off unless explicitly granted, workspace-only paths, scrubbed environment, and time/output limits. Host shell, home directory, credentials and hidden paths stay outside every sandbox profile.
 - **Layered review.** Each action is judged by hard policy first, then the optional local Guardian-style reviewer (the vendored blocking review template and tenant policy). A model denial, failure, or invalid verdict denies the action. Anything policy marks unsafe still requires explicit human approval with a full preview. Review sees only the current tool request, never the full conversation or other applications' history.
@@ -47,14 +47,14 @@ Writer review and acknowledgment remain separate from the local dialogue loop:
 a final model answer is not an acknowledgment. Native outcomes still become
 the existing owner-scoped receipt only through confirmed delivery.
 
-## Sandbox and review roadmap (not yet granted)
+## Sandboxed execution and layered review (implemented, opt-in per task)
 
-The Codex-style execution capability above is a documented direction, not a current grant. The existing gateway levels stay in force until the roadmap below lands:
+The Codex-style execution and review stack is implemented under `services/tool_gateway/` (`codex_sandbox.py`, `managed_proxy.py`, `approval_policy.py`, `codex_guard.py`, `sandbox_gateway.py`) and integrated into `PersonalDialogueTurn` via `GatewaySandboxBridge` (`services/core/sandbox_dialogue_bridge.py`). Unless a caller explicitly attaches a `GatewaySandboxBridge` and the operator has installed the root-owned, SHA-256-pinned helper (`/usr/local/lib/angela/codex-linux-sandbox`), sandbox execution stays fail-closed and model-visible execution remains inside the existing closed tool set:
 
 - L0 read-only diagnostics and workspace reads: automatic, unchanged.
 - L1 registered tests: rootless Podman, unchanged.
-- L2 file writes and scoped reads: preview plus human approval, unchanged.
-- L3 system configuration, deletion, elevation: still rejected; the sandbox roadmap does not change this default.
+- L2 file writes, scoped reads, and `/test_review` (`reviewed_run_test`): preview plus human approval, unchanged (even if `ANGELA_APPROVAL_MODE` is changed).
+- L3 system configuration, deletion, elevation: permanently rejected in every approval mode.
 
 ### Approval modes (operator-selected, mirroring Codex)
 
@@ -82,16 +82,14 @@ Sandboxed execution uses a managed-proxy posture: sandboxed processes reach the 
 - Background deliberation starts from `min_interval=300s` (`ANGELA_MIND_MIN_INTERVAL`) and `daily_llm_budget=60` (capped at 240), tuned by measurement; background requests carry their own timeout so they cannot hold the queue. Measured on the local RTX 3090 (`Qwen4-35B-A3B` via `scripts/benchmark_background_budget.py`, 2026-12-09): idle foreground TTFT 101.5 ms (total 221.6 ms), background deliberation 574.9 ms (~0.19% GPU duty cycle at 300 s, ~34.5 s/day at budget 60), `enter_foreground()` cancellation in 0.8 ms with preempted foreground TTFT 515.7 ms.
 - Guardian review uses the existing local guardian model configuration. It starts on demand and releases after each review; review launches queue behind foreground generation so the guardian weights and Qwen4 do not contend for VRAM at the same time. Each review is timeout-bounded (15 s, deny on timeout) and reply-length-bounded so one review adds only seconds of latency.
 
-Admitting sandboxed general execution requires, at minimum:
+### Verification checklist (verified)
 
-1. Building and pinning the vendored `codex-linux-sandbox` helper, with the host's `bwrap`/`seccomp` capability verified per deployment.
-2. A Gateway-managed network proxy enforcing the per-task domain allowlist, with direct network access blocked inside the sandbox.
-3. A new policy level that names writable roots, proxy allowlist, and time limits per task, enforced by the helper and the proxy rather than by prompt text.
-4. Guardian-style review wired to the existing local guardian model, fail-closed on any reviewer fault, applied per the selected approval mode on top of the hard policy.
-5. Execution receipts (already implemented in the task ledger) extended to sandboxed commands, so retries and interrupted actions are resolvable.
-6. Acceptance tests proving: workspace-only paths, no credential access, proxy-enforced network posture, approval flow, and that reviewer failure denies rather than fails open.
-
-Until then, model-visible execution stays inside the existing closed tool set.
+1. Vendored `codex-linux-sandbox` built, installed as root-owned `0755` with SHA-256 pin (`scripts/install_sandbox_helper.sh`), and verified against system `bwrap`/seccomp.
+2. Gateway-managed loopback HTTP/CONNECT proxy (`services/tool_gateway/managed_proxy.py`) enforces per-task domain allowlists, blocks non-global IPs (SSRF/DNS rebinding) and disallowed ports, and keeps direct network access blocked inside the sandbox.
+3. Per-task writable roots, domain allowlists, and resource caps (default 30 s timeout / 120 s max, 32 KiB output / 256 KiB max) are enforced by Gateway and the sandbox helper rather than prompt text.
+4. Guardian-style review (`review_sandbox_request`, 15 s timeout, isolated request payload, on-demand start/release) is fail-closed on unconfigured, unavailable, timeout, or invalid verdicts in `auto_review` mode.
+5. Durable execution receipts (`receipts.sqlite`, including `confirmed_roots` and `sandbox_executions`) record sandboxed actions so retries and interrupted executions resolve cleanly without silent re-execution.
+6. Automated unit and live acceptance tests (`tests/security/test_codex_sandbox.py`, `tests/security/test_sandbox_phase2.py`, `tests/mind/test_sandbox_dialogue_turn.py`, `tests/mind/test_proactive_and_budget.py`, `tests/mind/test_phase5_memory_and_integration.py`) verify workspace scoping, no credential/home/recovery access, proxy-enforced network posture, approval flows, fail-closed Guardian behavior, and context-budget output truncation.
 
 ## Direction
 

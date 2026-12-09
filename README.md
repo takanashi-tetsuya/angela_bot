@@ -84,7 +84,7 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 單一主人模式同時支援桌寵與已驗證 Telegram 私聊的持久工作記憶。
 在 `.env` 設定 `ANGELA_TELEGRAM_MIND_USER_ID`，並在 `config.toml`
 啟用 Telegram 白名單與相同數字 ID。近期對話預設保留 512 條訊息（256 組交換），
-由 `WORKING_MEMORY_WINDOW` 設定；正常關閉及已確認送達的重啟恢復沿用同一個 Core。背景思考與主動通知由 `/mind on`、`/mind off` 控制。
+由 `WORKING_MEMORY_WINDOW` 設定；平時在 RAM 運行並定期批次落盤（預設每 8 輪交換或 300 秒），正常關閉及異常中斷重啟均可還原至最近已提交批次與已確認送達紀錄。背景思考（預設間隔 300 秒、每日額度 60）與主動通知由 `/mind on`、`/mind off` 控制。
 
 - 「每隔30分鐘研究數論」會提出待確認的文字研究目標。
 - `/goals list` 查看本機文字任務、角色未完成的反思及既有任務狀態。
@@ -94,7 +94,8 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 
 常駐 Core 可以在關掉桌寵後繼續運行，重新開啟桌寵時連回同一 Core，
 而不是建立第二個角色。配置、設定 systemd、重新連線、停止服務及測試見
-[個人助理 Core 完整教程](docs/personal-assistant.md)。本分支遷移進度及離線驗收界線見 [Agent Core 遷移紀錄](docs/personal-agent-migration-v1.md)及[第一版隔離驗收教程](docs/agent-core-acceptance-v1.md)。
+[個人助理 Core 完整教程](docs/personal-assistant.md)；個人代理架構、沙盒與核准設計見
+[個人代理 Core 架構](docs/personal-agent-architecture.md)與[開發工具與沙盒核准](docs/tool-gateway.md)。
 線上日曆／郵件帳號同步及自動驗證開放式文字研究仍未實作。
 
 桌面角色在 Core 啟動後即可自行留下疑問、回訪先前的念頭，並依據收到的回覆修正下一步。在聊天框問「你在想什麼？」可聽她用日語回答。從「工具 → 共享展牆」能看到她與你對同一份作品的編輯歷史，也可以問「你為什麼這樣排？」。[角色 Core 的設計、驗收與回退](docs/character-core.md)
@@ -113,7 +114,7 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 | `services/desktop_bridge/`、`infra/kwin/` | KDE Wayland 跨螢幕視線追蹤、自主移動與視窗規則。 |
 | `packages/plugins/` | `memory/` 串接 Mem0 與對話來源帳本，`psychology/` 負責角色反應與心理狀態。 |
 | `third_party/mem0/` | 隨原始碼提供的 Mem0 OSS 套件和授權。 |
-| `services/tool_gateway/` | 具名工具、四級權限、Rootless Podman、Codex 沙盒及審查、人工批准與審計。 |
+| `services/tool_gateway/` | 具名工具、四級權限、Rootless Podman、`codex-linux-sandbox` 沙盒與 managed allowlist proxy、三種核准模式、Guardian fail-closed 覆核、人工批准與審計。 |
 | `services/voice/` | 本機串流語音辨識、分句合成與嘴型時間序列。 |
 | `packages/protocol/` | 桌面事件、工具與角色狀態的 JSON Schema，以及核心與插件共用的 Python 契約。 |
 | `assets/`、`local_assets/` | 公開美術與動畫、僅供本機使用的私人素材。 |
@@ -145,7 +146,7 @@ Angela 專案程式採用 [AGPL-3.0-only](LICENSE)。保留的第三方程式、
 
 部署聊天平台適配器時，可把對應原始碼的 HTTPS 網址填入 `ANGELA_SOURCE_URL`，供使用者透過 `/source` 取得。也請在平台的機器人簡介中列出該連結。
 
-##模型權重與公開計畫
+## 模型權重與公開計畫
 
 基於對相關權利人的尊重，目前公開版本暫不提供聲線模型及其情緒向量。
 

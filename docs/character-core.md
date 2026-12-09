@@ -1,8 +1,8 @@
 # Angela 角色 Core
 
-## 路線圖評估
+## 設計基礎
 
-[角色核心重構路線](agent-core-roadmap.md)適合作為自主思維流的工程基礎。在舊版中，桌面 session 收到 Godot 的能力通知後才建立自主排程器。一般模型主要選擇六種表演，視覺模型則針對有限的螢幕觀察選擇意圖。原有 SENNMEM 能保存使用者的經歷，動作回執也能證明桌寵做過什麼。這些資料缺少一個可以保存「我想弄清什麼」、追溯根據、日後重新考慮的角色身分。
+在 Python Core 內以 `services/mind/` 建立持久角色身分，是自主思維流的工程基礎（整體架構見[個人代理 Core 架構](personal-agent-architecture.md)）。在舊版中，桌面 session 收到 Godot 的能力通知後才建立自主排程器。一般模型主要選擇六種表演，視覺模型則針對有限的螢幕觀察選擇意圖。原有 SENNMEM 能保存使用者的經歷，動作回執也能證明桌寵做過什麼。這些資料缺少一個可以保存「我想弄清什麼」、追溯根據、日後重新考慮的角色身分。
 
 路線圖最值得保留的是同一條因果鏈。使用者的話、角色提出的假設、後來發生的事情分別有可追溯的來源。角色可以沉默、留下問題、實際嘗試，再從結果修正下一步。OpenHands 的單步決策和行動回執提供了工程參考。Angela 的角色生命週期、局部撤回與既有私人記憶另由本專案實作。[OpenHands Agent](https://docs.openhands.dev/sdk/arch/agent) · [OpenHands Events](https://docs.openhands.dev/sdk/arch/events)
 

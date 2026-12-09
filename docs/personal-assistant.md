@@ -7,10 +7,10 @@
 已確認送達的完整使用者／角色對話，不依賴角色自主活動是否啟用，保存在
 `data/recent_context.sqlite`。預設最多 512 條訊息（256 組交換），依原有
 `WORKING_MEMORY_WINDOW` 設定調整。設定單一主人時桌面及同一主人 Telegram 私聊共用資料；未設定綁定時，各自的私人會話分開保存，不跨帳號或群組分享。
-運行期間只讀寫 RAM，正常關閉 Core 時一次提交到 SQLite；重啟從磁碟滑動視窗續接。
-強制終止後，Core 在啟動時從已確認送達的既有 outbox 帳本恢復近期對話；未確認送達、舊版未標記的交換與一般指令通知不會匯入。明確清除或撤回仍立即持久化，避免刪除的記錄復活。
+運行期間以 RAM 為主（單輪不寫磁碟），每累積 8 輪交換或經過 300 秒會自動批次提交至 SQLite（可透過 `ANGELA_RECENT_CONTEXT_BATCH_SIZE`、`ANGELA_RECENT_CONTEXT_FLUSH_SECONDS` 調整），正常關閉 Core 時亦會將剩餘項目一次提交；重啟從磁碟滑動視窗續接。
+強制終止後，Core 在啟動時可還原至最近已提交批次，並由既有 outbox 帳本補回已確認送達的近期對話；未確認送達、舊版未標記的交換與一般指令通知不會匯入。明確清除或撤回仍立即持久化，避免刪除的記錄復活。
 `/clear` 清空近期視窗，不清除長期記憶；`/forget_episode` 沿用既有來源撤回，
-近期投影同步移除相應交換。既有資料不批量匯入，新交換送達後進入 RAM，正常關閉才保存。
+近期投影同步移除相應交換。既有資料不批量匯入，新交換送達後進入 RAM 並按批次保存。
 
 ## 2. 目標與排程
 
@@ -18,7 +18,7 @@
 Core 回覆一次性確認 ID，使用 `/goals confirm ID` 確認才建立任務；確認五分鐘到期。
 `/goals list` 同時查看本機文字研究與原有已授權任務服務。使用
 `/goals show local:ID` 或 `/goals show task:ID` 查看狀態。
-文字任務仍支援 `/work add`、show、pause、resume、cancel。已驗證主人在 Telegram 或桌面執行記憶與待辦指令時，共用同一條會話鎖及確認送達流程；例如另一端正在回答時，`/clear` 會等該輪完成後才清除近期內容。
+文字任務仍支援 `/work add`、show、pause、resume、cancel，且 `ScheduledWork` 區分 `origin`（`owner` 長期任務與 Angela 自己的 `self` 待辦、`kind="todo"` 及 `complete()` 結案），與最多 4 則最早待回訪的角色反思一同投影至 `personal_agenda`（在無新對話時也可依排程安靜保留或關閉反思，且不將反思視為已驗證任務完成）。已驗證主人在 Telegram 或桌面執行記憶與待辦指令時，共用同一條會話鎖及確認送達流程；例如另一端正在回答時，`/clear` 會等該輪完成後才清除近期內容。
 既有工具任務仍由原本的 `/task`、`angela-agent` 和授權流程管理，
 目標總覽不會合併其工具權限或另行授權。
 
@@ -59,6 +59,7 @@ install -d -m 700 data/autonomy/evidence_import
 通知只含任務 ID，不含任務內容或模型草稿。實際內容使用 `/work show ID` 檢視。
 `/work remind 30 提醒事項` 建立 30 分鐘後的一次性提醒，不耗用模型推論額度。
 提醒與草稿通知遵守忙碌、靜音和既有夜間限制；送出結果未明時不重複發送。
+主動協助候選一律先沉澱於本機 `data/autonomy/proactive-notes.sqlite` 私人筆記（`services/mind/proactive_policy.py`），須通過啟用狀態、非前景對話、夜間靜音、沉澱期（預設 300 秒）、信心門檻（≥ 0.75）、冷卻時間（4 小時）、同主題 24 小時去重與每日上限（2 次）後才原子化預留送達。
 截至本版，主動通知只在已驗證 Telegram 私聊傳送。
 
 ## 5. 常駐 Core
@@ -93,11 +94,11 @@ systemctl --user status angela-core.service
 ## 驗收
 
 ```sh
-.venv/bin/python -m unittest tests.mind.test_durable_working_context tests.mind.test_task_facade tests.mind.test_work_evidence tests.mind.test_work_notifications tests.mind.test_core_daemon tests.mind.test_scheduled_work -v
+.venv/bin/python -m unittest tests.mind.test_durable_working_context tests.mind.test_phase5_memory_and_integration tests.mind.test_proactive_and_budget tests.mind.test_task_facade tests.mind.test_work_evidence tests.mind.test_work_notifications tests.mind.test_core_daemon tests.mind.test_scheduled_work -v
 ```
 
-測試使用固定時鐘、模擬推論、SQLite 與既有對話送達接口。實機 Qwen4、systemd、
-Godot、Telegram 的聯合驗收仍需使用者環境。
+執行 `.venv/bin/python -c 'import json; from services.core.surface_audit import audit_surfaces; print(json.dumps(audit_surfaces(), indent=2))'` 可盤點 Godot 桌寵、Telegram、Qwen3-TTS、心理、動作與沙盒 helper 的本機就緒狀態。
+測試使用固定時鐘、模擬推論、SQLite 與既有對話送達接口；背景思考與前景優先的本機 RTX 3090 實測見 `scripts/benchmark_background_budget.py`。
 
 ### Prospective memory recall
 

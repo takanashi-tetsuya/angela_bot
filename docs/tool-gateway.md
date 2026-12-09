@@ -25,9 +25,9 @@ L1 採 Rootless Podman、唯讀根檔案系統、獨立 /work tmpfs、無網路�
 
 專案保留 OpenAI Codex `rust-v0.166.0` 的 Linux 沙盒與 Guardian reviewer 的原始碼、政策及授權，作為歷史來源和可選審查介面。日常工具執行不再呼叫外部 Codex CLI。固定診斷由原生唯讀介面執行；L1 測試使用 Rootless Podman 的隔離。只有可選 Guardian 審查介面需要 Rust 構建。
 
-### Codex 風格沙盒執行（方向，尚未授予）
+### Codex 風格沙盒執行（已實作，按任務授權）
 
-依 [個人代理 Core 架構](personal-agent-architecture.md) 的決定，未來若要提供接近 Codex 的一般 shell 能力，只透過 vendored `codex-linux-sandbox` helper（bubblewrap + seccomp，含 legacy Landlock 路徑）執行：預設唯讀、逐任務宣告可寫根目錄、網路僅經 Gateway proxy 白名單、清除環境並限制時間與輸出。家目錄、憑證與隱藏路徑永遠在沙盒外。
+依 [個人代理 Core 架構](personal-agent-architecture.md) 的決定，一般 shell 能力只透過 vendored `codex-linux-sandbox` helper（bubblewrap + seccomp）與 `SandboxGateway` 授予：預設唯讀、逐任務宣告可寫根目錄、網路僅經 Gateway loopback proxy 網域白名單、清除環境並限制時間與輸出。家目錄、憑證、隱藏路徑與 `.angela-recovery` 永遠在沙盒外。
 
 核准模式比照 Codex 由操作者選擇：**manual**（除自動 L0 讀取外逐次人工確認）、**auto-review**（硬性政策先審，再由 Guardian 風格的本機模型覆核，准許即在沙盒內執行；模型拒絕、故障或輸出無效即拒絕）、**full access**（沙盒內免逐次確認，但沙盒邊界與永久拒絕仍然有效）。審查只看到本次工具請求，不看完整對話或其他應用歷史。
 
@@ -37,7 +37,7 @@ L1 採 Rootless Podman、唯讀根檔案系統、獨立 /work tmpfs、無網路�
 
 `sudo`、權限提升、系統配置與檔案刪除在任何模式下都由 Gateway 拒絕，留在系統外由操作者執行。
 
-在該方向實作並通過驗收（工作區限定、無憑證存取、網路姿態、核准流程、審查器故障時 fail-closed）之前，模型可見的執行維持在現有封閉工具集內，L3（sudo、系統配置、刪除）維持拒絕。
+此沙盒與核准架構已完成實作並通過實機驗收（工作區限定、無憑證與家目錄存取、managed-proxy 網路姿態、三種核准模式與 Guardian 故障 fail-closed）。預設在未部署 root 所有且雜湊釘選的 helper，或呼叫端未明確掛載 `GatewaySandboxBridge` 時一律 fail-closed 維持關閉；一般對話維持原有封閉工具集，L3（sudo、系統配置、刪除）與 `/test_review` 維持原有邊界。
 
 #### Helper 建置與操作手冊（已驗證）
 
