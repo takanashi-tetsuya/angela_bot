@@ -20,6 +20,7 @@ class MemoryReceipt:
     status: str
     records: tuple[dict, ...]
     prospective: bool
+    native_calls: int = 0
 
 
 def _key(host, identity, session):
@@ -63,7 +64,8 @@ def remember_delivery(host, turn, reply):
         host._memory_receipts = {}
     host._memory_receipts[key] = MemoryReceipt(reply.delivery_id, turn.recorded_at,
         "unavailable" if turn.memory.error else "retrieved" if rows else "no source records",
-        tuple(rows[:20]), bool(raw.get("prospective_recall")))
+        tuple(rows[:20]), bool(raw.get("prospective_recall")),
+        reply.generation_metadata.get("native_memory_actions", 0))
 
 
 def clear_receipt(host, identity, session):
@@ -94,7 +96,7 @@ def previous_receipt(host, identity, session, life):
         if text is not None:
             rows.append({**row, "source_excerpt": text[:180]})
     return {"delivery_id": receipt.delivery_id, "recorded_at": receipt.recorded_at,
-            "status": receipt.status, "prospective": receipt.prospective,
+            "status": receipt.status, "prospective": receipt.prospective, "native_calls": receipt.native_calls,
             "records": rows, "note": "Retrieved source records, not proof of causal model use. "
             "A ledger-effective revision is not proof of the LLM's decision. Missing or forgotten sources are omitted."}
 
@@ -111,7 +113,8 @@ def render_receipt(receipt):
         return "直前の回答の記憶参照記録はないわ。"
     heading = "直前の回答に提供された記憶（実際に採用したと証明できるものではない）"
     lines = [heading, f"時刻：{receipt['recorded_at'] or '不明'}",
-             f"状態：{receipt['status']}", f"追加検索：{'あり' if receipt['prospective'] else 'なし'}"]
+             f"状態：{receipt['status']}", f"追加検索：{'あり' if receipt['prospective'] else 'なし'}",
+             f"記憶ツール呼び出し：{receipt.get('native_calls', 0)}"]
     for row in receipt["records"]:
         line = f"{row['source_id']} | {row.get('recorded_at', '時刻不明')} | {row['source_excerpt']}"
         if "effective_at_cutoff" in row:

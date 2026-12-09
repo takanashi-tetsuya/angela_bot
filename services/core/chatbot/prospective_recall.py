@@ -18,8 +18,9 @@ def question_probe(draft: str) -> str:
 
 
 async def recall_for_draft(host, turn, writer, draft):
+    from services.core.chatbot.native_memory_tool import _NO_MEMORY
     request = turn.request
-    if (os.getenv("ANGELA_PROSPECTIVE_RECALL", "1").strip().casefold() in {"0", "false", "no", "off"}
+    if (_NO_MEMORY.search(request.source_text) or os.getenv("ANGELA_PROSPECTIVE_RECALL", "1").strip().casefold() in {"0", "false", "no", "off"}
             or request.voice_turn or request.public_group_context or request.web is not None
             or writer.mentioned is not None or turn.plan.route.creative
             or not request.character_life or not request.character_life.allows(request.identity, request.session_key)
