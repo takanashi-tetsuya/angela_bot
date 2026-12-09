@@ -74,3 +74,9 @@ class ProspectiveRecallTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("museum exhibition reason", self.engine.generate_response.call_args.kwargs["system_prompt"])
         self.assertIn("latest explicit user correction", self.engine.generate_response.call_args.kwargs["system_prompt"])
         self.assertEqual(self.turn.memory.raw_result["events"], self.records)
+
+    async def test_access_timestamp_is_not_new_evidence(self):
+        self.turn.memory.raw_result["events"] = [{**self.records[0], "recalled_at": "old"}]
+        self.host.memory_system.recall.return_value.raw_result["events"] = [
+            {**self.records[0], "recalled_at": "new", "previous_recalled_at": "old"}]
+        self.assertIsNone(await recall_for_draft(self.host, self.turn, self.writer, self.draft))

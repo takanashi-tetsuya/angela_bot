@@ -56,12 +56,17 @@ async def recall_for_draft(host, turn, writer, draft):
     old = turn.memory.raw_result
     new = result.raw_result
     keys = ("events", "claims", "clarifications", "history")
-    if not any(item not in (old.get(key) or []) for key in keys for item in (new.get(key) or [])):
+    def evidence_item(item):
+        return {key: value for key, value in item.items()
+                if key not in {"previous_recalled_at", "recalled_at"}}
+    if not any(evidence_item(item) not in [evidence_item(row) for row in (old.get(key) or [])]
+               for key in keys for item in (new.get(key) or [])):
         return None
     merged = dict(old)
     for key in keys + ("memories",):
         rows = list(old.get(key) or [])
-        rows.extend(item for item in (new.get(key) or []) if item not in rows)
+        rows.extend(item for item in (new.get(key) or [])
+                    if evidence_item(item) not in [evidence_item(row) for row in rows])
         if rows:
             merged[key] = rows
     merged["prospective_recall"] = True

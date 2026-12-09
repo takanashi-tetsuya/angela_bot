@@ -112,6 +112,9 @@ CREATE TABLE IF NOT EXISTS dialog_event (
     event_on TEXT, subject TEXT NOT NULL, topic TEXT NOT NULL, reported_on TEXT, signature TEXT NOT NULL,
     UNIQUE(scope, source_id));
 CREATE INDEX IF NOT EXISTS dialog_chronology ON dialog_event(scope, recorded_at, seq);
+CREATE TABLE IF NOT EXISTS dialog_recall_access (
+    event_seq INTEGER PRIMARY KEY REFERENCES dialog_event(seq) ON DELETE CASCADE,
+    last_recalled_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS dialog_clarification (
     reply_seq INTEGER PRIMARY KEY REFERENCES dialog_event(seq) ON DELETE CASCADE,
     anchor_seq INTEGER NOT NULL REFERENCES dialog_event(seq) ON DELETE CASCADE);
@@ -179,10 +182,10 @@ class DialogMemory:
                 raise ValueError('not a dialog memory database')
             if 'dialog_metadata' in tables:
                 meta = dict(self._db.execute('SELECT name,value FROM dialog_metadata'))
-                if meta.get('version') == '5':
+                if meta.get('version') == '6':
                     self.storage_identity = meta['identity']
                     return
-                if meta and meta.get('version') not in {'1','2','3','4'}:
+                if meta and meta.get('version') not in {'1','2','3','4','5','6'}:
                     raise ValueError('unsupported dialog memory version')
             self._db.executescript(_SCHEMA)
             with self._db:
@@ -201,9 +204,9 @@ class DialogMemory:
                 self._db.execute('INSERT OR IGNORE INTO dialog_metadata VALUES (?,?)', ('version', '1'))
                 self._db.execute('INSERT OR IGNORE INTO dialog_metadata VALUES (?,?)', ('identity', str(uuid4())))
                 meta = dict(self._db.execute('SELECT name,value FROM dialog_metadata'))
-                if meta.get('version') not in {'1','2','3','4','5'}:
+                if meta.get('version') not in {'1','2','3','4','5','6'}:
                     raise ValueError('unsupported dialog memory version')
-                self._db.execute("UPDATE dialog_metadata SET value='5' WHERE name='version' AND value != '5'")
+                self._db.execute("UPDATE dialog_metadata SET value='6' WHERE name='version' AND value != '6'")
                 self.storage_identity = meta['identity']
         except BaseException:
             self._db.close()
@@ -361,6 +364,26 @@ class DialogMemory:
         rows = self._db.execute('SELECT source_id,role,speaker,recorded_at,text,event_on,subject,topic,reported_on '
                                 'FROM dialog_event WHERE scope=? ORDER BY recorded_at,seq', (self.scope,))
         return [Event(**dict(row)) for row in rows]
+
+    def recall_times(self, source_ids):
+        ids = sorted(set(source_ids))
+        if not ids:
+            return {}
+        sql = ("SELECT e.source_id,a.last_recalled_at FROM dialog_event e "
+               "JOIN dialog_recall_access a ON a.event_seq=e.seq WHERE e.scope=? AND e.source_id IN ("
+               + ",".join("?" for _ in ids) + ")")
+        return dict(self._db.execute(sql, [self.scope, *ids]))
+
+    def flush_recall_times(self, times):
+        """Merge access instants only for still-existing events; erasure wins."""
+        with self._db:
+            self._db.executemany(
+                "INSERT INTO dialog_recall_access(event_seq,last_recalled_at) "
+                "SELECT seq,? FROM dialog_event WHERE scope=? AND source_id=? "
+                "ON CONFLICT(event_seq) DO UPDATE SET last_recalled_at="
+                "max(last_recalled_at,excluded.last_recalled_at)",
+                [(_timestamp(when), self.scope, source) for source, when in times.items()],
+            )
 
     def history(self, kind, key, as_of=None) -> list[dict]:
         return self._claim_rows(kind, key, as_of)

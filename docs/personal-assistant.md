@@ -109,3 +109,17 @@ records do not establish a fact. No extra network search, tool action, or
 durable draft is created. Empty or duplicate results keep the original reply.
 Voice, group, creative, image-augmented and web-evidence turns skip this pass.
 Set `ANGELA_PROSPECTIVE_RECALL=0` to disable it.
+
+### 時間參照與記憶修訂
+
+個人記憶保留來源原文、報告時間（recorded_at）、有證據支持的事件日期
+（event_on），以及召回的當下時間和上一次召回時間。一般召回僅在 RAM 更新
+access timestamp，正常關閉 Core 時合併回 SQLite；突然斷電可能遺失尚未保存的
+召回時間，但不會刪除原始記憶。遺忘來源時連同其召回時間永久移除。
+
+Mem0 在語義相關候選內增加小幅近期加權，明確歷史查詢不做近期加權。
+對可辨識的偏好修訂，召回舊版本時附帶同一項偏好的有效版本與撤回證據。
+known_from / next_report_at 是報告時間界線，不是臆測的現實有效日期；
+effective_at_cutoff 表示指定時間點的來源帳本狀態。其他未結構化事實仍以原文、
+日期及模型判斷為基礎，不自動將新陳述視為舊事實的覆寫。
+既有 dialog SQLite v5 自動遷移到 v6，不覆蓋原文。
