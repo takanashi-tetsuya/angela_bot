@@ -15,6 +15,10 @@ The accepted direction is a self-contained Python Core, using the public DeepSee
 
 The session buffer now owns the ephemeral compaction summary and last delivered memory receipt under the same authenticated canonical owner scope as the dialogue. Desktop and Telegram see the same derived state; clearing or forgetting source dialogue invalidates both derived artifacts. In-flight summarization is cancelled if that state is invalidated while the model is running. Original working-context persistence and delivery recovery are unchanged. No model tools or execution permissions are added.
 
+## Restart recovery checkpoint
+
+The existing delivery ledger now marks future acknowledged personal exchanges eligible for recent-context recovery, without duplicating conversation text or writing the recent-context snapshot on ordinary turns. Startup replays a bounded recent window from confirmed rows into RAM before retrying pending commits. Old unmarked deliveries, unacknowledged sends, raw command notices and changed owner bindings are not imported. Clear/forget tombstones remain authoritative. The new ledger columns are additive; the previous database and data are retained.
+
 ## Testing / remaining migration
 
 Run `python -m unittest tests.mind.test_personal_agenda tests.mind.test_task_facade tests.mind.test_followup_agenda tests.mind.test_personal_core tests.mind.test_durable_working_context`.

@@ -138,6 +138,29 @@ class DeliveryOutbox:
             self._answer_receipts[row["id"]] = record
         return row
 
+    def _context_scope(self, payload):
+        if not (payload.get("commit") or payload.get("working_context_only")):
+            return None
+        scope = getattr(getattr(self.coordinator, "sessions", None), "recovery_scope", None)
+        if scope is None:
+            return None
+        return scope(PlatformIdentity(**payload["identity"]), payload["conversation_key"])
+
+    def restore_recent_context(self) -> None:
+        """Replay only confirmed, opted-in exchanges into the RAM-first store."""
+        sessions = self.coordinator.sessions
+        for row in self.ledger.recent_context_recovery(sessions.max_messages):
+            payload = json.loads(row["payload"])
+            if self._context_scope(payload) != row["context_scope"]:
+                continue
+            try:
+                if payload.get("commit") and self._exchange_was_forgotten(payload, row["id"]):
+                    continue
+                self._restore_exchange(payload, row["id"], row["context_ack_at"])
+                self._session_deliveries.add(row["id"])
+            except (PermissionError, ValueError, RuntimeError, OSError) as exc:
+                logger.warning("Working context recovery skipped (%s)", type(exc).__name__)
+
     async def commit(self, row: Any) -> None:
         # Retry scans from different conversations can find the same row.
         async with self._commit_locks.setdefault(row["id"], asyncio.Lock()):
@@ -182,13 +205,13 @@ class DeliveryOutbox:
         erased = payload["commit"] and self._exchange_was_forgotten(payload, delivery_id)
         if payload.get("working_context_only") and not payload["commit"]:
             if row["id"] not in self._session_deliveries:
-                self._restore_exchange(payload, row["id"], row["updated"])
+                self._restore_exchange(payload, row["id"], row["context_ack_at"] or row["updated"])
                 self._session_deliveries.add(row["id"])
         if payload["commit"] and not erased:
             # Delivery is already confirmed. Keep the actual exchange visible
             # even if a later subjective-state, journal or memory write fails.
             if row["id"] not in self._session_deliveries:
-                self._restore_exchange(payload, row["id"], row["updated"])
+                self._restore_exchange(payload, row["id"], row["context_ack_at"] or row["updated"])
                 self._session_deliveries.add(row["id"])
             proposal = payload.get("role_state_proposal")
             if (proposal is not None
@@ -276,7 +299,11 @@ class DeliveryOutbox:
                 ledger.transition(row["id"], "sending", "delivery_uncertain")
                 raise
             try:
-                ledger.transition(row["id"], "sending", "delivered")
+                scope = self._context_scope(payload)
+                if scope is None:
+                    ledger.transition(row["id"], "sending", "delivered")
+                else:
+                    ledger.transition(row["id"], "sending", "delivered", context_scope=scope)
             except Exception:
                 self._answer_receipts.pop(row["id"], None)
                 # Acknowledged sends cannot be undone. Recovery treats sending as uncertain.

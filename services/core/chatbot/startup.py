@@ -116,6 +116,7 @@ async def create_runtime(runtime_type, *, memory_factory: Callable[[Path], Memor
             turn_classifier=classify_chat_turn,
             character_life=character_life,
         )
+        runtime.outbox.restore_recent_context()
         await runtime.retry_delivery_commits()
         return runtime
     except BaseException:

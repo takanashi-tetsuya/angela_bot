@@ -96,6 +96,10 @@ class ConversationSessionBuffer:
             return scoped
         return None
 
+    def recovery_scope(self, identity, session):
+        """Only opt in already-authorized durable working context to recovery."""
+        return self._durable_scope(session) if self._allows(identity, session) else None
+
     def _allows(self, identity, session):
         if self.personal_owner:
             return self.personal_owner.allows(identity, session)

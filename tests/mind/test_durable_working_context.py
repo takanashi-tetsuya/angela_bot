@@ -239,6 +239,56 @@ class DeliveryEntryPointTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 ledger.close()
 
+    async def test_confirmed_context_survives_crash_without_ram_flush(self):
+        from services.core.chatbot.delivery import DeliveryLedger
+        from services.core.chatbot.outbox import DeliveryOutbox
+        from unittest.mock import AsyncMock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def sessions(owner=OWNER):
+                return ConversationSessionBuffer(recent_store=RecentContextStore(root / "context.sqlite"),
+                                                 personal_owner=owner)
+            ledger = DeliveryLedger(root / "outbox.sqlite")
+            first = sessions()
+            memory = SimpleNamespace(backend_name="sennmem")
+            outbox = DeliveryOutbox(ledger, SimpleNamespace(sessions=first), None, memory)
+            send = AsyncMock()
+            try:
+                # A legacy committed row was never explicitly opted into recovery.
+                legacy = ledger.prepare(DeliveryLedger.payload(DESKTOP, DESKTOP_SESSION, "legacy", "answer", commit=True), [])
+                ledger.transition(legacy["id"], "prepared", "sending")
+                ledger.transition(legacy["id"], "sending", "delivered")
+                ledger.transition(legacy["id"], "delivered", "committed")
+                keep = ledger.prepare(DeliveryLedger.payload(DESKTOP, DESKTOP_SESSION, "keep", "answer", commit=True), [])
+                forget = ledger.prepare(DeliveryLedger.payload(TELEGRAM, OWNER.telegram_session, "forget", "answer", commit=True), [])
+                await outbox.deliver(keep, send)
+                await outbox.deliver(forget, send)
+                first.forget_exchange(OWNER.telegram_session, exchange_turn_id(forget["id"], "user"), identity=TELEGRAM)
+                # Raw status never enters working memory.
+                notice = ledger.prepare(DeliveryLedger.payload(DESKTOP, DESKTOP_SESSION, "status", "notice", commit=False), [])
+                await outbox.deliver(notice, send)
+                # Simulate process loss without the ordinary shutdown flush.
+                first.recent_store._ram.close()
+                restored = sessions()
+                replay = DeliveryOutbox(ledger, SimpleNamespace(sessions=restored), None, memory)
+                replay.restore_recent_context()
+                replay.restore_recent_context()
+                self.assertEqual([t.content for t in restored.get_for(TELEGRAM, OWNER.telegram_session)],
+                                 ["keep","answer"])
+                self.assertEqual(send.await_count, 3)
+                self.assertIsNone(ledger.get(legacy["id"])["context_scope"])
+                self.assertIsNone(ledger.get(notice["id"])["context_scope"])
+                restored.clear(DESKTOP_SESSION, identity=DESKTOP)
+                replay.restore_recent_context()
+                self.assertFalse(restored.get_for(TELEGRAM, OWNER.telegram_session))
+                restored.close()
+                other = sessions(PersonalOwner("43"))
+                DeliveryOutbox(ledger, SimpleNamespace(sessions=other), None, memory).restore_recent_context()
+                self.assertFalse(other.get_for(DESKTOP, DESKTOP_SESSION))
+                other.close()
+            finally:
+                ledger.close()
+
     async def test_reopened_context_reaches_actual_writer(self):
         from unittest.mock import AsyncMock, Mock
         from services.core.chatbot.chat_service import ConversationCoordinator
