@@ -39,6 +39,52 @@ L1 採 Rootless Podman、唯讀根檔案系統、獨立 /work tmpfs、無網路�
 
 在該方向實作並通過驗收（工作區限定、無憑證存取、網路姿態、核准流程、審查器故障時 fail-closed）之前，模型可見的執行維持在現有封閉工具集內，L3（sudo、系統配置、刪除）維持拒絕。
 
+#### Helper 建置與操作手冊（已驗證）
+
+`codex-linux-sandbox` helper 已從 vendored 原始碼建置並在本機驗證（bubblewrap 0.13.1，system bwrap 路徑）。建議使用部署腳本 [install_sandbox_helper.sh](../scripts/install_sandbox_helper.sh) 分階段建置、安裝與驗證：
+
+```sh
+# 1. 一般使用者建置（勿以 root 執行 cargo）
+./scripts/install_sandbox_helper.sh --build
+
+# 2. 操作者一次性以 root 安裝並寫入 SHA-256 釘選檔
+sudo ./scripts/install_sandbox_helper.sh --install \
+  --binary third_party/codex/codex-rs/target/release/codex-linux-sandbox
+
+# 3. 一般使用者驗證權限、雜湊與 bwrap 冒煙測試
+./scripts/install_sandbox_helper.sh --verify
+```
+
+或手動重建：
+
+```sh
+cd third_party/codex/codex-rs
+OPENSSL_DIR=/usr LIBRARY_PATH=/usr/lib/openssl-3 CFLAGS="-I/usr/include/openssl-3" \
+  cargo build --release --package codex-linux-sandbox
+```
+
+本機 openssl-3 套件不提供 `/usr/include/openssl-3`，但標頭實際位於 `/usr/include/openssl-3/`；腳本會自動偵測並帶入 `OPENSSL_DIR=/usr`、`LIBRARY_PATH=/usr/lib/openssl-3` 與 `CFLAGS=-I/usr/include/openssl-3` 通過 openssl-sys 建置。產物為單一靜態連結 OpenSSL 的 release 二進位（約 72–75 MB）。
+
+操作要點（Gateway 封裝見 [codex_sandbox.py](../services/tool_gateway/codex_sandbox.py)）：
+
+- **執行檔命名、路徑與雜湊釘選**：helper 以 re-exec 兩階段運作（外層 bwrap → 內層 seccomp）。外層將 `current_exe` 作為第二階段執行檔路徑，並在系統 bwrap 支援 `--argv0` 時設定 `--argv0 codex-linux-sandbox`；因此執行檔必須位於沙盒內唯讀可見且不可被寫入或取代的位置。正式部署須由操作者一次性安裝至 root 所有、非群組/全員可寫的路徑（預設 `/usr/local/lib/angela/codex-linux-sandbox`，mode `0755`），**檔名必須恰為 `codex-linux-sandbox`**，並以同路徑 `.sha256` 檔或 `.env` 的 `ANGELA_SANDBOX_HELPER_SHA256` 釘選雜湊。Gateway 預設嚴格 fail-closed：未安裝、非 root、可寫、使用符號連結、與可寫根重疊或雜湊不符一律拒絕。
+- **Permission profile JSON**（`--permission-profile`，tagged 格式，由 Gateway 依已驗證的可寫根產生，不暴露給模型）：
+
+  ```json
+  {"type":"managed",
+   "file_system":{"type":"restricted","entries":[
+     {"path":{"type":"special","value":{"kind":"minimal"}},"access":"read"},
+     {"path":{"type":"path","path":"/abs/writable/root"},"access":"write"},
+     {"path":{"type":"path","path":"/abs/writable/root/.angela-recovery"},"access":"none"}]},
+   "network":"restricted"}
+  ```
+
+  注意三層 tag：profile 用 `type`（`managed`/`disabled`/`external`），路徑用 `type`（`path`/`glob_pattern`/`special`），special path 用 `kind`（`minimal`/`root`/`tmpdir`/…）。`minimal` 可讀根會自動帶入 `/bin /sbin /usr /etc /lib /lib64` 等平台預設路徑；缺漏時沙盒內連 `/bin/true` 都會因缺動態連結器而 `execvp ... No such file or directory`（此錯誤訊息易誤導為掛載失敗）。可寫根內的私有 `.angela-recovery` 目錄由 Gateway 以 `"access": "none"` 遮蔽。
+- **`/proc` 策略**：一般主機保留預設（不傳 `--no-proc`，由 helper 掛載私有 `--proc /proc`，且上游內建 `preflight_proc_mount_support` 失敗回退）；在已知不允許掛載 `/proc` 的受限容器環境中，可在 `.env` 設定 `ANGELA_SANDBOX_NO_PROC=1`（或驗證時帶 `--no-proc`）顯式跳過 `/proc` 掛載並重新驗證。
+- **資源與環境限制**：Gateway 清除子程序環境（只保留 `PATH`、`LC_ALL`、`LANG` 與 `HOME=/nonexistent`），預設逾時 30 秒（硬上限 120 秒，超時回傳碼 124 並終止整個程序群組），stdout+stderr 合併上限預設 32 KiB（硬上限 256 KiB，超限回傳碼 122 並終止）。
+- **網路**：未啟用 managed-proxy 前一律固定 `network: "restricted"`（bwrap `--unshare-net`，封鎖所有直接網路連線）。managed-proxy 網域白名單模式待 Gateway proxy 實作後接線（`--managed-network` + `--proxy-route-spec`）。
+- 已驗證隔離效果：可寫根內寫入成功；`/etc`、未宣告路徑唯讀或不可見；家目錄與隱藏路徑不可見；`.angela-recovery` 拒絕存取；直連網路被封鎖；超時與輸出上限可確實終止子程序；本機環境預設 `/proc` 與 `--no-proc` 皆已通過驗證。
+
 Guardian 使用上游同步審查模板、租戶政策、結構化 schema 和直接編譯的 Rust 判讀程式。Angela 把這次操作交給本機模型，再把判讀結果交給硬性政策。模型拒絕、故障或輸出無效時，已啟用的審查流程拒絕該操作。模型准許的 L2 仍須人工批准。審查只使用此次工具請求；聊天帳號的完整對話及其他應用的歷史不提供給審查模型。Codex 託管服務的 reviewer 權重與服務端狀態由 OpenAI 管理。[OpenAI Docs 的自動審查說明](https://developers.openai.com/api/docs/guides/agents-api/sessions/approvals)
 
 原始碼安裝可在根目錄編譯審查介面。
