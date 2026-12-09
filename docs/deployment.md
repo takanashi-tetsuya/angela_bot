@@ -76,3 +76,25 @@ schema 回應，不發送任何工具或圖片，且 Qwen4 這條路由關閉文
 才會啟動其子程序；暫停、撤回或斷開時關閉。若已有相容的 llama-server，
 可在 `.env` 設置 `ANGELA_VISION_SERVER=/absolute/path/to/llama-server`，
 免去下載另一份執行檔。安裝不等於啟動；這些選項只控制媒體安裝步驟。
+
+## 持久個人 Core 配置
+
+已運行自己的 llama-server 時，可複製本機文字模型範例：
+
+```bash
+cp -n .env.example .env
+cp -n config.example.toml config.toml
+cp -n services/core/chatbot/config/qwen4_loopback.example.toml qwen4.local.toml
+curl -fsS http://127.0.0.1:8080/v1/models
+```
+
+不要覆蓋現有私有配置；將模型檔中的 model 欄位換成上面 API 回傳的實際 ID。
+在 config.toml 的 [models] 區塊設 `mode = "configured"` 和
+`profile = "qwen4.local.toml"`。在 .env 填寫 Telegram Bot Token
+與 `ANGELA_TELEGRAM_MIND_USER_ID`，在 config.toml 啟用 Telegram、
+保留 whitelist_enabled = true 並填入相同數字 ID 的 allowed_users。
+`bot_token_env` 必須是變數名稱 `TELEGRAM_BOT_TOKEN`，不能是實際 Token。
+`WORKING_MEMORY_WINDOW=20` 控制最近訊息數；記憶不需另行配置資料庫。
+
+一般桌寵模式維持 `./start --no-models`。若想常駐，見
+[個人助理 Core](personal-assistant.md) 的 systemd 指令及 `--attach-core`。

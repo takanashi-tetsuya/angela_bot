@@ -91,7 +91,7 @@ class ConversationCoordinator:
         *,
         conversation_key: str | None = None,
     ) -> str:
-        session = self.sessions.get(conversation_key or identity.key)
+        session = self.sessions.get_for(identity, conversation_key or identity.key)
         return fallback_retrieval_question(session, text, route)
 
     @staticmethod
@@ -207,7 +207,7 @@ class ConversationCoordinator:
             delivery_id=turn.delivery_id, memory_recorded_at=turn.recorded_at,
             dialog_clarification_of=turn.clarification_of, timings=timings,
         )
-        result._finalizer = partial(commit_turn, self, turn, result, started)
+        result._finalizer = partial(commit_turn, self, turn, result, started, delivered=defer_commit)
         if not defer_commit:
             await result.finalize()
         return result
@@ -218,4 +218,4 @@ class ConversationCoordinator:
         *,
         conversation_key: str | None = None,
     ) -> int:
-        return self.sessions.clear(conversation_key or identity.key)
+        return self.sessions.clear(conversation_key or identity.key, identity=identity)

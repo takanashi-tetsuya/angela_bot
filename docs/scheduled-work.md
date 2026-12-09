@@ -30,9 +30,11 @@ The operator may also manage tasks locally while Core is running:
 
 Use the same ANGELA_HOME as Core. While Core is not running, no inference happens;
 the database persists. New CLI tasks are picked up by the existing bounded poll.
-This increment supports local reasoning and persistent checkpoints, not external
-research/verification or automatic public submission. Checkpoints can be inspected
-on demand; automatic result notification is not added in this increment.
+This supports local reasoning, owner-imported evidence and persistent checkpoints,
+not autonomous external research or automatic public submission. Review notifications
+and one-shot reminders are available in opted-in private Telegram conversations.
+See [personal assistant integration](personal-assistant.md) for goal management,
+evidence import, notification boundaries and persistent Core setup.
 
 ```sh
 .venv/bin/python -m unittest tests.mind.test_scheduled_work tests.mind.test_followup_agenda tests.mind.test_personal_core -v

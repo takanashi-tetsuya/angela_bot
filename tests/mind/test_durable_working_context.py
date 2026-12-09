@@ -1,0 +1,180 @@
+"""Confirmed working context survives restart and stays scoped to the owner's surfaces."""
+from pathlib import Path
+from types import SimpleNamespace
+import tempfile
+import unittest
+
+from packages.protocol.contracts.identity import PlatformIdentity
+from packages.protocol.contracts.personal_owner import PersonalOwner, DESKTOP_SESSION
+from packages.protocol.contracts.delivery import exchange_turn_id
+from services.core.chatbot.conversation import ConversationSessionBuffer
+from services.core.chatbot.recent_context import RecentContextStore
+
+OWNER = PersonalOwner("42")
+TELEGRAM = PlatformIdentity("telegram", "42")
+DESKTOP = PlatformIdentity("desktop", "local")
+OTHER = PlatformIdentity("telegram", "43")
+
+
+class DurableWorkingContext(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "context.sqlite"
+        self.now = 1000
+
+    def open(self, size=20, owner=OWNER):
+        return ConversationSessionBuffer(size, recent_store=RecentContextStore(self.path, clock=lambda: self.now),
+                                         personal_owner=owner)
+
+    def add(self, buffer, delivery, text, *, identity=DESKTOP, session=DESKTOP_SESSION, at=None):
+        buffer.add_delivered_exchange(identity, session, text, "答え：" + text,
+            source_user_text="original:" + text, user_id=exchange_turn_id(delivery, "user"),
+            reply_id=exchange_turn_id(delivery, "assistant"), delivered_at=self.now if at is None else at)
+
+    def test_database_rejects_links_and_shared_parent(self):
+        import os
+        original = self.path.with_name("original")
+        original.write_text("untouched")
+        self.path.symlink_to(original)
+        with self.assertRaises((OSError, PermissionError)):
+            self.open()
+        self.path.unlink()
+        os.link(original, self.path)
+        with self.assertRaises(PermissionError):
+            self.open()
+        self.path.unlink()
+        self.assertEqual(original.read_text(), "untouched")
+        self.path.parent.chmod(0o777)
+        try:
+            with self.assertRaises(PermissionError):
+                self.open()
+        finally:
+            self.path.parent.chmod(0o700)
+
+    def test_verified_owner_and_restart(self):
+        first, second = "a"*32, "b"*32
+        b = self.open()
+        self.add(b, first, "数学を勉強している")
+        self.now += 1
+        self.add(b, second, "整数論", identity=TELEGRAM, session=OWNER.telegram_session)
+        restored = self.open()
+        turns = restored.get_for(TELEGRAM, OWNER.telegram_session)
+        self.assertEqual([t.content for t in turns],
+                         ["数学を勉強している", "答え：数学を勉強している", "整数論", "答え：整数論"])
+        self.assertEqual(restored.get_for(DESKTOP, DESKTOP_SESSION), turns)
+        self.assertEqual(turns[-2].source_user_text, "original:整数論")
+        self.assertEqual(turns[-1].reply_to, turns[-2].message_id)
+        self.assertFalse(restored.get_for(OTHER, OWNER.telegram_session))
+        self.assertFalse(restored.get_for(TELEGRAM, "telegram:42:1:42"))
+        self.assertFalse(self.open(owner=PersonalOwner("43")).get_for(DESKTOP, DESKTOP_SESSION))
+        with self.assertRaises(PermissionError):
+            self.add(b, "c"*32, "spoofed", identity=OTHER, session=OWNER.telegram_session)
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+    def test_unconfirmed_and_other_session_not_persisted(self):
+        b = self.open()
+        b.add(DESKTOP_SESSION, "assistant", "ephemeral speech")
+        self.add(b, "a"*32, "other", identity=OTHER, session="telegram:43:root:43")
+        self.assertEqual(len(b.get("telegram:43:root:43")), 2)
+        self.assertFalse(self.open().get(DESKTOP_SESSION))
+        self.assertFalse(self.open().get("telegram:43:root:43"))
+
+    def test_window_and_replay_never_restore_evicted_text(self):
+        b = self.open(4)
+        for i in range(3):
+            self.now += 1
+            self.add(b, f"{i+1:032x}", str(i))
+        restored = self.open(4)
+        self.assertEqual([t.content for t in restored.get(DESKTOP_SESSION)], ["1", "答え：1", "2", "答え：2"])
+        self.add(restored, f"{1:032x}", "0", at=1001)
+        self.assertEqual([t.content for t in restored.get(DESKTOP_SESSION)], ["1", "答え：1", "2", "答え：2"])
+
+    def test_clear_survives_restart_and_delayed_confirmed_replay(self):
+        b = self.open()
+        self.add(b, "a"*32, "old")
+        self.now += 1
+        self.assertEqual(b.clear(OWNER.telegram_session, identity=OTHER), 0)
+        self.assertEqual(b.clear(OWNER.telegram_session, identity=TELEGRAM), 2)
+        restored = self.open()
+        self.add(restored, "a"*32, "old", at=1000)
+        self.add(restored, "b"*32, "pending old delivery", at=1000.5)
+        self.assertFalse(restored.get(DESKTOP_SESSION))
+        self.now += 1
+        self.add(restored, "c"*32, "new")
+        self.assertEqual(len(b.get(DESKTOP_SESSION)), 2)
+
+    def test_forget_pair_and_future_pending_replay(self):
+        b = self.open()
+        self.add(b, "a"*32, "forget me")
+        self.now += 1
+        self.add(b, "b"*32, "keep me")
+        b.forget_exchange(OWNER.telegram_session, exchange_turn_id("b"*32, "user"), identity=OTHER)
+        b.forget_exchange(OWNER.telegram_session, exchange_turn_id("b"*32, "user"))
+        for delivery in ("a"*32, "c"*32):
+            b.forget_exchange(OWNER.telegram_session, exchange_turn_id(delivery, "user"), identity=TELEGRAM)
+        restored = self.open()
+        self.add(restored, "a"*32, "forget me")
+        self.add(restored, "c"*32, "pending forgotten exchange")
+        self.assertEqual([t.content for t in restored.get(DESKTOP_SESSION)], ["keep me", "答え：keep me"])
+
+
+class DeliveryEntryPointTests(unittest.IsolatedAsyncioTestCase):
+    async def test_outbox_persists_only_acknowledged_turns(self):
+        from services.core.chatbot.delivery import DeliveryLedger
+        from services.core.chatbot.outbox import DeliveryOutbox
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def sessions():
+                return ConversationSessionBuffer(recent_store=RecentContextStore(root / "context.sqlite"),
+                                                 personal_owner=OWNER)
+
+            ledger = DeliveryLedger(root / "outbox.sqlite")
+            b = sessions()
+            outbox = DeliveryOutbox(ledger, SimpleNamespace(sessions=b), None,
+                                    SimpleNamespace(backend_name="sennmem"))
+            async def send_ok(text):
+                self.assertIn(text, ("answer", "notice"))
+            async def send_uncertain(text):
+                raise ConnectionError("no acknowledgement")
+            try:
+                good = ledger.prepare(DeliveryLedger.payload(DESKTOP, DESKTOP_SESSION, "delivered", "answer", commit=True), [])
+                self.assertTrue(await outbox.deliver(good, send_ok))
+                bad = ledger.prepare(DeliveryLedger.payload(TELEGRAM, OWNER.telegram_session, "uncertain", "answer", commit=True), [])
+                with self.assertRaises(ConnectionError):
+                    await outbox.deliver(bad, send_uncertain)
+                notice = ledger.prepare(DeliveryLedger.payload(DESKTOP, DESKTOP_SESSION, "/status", "notice", commit=False), [])
+                self.assertTrue(await outbox.deliver(notice, send_ok))
+                self.assertEqual([t.content for t in sessions().get_for(TELEGRAM, OWNER.telegram_session)],
+                                 ["delivered", "answer"])
+            finally:
+                ledger.close()
+
+    async def test_reopened_context_reaches_actual_writer(self):
+        from unittest.mock import AsyncMock, Mock
+        from services.core.chatbot.chat_service import ConversationCoordinator
+        from services.core.chatbot.llm.engine import GenerationText
+        from services.core.chatbot.web_terms import TurnNeeds
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "context.sqlite"
+            b = ConversationSessionBuffer(recent_store=RecentContextStore(path), personal_owner=OWNER)
+            delivery = "a"*32
+            b.add_delivered_exchange(DESKTOP, DESKTOP_SESSION, "整数論を勉強しています", "いいわね",
+                user_id=exchange_turn_id(delivery, "user"), reply_id=exchange_turn_id(delivery, "assistant"))
+            restored = ConversationSessionBuffer(recent_store=RecentContextStore(path), personal_owner=OWNER)
+            memory = Mock()
+            memory.recorded_at.return_value = None
+            recorded = []
+            def respond(**kwargs):
+                recorded.append([(m.role, m.content) for m in kwargs["messages"]])
+                return GenerationText("続きを聞かせてね。", finish_reason="stop")
+            engine = SimpleNamespace(generate_response=AsyncMock(side_effect=respond))
+            coordinator = ConversationCoordinator(chat_engine=engine, memory_system=memory,
+                system_prompt_factory=lambda _: "system", sessions=restored)
+            await coordinator.handle(identity=TELEGRAM, conversation_key=OWNER.telegram_session,
+                text="さっきの続き", defer_commit=True,
+                turn_needs=TurnNeeds(terms=(), memory_scope="none", social_plan=False))
+            self.assertEqual(recorded[-1], [("user", "整数論を勉強しています"), ("assistant", "いいわね"),
+                                           ("user", "さっきの続き")])
+            self.assertEqual(len(restored.get(DESKTOP_SESSION)), 2)

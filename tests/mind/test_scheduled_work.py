@@ -124,6 +124,32 @@ class ScheduledWorkTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("更新した", authorized_command(life, desktop, DESKTOP_SESSION, "pause " + key))
         self.assertIsNone(runtime.work.due())
 
+    async def test_evidence_reaches_model_and_draft_history(self):
+        from services.mind.work_evidence import WorkEvidence
+        runtime = await self.start()
+        key = runtime.work.add("数学", 300)
+        store = WorkEvidence(runtime.work.path, clock=self.clock)
+        eid = store.add(key, "owner document", "A preliminary claim")
+        await runtime.step()
+        self.assertTrue(await runtime.step())
+        self.assertEqual(self.calls[-1]["evidence"][0]["id"], eid)
+        history = store.drafts(key)
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["checkpoint"], "下書き 1")
+
+    async def test_reminder_does_not_use_model_budget(self):
+        runtime = await self.start()
+        key = runtime.work.add("予定", 300, delay=300, kind="reminder")
+        runtime.budget.set_settings(runtime.owner, enabled=True, daily_llm_budget=0)
+        self.assertFalse(await runtime.step())
+        self.now += 300
+        self.assertTrue(await runtime.step())
+        row = runtime.work.list()[0]
+        self.assertEqual(row["status"], "review")
+        self.assertEqual(row["checkpoint"], "予定")
+        self.assertEqual(runtime.work.claim_review_notice()["id"], key)
+        self.assertFalse(self.calls)
+
     async def test_disabled_thinking_does_not_run_work(self):
         runtime = await self.start()
         runtime.work.add("数学", 300)

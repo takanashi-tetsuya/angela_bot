@@ -162,6 +162,12 @@ class AdapterRuntime:
         from services.core.chatbot.host_diagnostics import diagnostic_reply
         from services.core.chatbot.environment_status import environment_reply
 
+        from services.mind.task_facade import authorized_dispatch
+        goal_reply = await authorized_dispatch(getattr(self, "character_life", None),
+                                               identity, conversation_key, command_line)
+        if goal_reply is not None:
+            return goal_reply
+
         reviewed = getattr(self, "_reviewed_tests", None)
         if reviewed is not None:
             proposal = await reviewed.reply(identity, command_line, conversation_key)
@@ -240,7 +246,7 @@ class AdapterRuntime:
                 roles.forget_source(identity, source_id, known_source=known)
             else:
                 forget_inactive_relationship(self.role_state_path, identity, source_id, known_source=known)
-        self.coordinator.sessions.forget_exchange(session, source_id)
+        self.coordinator.sessions.forget_exchange(session, source_id, identity=identity)
         self._mention_cache.pop((identity.key, session), None)
 
     async def describe_images(self, images: list[tuple[bytes, str]]) -> str:

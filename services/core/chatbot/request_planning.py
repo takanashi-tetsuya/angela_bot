@@ -115,7 +115,7 @@ class ChatRequestPlanner:
                             reason="authorized_graph_scopes", intensity="standard",
                             knowledge_write_policy="none", creative=False)
         query = fallback_retrieval_question(
-            self.sessions.get(conversation_key or identity.key), current_message, route)
+            self.sessions.get_for(identity, conversation_key or identity.key), current_message, route)
         return PlannedChatRequest(
             route=route, retrieval_question=query, planner="two_layer_memory",
             domain_requests={domain: DomainRecallRequest(query=query) for domain in domains},

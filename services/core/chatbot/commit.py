@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 logger = setup_logger(__name__)
 
 
-async def commit_turn(host: ConversationCoordinator, turn: RecalledTurn, chat_reply: ChatReply, started: float) -> None:
+async def commit_turn(host: ConversationCoordinator, turn: RecalledTurn, chat_reply: ChatReply, started: float, *, delivered=True) -> None:
     identity, session_key = turn.request.identity, turn.request.session_key
     clean_text, memory_user_text, web_evidence = turn.request.text, turn.request.source_text, turn.request.web
     memory, reply = turn.memory, chat_reply.text
@@ -35,10 +35,18 @@ async def commit_turn(host: ConversationCoordinator, turn: RecalledTurn, chat_re
          data={"journal_enabled": host.journal is not None})
     # Delivery already succeeded: a slow/failed memory API must not
     # erase the conversation from the next turn's working context.
-    host.sessions.add(session_key, "user", clean_text,
-        message_id=exchange_turn_id(delivery_id, "user"), source_user_text=memory_user_text)
-    host.sessions.add(session_key, "assistant", reply, message_id=exchange_turn_id(delivery_id, "assistant"),
-                      reply_to=exchange_turn_id(delivery_id, "user"))
+    source_id = exchange_turn_id(delivery_id, "user")
+    reply_id = exchange_turn_id(delivery_id, "assistant")
+    if delivered:
+        host.sessions.add_delivered_exchange(
+            identity, session_key, clean_text, reply, user_id=source_id,
+            reply_id=reply_id, source_user_text=memory_user_text)
+    else:
+        # Calling the coordinator directly (without defer_commit) has no
+        # transport acknowledgement. Preserve legacy ephemeral behavior only.
+        host.sessions.add(session_key, "user", clean_text, message_id=source_id,
+                          source_user_text=memory_user_text)
+        host.sessions.add(session_key, "assistant", reply, message_id=reply_id, reply_to=source_id)
     if chat_reply.role_state_proposal is not None:
         # Independent character state: never pass it to the journal,
         # memory extractor, or ordinary generation metadata.

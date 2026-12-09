@@ -1,0 +1,25 @@
+# Copy to qwen4.local.toml. Replace every model with the actual /v1/models ID.
+# Text-only configuration. The separately enabled visual perception model is
+# not launched by these routes. Keep the local server on loopback.
+[runtime]
+default_generation_task = "chat_fast"
+max_retries = 1
+async_http = true
+
+[defaults]
+provider = "openai"
+base_url = "http://127.0.0.1:8080/v1"
+api_key = "local"
+accepts_images = false
+enable_thinking = false
+timeout_seconds = 45
+max_tokens = 2048
+
+[engines.chat]
+model = "qwen4-endogenous"
+
+[engines.chat_fast]
+model = "qwen4-endogenous"
+
+[engines.mind]
+model = "qwen4-endogenous"

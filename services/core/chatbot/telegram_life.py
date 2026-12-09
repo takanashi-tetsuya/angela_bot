@@ -99,6 +99,39 @@ class TelegramCharacterLife:
     def allows_outbound_note(self, note):
         return True
 
+    async def deliver_work_notice(self, room, *, can_send, busy, send, permits_text=lambda text: True):
+        """Notify only the opted-in private owner that an explicit draft is ready.
+        No model-generated content or source text is sent automatically.
+        """
+        runtime = self.runtime
+        if (str(room.user_id) != self.user_id or room.thread_id or not runtime.active
+                or os.getenv("ANGELA_TELEGRAM_MIND_USER_ID", "") != self.user_id
+                or not can_send(room) or busy(room) or not self.contact_enabled()
+                or runtime.work is None):
+            return False
+        settings = runtime.budget.get_settings(self.owner)
+        now = runtime.clock()
+        if (not settings["enabled"] or settings["silent"] or settings["busy"]
+                or waking_time_at(now, ZoneInfo("Asia/Tokyo")) != now):
+            return False
+        notice = runtime.work.claim_review_notice()
+        if notice is None:
+            return False
+        text = (("リマインダーの時間になったわ。 /work show " if notice["kind"] == "reminder"
+                 else "定期タスクの下書きが確認できる状態になったわ。未検証の結果よ。 /work show ")
+                + notice["id"])
+        if (not runtime.work.review_notice_current(notice) or not can_send(room)
+                or busy(room) or not self.contact_enabled() or not permits_text(text)):
+            runtime.work.finish_review_notice(notice, "suppressed")
+            return False
+        try:
+            await send(room, text)
+        except Exception:
+            runtime.work.finish_review_notice(notice, "uncertain")
+            return False
+        runtime.work.finish_review_notice(notice, "delivered")
+        return True
+
     async def deliver_thought(self, room, *, can_send, busy, send, permits_text=lambda text: True):
         runtime = self.runtime
         if (str(room.user_id) != self.user_id or room.thread_id or not runtime.active

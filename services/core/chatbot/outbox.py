@@ -154,13 +154,14 @@ class DeliveryOutbox:
             return erased(identity, session, exchange_turn_id(delivery_id, "user"))
         return False
 
-    def _restore_exchange(self, payload, delivery_id) -> None:
+    def _restore_exchange(self, payload, delivery_id, delivered_at) -> None:
         session = payload["conversation_key"]
         source = exchange_turn_id(delivery_id, "user")
-        self.coordinator.sessions.add(session, "user", payload["user_text"], message_id=source,
-            source_user_text=payload.get("source_user_text", payload.get("memory_user_text")))
-        self.coordinator.sessions.add(session, "assistant", payload["reply_text"], reply_to=source,
-            message_id=exchange_turn_id(delivery_id, "assistant"))
+        self.coordinator.sessions.add_delivered_exchange(
+            PlatformIdentity(**payload["identity"]), session, payload["user_text"], payload["reply_text"],
+            user_id=source, reply_id=exchange_turn_id(delivery_id, "assistant"),
+            source_user_text=payload.get("source_user_text", payload.get("memory_user_text")),
+            delivered_at=delivered_at)
 
     async def _commit_confirmed(self, delivery_id: str) -> None:
         row = self.ledger.get(delivery_id)
@@ -183,7 +184,7 @@ class DeliveryOutbox:
             # Delivery is already confirmed. Keep the actual exchange visible
             # even if a later subjective-state, journal or memory write fails.
             if row["id"] not in self._session_deliveries:
-                self._restore_exchange(payload, row["id"])
+                self._restore_exchange(payload, row["id"], row["updated"])
                 self._session_deliveries.add(row["id"])
             proposal = payload.get("role_state_proposal")
             if (proposal is not None

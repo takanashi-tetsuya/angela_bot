@@ -13,7 +13,8 @@ from services.autonomy.store import AutonomyStore
 from .capabilities import general_conditions, inventory
 from .deliberation import LocalThoughtModel, build_context, read_proposal, role_background
 from .store import MindStore
-from .scheduled_work import ScheduledWork, ScheduledText
+from .scheduled_work import ScheduledWork, ScheduledText, WorkResult
+from .work_evidence import WorkEvidence
 
 LOG = logging.getLogger(__name__)
 
@@ -209,6 +210,10 @@ class MindRuntime:
 
     async def _step(self, feature_question=None):
         settings = self.budget.get_settings(self.owner)
+        # Owner-created reminders are deterministic and do not need an inference budget.
+        if (not feature_question and self.work is not None and settings["enabled"]
+                and not settings["busy"] and (reminder := self.work.due(kind="reminder")) is not None):
+            return await self._step_work(reminder, settings)
         if not self._permitted(settings):
             self.last_outcome = "busy" if settings["busy"] else "disabled"
             return False
@@ -311,6 +316,13 @@ class MindRuntime:
             self.budget.settle(self.owner, batch, success=success, retry_delay=self.retry_delay)
 
     async def _step_work(self, work, settings):
+        if work.get("kind") == "reminder":
+            committed = self.work.commit(work, WorkResult(
+                checkpoint=work["goal"], disposition="review"))
+            self.last_outcome = "scheduled_work" if committed else "stale"
+            if committed:
+                self._notify_commit()
+            return committed
         batch = self.budget.reserve(self.owner, settings["daily_llm_budget"], self.min_interval,
                                     lease_seconds=self.timeout + 5., require_signals=False)
         if batch is None:
@@ -318,6 +330,8 @@ class MindRuntime:
             return False
         epoch, success = self._epoch, False
         try:
+            evidence = WorkEvidence(self.work.path, clock=self.clock).context(work["id"])
+            work = dict(work, evidence=evidence)
             self._provider_job = asyncio.create_task(self.work_provider(work))
             async with asyncio.timeout(self.timeout) as deadline:
                 result = await self._provider_job

@@ -4,6 +4,10 @@ schema_version = 1
 mode = "auto"
 # mode = "local"
 # profile = "config/desktop_openai.toml"
+# For an existing local llama-server, use these instead of mode = "auto":
+# mode = "configured"
+# profile = "qwen4.local.toml"
+# Copy services/core/chatbot/config/qwen4_loopback.example.toml to that path.
 
 [memory]
 # Local lexical vectors need neither model weights nor credentials.
@@ -19,6 +23,8 @@ timezone = "Asia/Tokyo"
 enabled = false
 bot_token_env = "TELEGRAM_BOT_TOKEN"
 whitelist_enabled = true
+# For single-owner Core, set allowed_users = ["123456789"] and
+# ANGELA_TELEGRAM_MIND_USER_ID=123456789 in .env (your actual numeric ID).
 allowed_users = []
 
 [platforms.qq]

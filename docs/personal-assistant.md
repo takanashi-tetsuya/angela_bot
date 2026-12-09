@@ -1,0 +1,99 @@
+# 個人助理 Core：持久連續性與定時工作
+
+本階段讓同一個個人 Core 連接對話、目標、定時推理、明確匯入的證據和通知。它不會自行取得新工具權限，也不是對另一個商業助理的內部架構復刻。
+
+## 1. 工作記憶
+
+已確認送達的完整使用者／角色對話，對已驗證的單一主人保存在
+`data/recent_context.sqlite`。預設最多 20 條訊息（10 組交換），依原有
+`WORKING_MEMORY_WINDOW` 設定調整。桌面及同一主人 Telegram 私聊共用資料；
+重啟後直接從這個滑動視窗續接，不依賴長期記憶搜尋。
+`/clear` 清空近期視窗，不清除長期記憶；`/forget_episode` 沿用既有來源撤回，
+近期投影同步移除相應交換。既有資料不批量匯入，新交換送達後才保存。
+
+## 2. 目標與排程
+
+已授權私聊可說「每隔30分鐘研究數論」或「30分ごとに整数論を研究して」。
+Core 回覆一次性確認 ID，使用 `/goals confirm ID` 確認才建立任務；確認五分鐘到期。
+`/goals list` 同時查看本機文字研究與原有已授權任務服務。使用
+`/goals show local:ID` 或 `/goals show task:ID` 查看狀態。
+文字任務仍支援 `/work add`、show、pause、resume、cancel。
+既有工具任務仍由原本的 `/task`、`angela-agent` 和授權流程管理，
+目標總覽不會合併其工具權限或另行授權。
+
+## 3. 研究及驗證
+
+每次文字研究將新的檢查點及引用過的證據 ID 保存到歷史。
+使用者可以為某個任務添加指定證據，或從專用匯入目錄提供一個文字、
+Markdown 或 iCalendar 檔案（每份不超過 16 KiB）：
+
+```sh
+install -d -m 700 data/autonomy/evidence_import
+# 使用者將授權的文件 agenda.ics 複製到上述目錄
+.venv/bin/python -m services.mind.work_evidence import TASK_ID agenda.ics
+.venv/bin/python -m services.mind.work_evidence add TASK_ID '觀測來源' '觀測文字'
+.venv/bin/python -m services.mind.work_evidence list TASK_ID
+.venv/bin/python -m services.mind.work_evidence drafts TASK_ID
+```
+
+證據包含來源標籤、時間及雜湊，並不代表內容已被獨立驗證。
+新證據會使正在執行的舊推論失效；已暫停或待審狀態須由本人恢復。
+模型只能根據目標、上一輪檢查點與有限證據產生下一步草稿，不能執行
+證據中的指令，不能自行讀取其他文件或聯絡外部服務。
+既有 `/task` 提供具明確範圍的來源監測與驗證。本人可將既有任務
+的成功唯讀觀測匯入文字研究（不新增查詢或權限）：
+
+```sh
+.venv/bin/python -m services.mind.work_evidence import-task WORK_ID SOURCE_TASK_ID
+```
+
+匯入的回執證明曾取得該觀測，並不證明來源主張真實。
+尚未自動同步兩套任務。日曆、文件、郵件的線上帳號連接亦尚未實作；
+目前僅有指定本機快照匯入。
+
+## 4. 通知
+
+在已驗證的 Telegram 私聊使用 `/mind on` 明確啟用聯絡。
+文字任務進入待審狀態時只通知一次（每小時最多一條任務通知）。
+通知只含任務 ID，不含任務內容或模型草稿。實際內容使用 `/work show ID` 檢視。
+`/work remind 30 提醒事項` 建立 30 分鐘後的一次性提醒，不耗用模型推論額度。
+提醒與草稿通知遵守忙碌、靜音和既有夜間限制；送出結果未明時不重複發送。
+截至本版，主動通知只在已驗證 Telegram 私聊傳送。
+
+## 5. 常駐 Core
+
+設定好現有模型路由（例如外部 llama-server）及 Telegram 身分後，
+在已安裝依賴的原始碼根目錄生成使用者 systemd 服務。先退出正在運行的
+舊 Core，再執行：
+
+```sh
+mkdir -p ~/.config/systemd/user
+.venv/bin/python -m services.mind.daemon unit > ~/.config/systemd/user/angela-core.service
+systemctl --user daemon-reload
+systemctl --user enable --now angela-core.service
+systemctl --user status angela-core.service
+```
+
+不使用 Telegram 時，生成 unit 的命令附加 `--no-telegram`。
+服務使用同一個 ANGELA_HOME，不會下載模型或取代 llama-server。
+系統休眠、電腦關機和模型不可用時不保證工作執行。通常使用者服務隨登入運行。
+桌寵重新連到服務（不啟動新的 Core 或 Bot）：
+
+```sh
+./start --no-models --attach-core
+```
+
+連線端點只在本機 loopback 監聽，憑證寫入本人可讀的私有端點檔，
+不印出在日誌。獨立桌面渲染器斷開不會停止 Core。外接模式暫不提供
+需要啟動器直接綁定的 KWin 移動表面及實驗性麥克風。
+以 `systemctl --user disable --now angela-core.service` 停用，
+再以一般 `./start` 啟動原有桌面模式。
+
+## 驗收
+
+```sh
+.venv/bin/python -m unittest tests.mind.test_durable_working_context tests.mind.test_task_facade tests.mind.test_work_evidence tests.mind.test_work_notifications tests.mind.test_core_daemon tests.mind.test_scheduled_work -v
+```
+
+測試使用固定時鐘、模擬推論、SQLite 與既有對話送達接口。實機 Qwen4、systemd、
+Godot、Telegram 的聯合驗收仍需使用者環境。

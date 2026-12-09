@@ -333,8 +333,11 @@ async def _checkin_loop(application, runtime, checkins):
                 from services.core.chatbot.checkin_preferences import blocking_topics
                 def permits_text(text):
                     return not blocking_topics(checkins._policy(room)[1], text)
-                await life.deliver_thought(room, can_send=_can_check_in, busy=busy, send=send,
-                                           permits_text=permits_text)
+                notified = await life.deliver_work_notice(
+                    room, can_send=_can_check_in, busy=busy, send=send, permits_text=permits_text)
+                if not notified:
+                    await life.deliver_thought(room, can_send=_can_check_in, busy=busy, send=send,
+                                               permits_text=permits_text)
         except Exception as exc:
             logger.warning("Could not poll personal check-ins (%s)", type(exc).__name__)
         await asyncio.sleep(15)
@@ -443,7 +446,7 @@ async def handle_command(
     if not command_parts:
         return
     command_name = command_parts[0].split("@", 1)[0].lower()
-    if command_name in {"/checkin", "/search", "/mind", "/work"} and "@" in command_parts[0]:
+    if command_name in {"/checkin", "/search", "/mind", "/work", "/goals"} and "@" in command_parts[0]:
         if command_parts[0].split("@", 1)[1].casefold() != str(context.bot.username).casefold():
             return
     thread_id = getattr(update.effective_message, "message_thread_id", None)
@@ -500,7 +503,7 @@ async def handle_command(
             reply = (life.command(command_parts[1:]) if allowed and private
                      and isinstance(life, TelegramCharacterLife) and life.allows(identity, conversation_key)
                      else "この会話では思考の設定を変更できないわ。")
-        elif command_name == "/work" and not (allowed and private):
+        elif command_name in {"/work", "/goals"} and not (allowed and private):
             reply = "この会話では定期タスクを管理できないわ。"
         elif command_name == "/checkin" and checkins and private:
             reply = checkins.command(private, command_parts[1:], event=event_id)

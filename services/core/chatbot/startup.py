@@ -12,6 +12,7 @@ from packages.protocol.contracts.memory import MemoryPlugin
 from services.core.chatbot.chat_service import ConversationCoordinator
 from services.core.chatbot.conversation import ConversationJournal, ConversationSessionBuffer
 from services.core.chatbot.delivery import DeliveryLedger
+from services.core.chatbot.recent_context import RecentContextStore
 from services.core.chatbot.event_dedup import PersistentEventDeduplicator
 from services.core.chatbot.llm.engine import EngineFactory
 from services.core.chatbot.llm.user_settings import UserModelSettingsStore
@@ -65,8 +66,10 @@ async def create_runtime(runtime_type, *, memory_factory: Callable[[Path], Memor
                 "USER_MODEL_SETTINGS_PATH", "data/user_model_settings.json"
             )
         )
-        sessions = ConversationSessionBuffer(working_memory_window)
-        sessions.personal_owner = personal_owner
+        recent_store = (RecentContextStore(PROJECT_ROOT / "data/recent_context.sqlite")
+                        if character_life is not None else None)
+        sessions = ConversationSessionBuffer(working_memory_window, recent_store=recent_store,
+                                             personal_owner=personal_owner)
         request_planner = ChatRequestPlanner(
             sessions=sessions, supports_documents=memory.supports_documents,
         )
