@@ -33,7 +33,7 @@ def reflection_entry(note, store, *, include_local_notes=False):
 def local_entries(work, store=None, *, include_local_notes=False):
     """Read existing stores without creating or duplicating any task."""
     entries = [
-        AgendaEntry("local:" + row["id"], "owner", row["status"],
+        AgendaEntry("local:" + row["id"], row.get("origin", "owner"), row["status"],
                     _short(row["goal"]), float(row["next_at"]) if row["status"] == "active" else None,
                     row["runs"], row.get("kind", "research"))
         for row in work.list()

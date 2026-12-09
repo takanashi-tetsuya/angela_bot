@@ -4,14 +4,17 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import os
 from pathlib import Path
 import sqlite3
+import threading
 import time
 
 from services.autonomy.store import AutonomyStore
 
 from .capabilities import general_conditions, inventory
 from .deliberation import LocalThoughtModel, build_context, read_proposal, role_background
+from .proactive_policy import ProactiveNotebook
 from .store import MindStore
 from .scheduled_work import ScheduledWork, ScheduledText, WorkResult
 from .work_evidence import WorkEvidence
@@ -19,9 +22,24 @@ from .work_evidence import WorkEvidence
 LOG = logging.getLogger(__name__)
 
 
+DEFAULT_MIN_INTERVAL_SECONDS = 300.0
+
+
+def _default_min_interval() -> float:
+    raw = os.getenv("ANGELA_MIND_MIN_INTERVAL", "").strip()
+    if not raw:
+        return DEFAULT_MIN_INTERVAL_SECONDS
+    value = float(raw)
+    if not math.isfinite(value) or value < 0:
+        raise ValueError("ANGELA_MIND_MIN_INTERVAL must be a nonnegative finite number")
+    return value
+
+
 class MindRuntime:
     def __init__(self, home, *, mode="active", owner="desktop:local", provider=None, clock=time.time,
-                 timeout=45., min_interval=60., retry_delay=30., work_provider=None):
+                 timeout=45., min_interval=None, retry_delay=30., work_provider=None):
+        if min_interval is None:
+            min_interval = _default_min_interval()
         if mode not in {"legacy", "shadow", "active"}:
             raise ValueError("Unknown character core mode")
         if (not all(math.isfinite(v) for v in (timeout, min_interval, retry_delay))
@@ -31,13 +49,15 @@ class MindRuntime:
         self.provider = provider if provider is not None else LocalThoughtModel()
         self.clock, self.timeout = clock, timeout
         self.min_interval, self.retry_delay = min_interval, retry_delay
-        self.store = self.budget = self._canonical = self.work = None
+        self.store = self.budget = self._canonical = self.work = self.proactive = None
         self.work_provider = work_provider if work_provider is not None else ScheduledText()
         self._writer = self._closed = self._stepping = False
         self.renderer = None
         self._step_finished = asyncio.Event()
         self._step_finished.set()
         self._foreground = set()
+        self._foreground_idle = threading.Event()
+        self._foreground_idle.set()
         self._listeners = set()
         self._epoch = 0
         self._changed = asyncio.Event()
@@ -70,6 +90,7 @@ class MindRuntime:
             self.budget = AutonomyStore(self.home / "state.sqlite", clock=self.clock)
             if self.active:
                 self.work = ScheduledWork(self.home / "scheduled-work.sqlite", clock=self.clock)
+                self.proactive = ProactiveNotebook(self.home / "proactive-notes.sqlite", clock=self.clock)
             if self.active:
                 try:
                     self.store.import_legacy(self.budget.path)
@@ -168,6 +189,7 @@ class MindRuntime:
     def enter_foreground(self, session_id):
         if session_id not in self._foreground:
             self._foreground.add(session_id)
+            self._foreground_idle.clear()
             self._interrupt_inference()
         self.wake()
 
@@ -178,7 +200,17 @@ class MindRuntime:
 
     def leave_foreground(self, session_id):
         self._foreground.discard(session_id)
+        if not self._foreground:
+            self._foreground_idle.set()
         self.wake()
+
+    @property
+    def foreground_active(self) -> bool:
+        return bool(self._foreground)
+
+    def wait_for_foreground_idle(self, timeout_seconds: float) -> bool:
+        """Thread-safe wait used by on-demand background/Guardian launches to yield to foreground generation."""
+        return self._foreground_idle.wait(timeout=max(0.0, float(timeout_seconds)))
 
     def _may_run(self):
         return self._writer and not self._closed and self.store is not None and not self._foreground

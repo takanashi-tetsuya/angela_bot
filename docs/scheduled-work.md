@@ -30,6 +30,13 @@ The operator may also manage tasks locally while Core is running:
 
 Use the same ANGELA_HOME as Core. While Core is not running, no inference happens;
 the database persists. New CLI tasks are picked up by the existing bounded poll.
+`ScheduledWork` also distinguishes `origin` (`owner` long-term tasks vs Angela's
+`self` todos, `kind` in `research`/`reminder`/`todo`, plus explicit `complete`)
+projected into the single `personal_agenda` view. Proactive assistance candidates
+first settle in `data/autonomy/proactive-notes.sqlite` (`services/mind/proactive_policy.py`)
+as private notes and pass opt-in, quiet-hours, foreground-idle, settling-window,
+confidence, cooldown, topic-dedup, and daily-cap restraint rules before any
+outreach is reserved.
 This supports local reasoning, owner-imported evidence and persistent checkpoints,
 not autonomous external research or automatic public submission. Review notifications
 and one-shot reminders are available in opted-in private Telegram conversations.
@@ -37,5 +44,5 @@ See [personal assistant integration](personal-assistant.md) for goal management,
 evidence import, notification boundaries and persistent Core setup.
 
 ```sh
-.venv/bin/python -m unittest tests.mind.test_scheduled_work tests.mind.test_followup_agenda tests.mind.test_personal_core -v
+.venv/bin/python -m unittest tests.mind.test_proactive_and_budget tests.mind.test_scheduled_work tests.mind.test_followup_agenda tests.mind.test_personal_core -v
 ```

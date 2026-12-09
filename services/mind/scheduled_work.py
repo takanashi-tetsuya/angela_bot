@@ -57,6 +57,8 @@ class ScheduledWork:
             columns = {row[1] for row in db.execute("PRAGMA table_info(work)")}
             if "kind" not in columns:
                 db.execute("ALTER TABLE work ADD COLUMN kind TEXT NOT NULL DEFAULT 'research'")
+            if "origin" not in columns:
+                db.execute("ALTER TABLE work ADD COLUMN origin TEXT NOT NULL DEFAULT 'owner'")
             create_tables(db)
 
     @contextmanager
@@ -69,20 +71,36 @@ class ScheduledWork:
         finally:
             db.close()
 
-    def add(self, goal, interval_seconds, *, delay=0, kind="research"):
+    def add(self, goal, interval_seconds, *, delay=0, kind="research", origin="owner"):
         if (not isinstance(goal, str) or not goal.strip() or len(goal) > 2000
                 or type(interval_seconds) is not int or not 300 <= interval_seconds <= 604800
-                or not math.isfinite(delay) or delay < 0 or kind not in {"research", "reminder"}):
-            raise ValueError("Expected a goal, a 5-minute to 7-day interval and nonnegative delay")
+                or not math.isfinite(delay) or delay < 0
+                or kind not in {"research", "reminder", "todo"}
+                or origin not in {"owner", "self"}):
+            raise ValueError("Expected a goal, a 5-minute to 7-day interval, valid kind/origin and nonnegative delay")
         key = uuid4().hex
         with self._db() as db:
-            db.execute("INSERT INTO work(id,goal,interval_seconds,next_at,status,kind) VALUES(?,?,?,?,?,?)",
-                       (key, goal.strip(), interval_seconds, self.clock() + delay, "active", kind))
+            db.execute("INSERT INTO work(id,goal,interval_seconds,next_at,status,kind,origin) VALUES(?,?,?,?,?,?,?)",
+                       (key, goal.strip(), interval_seconds, self.clock() + delay, "active", kind, origin))
         return key
 
-    def list(self):
+    def list(self, *, origin=None, status=None):
+        clauses = []
+        params = []
+        if origin is not None:
+            clauses.append("origin=?")
+            params.append(origin)
+        if status is not None:
+            clauses.append("status=?")
+            params.append(status)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         with self._db() as db:
-            return [dict(row) for row in db.execute("SELECT * FROM work ORDER BY next_at,id")]
+            return [dict(row) for row in db.execute(f"SELECT * FROM work{where} ORDER BY next_at,id", params)]
+
+    def complete(self, key):
+        with self._db() as db:
+            return db.execute("""UPDATE work SET status='done', revision=revision+1
+                WHERE id=? AND status NOT IN ('cancelled','done')""", (key,)).rowcount == 1
 
     def due(self, *, kind=None):
         with self._db() as db:

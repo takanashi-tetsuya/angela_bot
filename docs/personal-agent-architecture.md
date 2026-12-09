@@ -79,7 +79,7 @@ Sandboxed execution uses a managed-proxy posture: sandboxed processes reach the 
 ### Resource notes
 
 - All reasoning routes currently use the single Qwen4 route on the one RTX 3090; foreground generation always takes priority, and background deliberation and reviews queue behind it.
-- Background deliberation starts from `min_interval=300s` and `daily_llm_budget=60`, tuned later by measurement; background requests carry their own timeout so they cannot hold the queue.
+- Background deliberation starts from `min_interval=300s` (`ANGELA_MIND_MIN_INTERVAL`) and `daily_llm_budget=60` (capped at 240), tuned by measurement; background requests carry their own timeout so they cannot hold the queue. Measured on the local RTX 3090 (`Qwen4-35B-A3B` via `scripts/benchmark_background_budget.py`, 2026-12-09): idle foreground TTFT 101.5 ms (total 221.6 ms), background deliberation 574.9 ms (~0.19% GPU duty cycle at 300 s, ~34.5 s/day at budget 60), `enter_foreground()` cancellation in 0.8 ms with preempted foreground TTFT 515.7 ms.
 - Guardian review uses the existing local guardian model configuration. It starts on demand and releases after each review; review launches queue behind foreground generation so the guardian weights and Qwen4 do not contend for VRAM at the same time. Each review is timeout-bounded (15 s, deny on timeout) and reply-length-bounded so one review adds only seconds of latency.
 
 Admitting sandboxed general execution requires, at minimum:
