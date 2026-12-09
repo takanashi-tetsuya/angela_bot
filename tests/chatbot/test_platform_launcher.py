@@ -25,7 +25,8 @@ def test_shell_bot_bootstrap_selects_dependencies_without_godot(monkeypatch):
     calls = []
     monkeypatch.setattr(bootstrap_desktop, "bootstrap_godot", lambda *args: calls.append("godot"))
     monkeypatch.setattr(bootstrap_desktop.subprocess, "run", lambda args, **kw: calls.append(args))
-    monkeypatch.setattr(bootstrap_desktop.subprocess, "check_output", lambda *args, **kw: "discord google-chat\n")
+    monkeypatch.setattr(bootstrap_desktop.subprocess, "check_output", lambda *args, **kw: json.dumps(
+        {"enabled": ["discord", "google_chat"], "extras": ["discord", "google-chat"]}))
     monkeypatch.setattr(bootstrap_desktop.os, "execv", lambda python, args: calls.append(args))
 
     bootstrap_desktop.main()

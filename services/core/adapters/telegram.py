@@ -507,6 +507,19 @@ async def handle_command(
             reply = "この会話では定期タスクを管理できないわ。"
         elif command_name == "/checkin" and checkins and private:
             reply = checkins.command(private, command_parts[1:], event=event_id)
+        elif (allowed and command_name in {"/clear", "/memory_status", "/memory_evidence",
+                                           "/episodes", "/forget_episode", "/tei", "/work", "/goals"}
+                and (life := getattr(runtime, "character_life", None)) is not None
+                and life.allows(identity, conversation_key)):
+            # The verified owner shares a canonical Core session with the desktop.
+            # Memory and agenda commands must acquire its existing turn lock just
+            # like desktop commands, rather than racing the other surface's reply.
+            completed = await _process_merged_message(
+                chat_id=chat_id, identity=identity, user_text=command_line, images=[],
+                conversation_key=conversation_key, context=context, thread_id=thread_id,
+                event_claims=[claim],
+            )
+            return
         else:
             reply = await runtime.command_reply(identity, command_line, conversation_key=conversation_key)
         if reply is not None:

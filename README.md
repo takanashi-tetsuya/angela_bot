@@ -83,17 +83,18 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 
 單一主人模式同時支援桌寵與已驗證 Telegram 私聊的持久工作記憶。
 在 `.env` 設定 `ANGELA_TELEGRAM_MIND_USER_ID`，並在 `config.toml`
-啟用 Telegram 白名單與相同數字 ID。近期對話預設保留 20 條訊息，
-重啟後可續接。背景思考與主動通知由 `/mind on`、`/mind off` 控制。
+啟用 Telegram 白名單與相同數字 ID。近期對話預設保留 512 條訊息（256 組交換），
+由 `WORKING_MEMORY_WINDOW` 設定；正常關閉及已確認送達的重啟恢復沿用同一個 Core。背景思考與主動通知由 `/mind on`、`/mind off` 控制。
 
 - 「每隔30分鐘研究數論」會提出待確認的文字研究目標。
-- `/goals list` 查看本機文字任務及既有開發／監測任務狀態。
+- `/goals list` 查看本機文字任務、角色未完成的反思及既有任務狀態。
+- `/goals show thought:ID` 瀏覽一項角色反思；遠端不顯示本機私人筆記。
 - `/work remind 30 提醒事項` 設定一次性提醒。
 - 可匯入個別任務的文字、Markdown 及 iCalendar 快照，保存來源與草稿記錄。
 
 常駐 Core 可以在關掉桌寵後繼續運行，重新開啟桌寵時連回同一 Core，
 而不是建立第二個角色。配置、設定 systemd、重新連線、停止服務及測試見
-[個人助理 Core 完整教程](docs/personal-assistant.md)。
+[個人助理 Core 完整教程](docs/personal-assistant.md)。本分支遷移進度及離線驗收界線見 [Agent Core 遷移紀錄](docs/personal-agent-migration-v1.md)。
 線上日曆／郵件帳號同步及自動驗證開放式文字研究仍未實作。
 
 桌面角色在 Core 啟動後即可自行留下疑問、回訪先前的念頭，並依據收到的回覆修正下一步。在聊天框問「你在想什麼？」可聽她用日語回答。從「工具 → 共享展牆」能看到她與你對同一份作品的編輯歷史，也可以問「你為什麼這樣排？」。[角色 Core 的設計、驗收與回退](docs/character-core.md)

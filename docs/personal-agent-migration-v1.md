@@ -31,6 +31,10 @@ The unified agenda now shows whether an existing owner entry is a reminder or te
 
 The verified owner's existing admitted turn now records the actual recall, writer preparation, generation, review and reply-ready stages in its bounded in-process status history, on the same turn ID as transport acknowledgement. Direct commands and recovered deliveries do not invent model stages. Cancelled turns keep their observed stage but do not claim successful delivery, and concurrent or late child tasks cannot attach events to another completed turn. The metadata contains no conversation text or execution grants.
 
+## Cross-surface command ordering checkpoint
+
+The already-authorized private Telegram memory and agenda commands now go through the same admission, session lock and delivery outbox as desktop commands. A clear on Telegram waits for an in-flight desktop answer before clearing shared working context, and a raw command acknowledgement does not become a new conversation exchange. Group, enrollment, transport-specific check-in and mind commands retain their existing routes; no permissions change. An offline test exercises the actual desktop adapter and Telegram command handler with one Core, mocked local model and transport, real SQLite and the existing memory backend.
+
 ## Testing / remaining migration
 
 Run `python -m unittest tests.mind.test_personal_agenda tests.mind.test_task_facade tests.mind.test_followup_agenda tests.mind.test_personal_core tests.mind.test_durable_working_context`.
