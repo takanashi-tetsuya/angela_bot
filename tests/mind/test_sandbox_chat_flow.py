@@ -466,6 +466,66 @@ class TestLiveSandboxChatWiring(unittest.IsolatedAsyncioTestCase):
         finally:
             await mind.close()
 
+    async def test_sse_stream_reassembles_text_and_tool_calls_and_timeout_does_not_requeue(self) -> None:
+        from services.core.chatbot.llm.sse import post_chat_completion
+
+        sse_body = (
+            'data: {"model":"qwen4-local","choices":[{"index":0,"finish_reason":null,"delta":{"role":"assistant","content":null}}]}\n\n'
+            'data: {"model":"qwen4-local","choices":[{"index":0,"finish_reason":null,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"run_sandbox_","arguments":"{\\"argv\\": [\\"/bin/echo\\","}}]}}]}\n\n'
+            'data: {"model":"qwen4-local","choices":[{"index":0,"finish_reason":null,"delta":{"tool_calls":[{"index":0,"function":{"name":"command","arguments":" \\"hi\\"]}"}}]}}]}\n\n'
+            'data: {"model":"qwen4-local","choices":[{"index":0,"finish_reason":"tool_calls","delta":{}}]}\n\n'
+            'data: {"model":"qwen4-local","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}\n\n'
+            'data: [DONE]\n\n'
+        ).encode("utf-8")
+
+        def _sse_handler(request: httpx.Request) -> httpx.Response:
+            sent_payload = json.loads(request.content.decode("utf-8"))
+            self.assertTrue(sent_payload["stream"])
+            return httpx.Response(200, content=sse_body, headers={"content-type": "text/event-stream"})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(_sse_handler)) as client:
+            collected = await post_chat_completion(
+                client,
+                "http://127.0.0.1:8080/v1/chat/completions",
+                payload={"model": "qwen4-local", "messages": [{"role": "user", "content": "hi"}]},
+                headers={},
+            )
+        choice = collected["choices"][0]
+        self.assertEqual(choice["finish_reason"], "tool_calls")
+        self.assertEqual(choice["message"]["tool_calls"][0]["id"], "call_1")
+        self.assertEqual(choice["message"]["tool_calls"][0]["function"]["name"], "run_sandbox_command")
+        self.assertEqual(json.loads(choice["message"]["tool_calls"][0]["function"]["arguments"]), {"argv": ["/bin/echo", "hi"]})
+        self.assertEqual(collected["usage"]["total_tokens"], 15)
+
+        # Verify writer does NOT re-queue a duplicate chat_engine call when tool_writer times out.
+        host = self._coordinator()
+        host.chat_engine.generate_response = AsyncMock(
+            side_effect=AssertionError("must not re-queue duplicate request after TimeoutError")
+        )
+
+        def _timeout_handler(request: httpx.Request) -> httpx.Response:
+            raise httpx.ReadTimeout("simulated single-slot timeout")
+
+        real_async_client = httpx.AsyncClient
+
+        def _client_factory(*args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(_timeout_handler)
+            return real_async_client(*args, **kwargs)
+
+        with patch.dict(os.environ, {"ANGELA_SANDBOX_SHELL": "1", "ANGELA_NATIVE_MEMORY_TOOL": "0"}), patch(
+            "services.core.chatbot.public_search_agent.httpx.AsyncClient",
+            side_effect=_client_factory,
+        ):
+            reply = await host.handle(
+                identity=self.owner,
+                conversation_key=self.session,
+                text="ping",
+                defer_commit=True,
+                turn_needs=TurnNeeds(memory_scope="none", social_plan=False),
+            )
+        self.assertEqual(reply.generation_metadata["producer_stage"], "deadline_fallback")
+        host.chat_engine.generate_response.assert_not_awaited()
+
 
 if __name__ == "__main__":
     unittest.main()

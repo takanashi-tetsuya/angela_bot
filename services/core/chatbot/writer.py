@@ -337,7 +337,7 @@ async def generate_reply(host: ConversationCoordinator, turn: RecalledTurn,
         bool(memory_available),
         bool(sandbox_available),
     )
-    memory_notes_available = writer.memory_notes_available
+    memory_notes_available = bool(getattr(writer, "memory_notes_available", False))
     memory_actions = 0
     sandbox_actions = 0
     sandbox_bridge = None
@@ -401,12 +401,14 @@ async def generate_reply(host: ConversationCoordinator, turn: RecalledTurn,
                 return store.upsert(args, available, fact_sources=facts)
 
             async def tool_writer(**options):
+                cfg_timeout = getattr(active_chat_engine.configs[0], "timeout_seconds", None)
+                tool_timeout = options.get("deadline_seconds") or float(cfg_timeout or 90.0)
                 try:
                     answer, observed = await generate_with_public_tool(
                         active_chat_engine, messages=options["messages"],
                         system_prompt=options["system_prompt"], source_text=turn.request.source_text,
                         platform=identity.platform, request_options=options.get("request_options"),
-                        timeout=options.get("deadline_seconds", 45.0), on_observation=observe_tool,
+                        timeout=tool_timeout, on_observation=observe_tool,
                         memory_recall=private_recall if memory_available else None,
                         memory_note_upsert=write_memory_note if memory_notes_available else None,
                         public_enabled=turn.request.native_public_tool,
@@ -416,7 +418,12 @@ async def generate_reply(host: ConversationCoordinator, turn: RecalledTurn,
                     options.update(messages=generation_kwargs["messages"],
                                    system_prompt=generation_kwargs["system_prompt"])
                     return await active_chat_engine.generate_response(**options)
-                except (ValueError, KeyError, IndexError, TypeError, RuntimeError, OSError, TimeoutError, httpx.HTTPError) as exc:
+                except (TimeoutError, httpx.TimeoutException):
+                    # Timeout means the local endpoint is busy or stalled, not that function
+                    # calling is unsupported. Do not re-queue a duplicate 120s request onto
+                    # the same single-slot server.
+                    raise
+                except (ValueError, KeyError, IndexError, TypeError, RuntimeError, OSError, httpx.HTTPError) as exc:
                     # A local server lacking function calling still supports ordinary chat.
                     # Never invent an observation or fall back to pre-classified searches.
                     logger.warning("Native chat tool unavailable (%s: %s)", type(exc).__name__, exc)

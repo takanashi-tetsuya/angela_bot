@@ -8,6 +8,7 @@ from time import perf_counter
 from services.core.personal_dialogue_turn import DialogueRead, ReadIntent, ReadOutcome, ReadDecision, DialogueAnswer
 from services.core.chatbot.utils.logger import full_llm_logging_enabled, record_llm_transcript, setup_logger
 from .llm.engine import GenerationText
+from .llm.sse import post_chat_completion
 
 logger = setup_logger(__name__)
 
@@ -62,9 +63,13 @@ class LocalDialogueProvider:
                 logger.info("[TRACE-CONTENT] LocalDialogue messages: %s", self.wire)
         started = perf_counter()
         try:
-            response = await self.client.post(self.endpoint, json=payload, headers=self.headers)
-            response.raise_for_status()
-            body = response.json()
+            body = await post_chat_completion(
+                self.client,
+                self.endpoint,
+                payload=payload,
+                headers=self.headers,
+                stream=True,
+            )
         except Exception as exc:
             duration_ms = int((perf_counter() - started) * 1000)
             record_llm_transcript(

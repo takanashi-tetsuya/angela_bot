@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from services.core.chatbot.llm.sse import post_chat_completion
 from services.core.chatbot.utils.logger import record_llm_transcript, setup_logger
 
 logger = setup_logger(__name__)
@@ -99,9 +100,13 @@ class LocalThoughtText:
         try:
             async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
                                          transport=self.transport, timeout=40) as client:
-                response = await client.post(endpoint, json=request, headers=headers)
-                response.raise_for_status()
-                body = response.json()
+                body = await post_chat_completion(
+                    client,
+                    endpoint,
+                    payload=request,
+                    headers=headers,
+                    stream=True,
+                )
                 answer = body["choices"][0]
         except Exception as exc:
             record_llm_transcript(

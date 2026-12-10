@@ -14,6 +14,7 @@ from services.core.chatbot.config.model_settings import model_config_path
 from services.core.chatbot.llm.codex_cli import CodexTimeout
 from services.core.chatbot.llm.openai_models import matches_response_model, prepare_chat_request
 from services.core.chatbot.llm.openrouter import SOL_MODEL, prepare_sol_request
+from services.core.chatbot.llm.sse import CollectedChatResponse, is_loopback_http, post_chat_completion
 from services.core.chatbot.utils.logger import full_llm_logging_enabled, record_llm_transcript, setup_logger
 from services.core.chatbot.trace.live import active as live_trace_active, emit as trace_emit, new_call_id, private_request
 
@@ -365,6 +366,20 @@ class LLMEngine:
         with self._http_request(config, messages, system_prompt) as (url, options, call_id):
             if self._local_model is not None:
                 response = await self._local_model.chat_completion(json=options["json"], timeout=options["timeout"])
+            elif is_loopback_http(url):
+                async with httpx.AsyncClient(follow_redirects=False) as client:
+                    try:
+                        body = await post_chat_completion(
+                            client,
+                            url,
+                            payload=options["json"],
+                            headers=options["headers"],
+                            timeout=options["timeout"],
+                            stream=True,
+                        )
+                        response = CollectedChatResponse(body)
+                    except httpx.HTTPStatusError as exc:
+                        response = exc.response
             else:
                 async with httpx.AsyncClient(follow_redirects=False) as client:
                     response = await client.post(url, **options)
