@@ -290,6 +290,7 @@ class TestLiveSandboxChatWiring(unittest.IsolatedAsyncioTestCase):
             {
                 "ANGELA_SANDBOX_SHELL": "1",
                 "ANGELA_NATIVE_MEMORY_TOOL": "1",
+                "ANGELA_PROSPECTIVE_RECALL": "0",
                 "ANGELA_LOG_ALL_LLM": "true",
                 "LOG_FILE_PATH": str(log_file),
             },

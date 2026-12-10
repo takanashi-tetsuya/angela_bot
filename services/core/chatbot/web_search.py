@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from ipaddress import ip_address
 import json
+import os
 import re
 import unicodedata
 from urllib.parse import parse_qs, urlsplit
@@ -17,7 +18,7 @@ import httpx
 MAX_QUERY_CHARS = 300
 MAX_RESULTS = 5
 MAX_RESPONSE_BYTES = 512 * 1024
-_PROVIDER_SECONDS = 5.0
+_PROVIDER_SECONDS = 8.0
 _SECOND_PROVIDER_DELAY = 1.0
 _DDG = "https://html.duckduckgo.com/html/"
 _MWMBL = "https://api.mwmbl.org/api/v2/search/"
@@ -197,8 +198,10 @@ def _mwmbl_results(body: bytes) -> list[SearchResult]:
 async def _body(client, endpoint, params, media_type):
     async with client.stream("GET", endpoint, params=params, headers={"Accept": media_type}) as response:
         if (response.status_code != 200
-                or response.headers.get("Content-Type", "").split(";")[0].strip().lower() != media_type
-                or response.headers.get("Content-Encoding", "identity").lower() != "identity"):
+                or response.headers.get("Content-Type", "").split(";")[0].strip().lower() != media_type):
+            raise WebSearchError("Web search provider unavailable")
+        encoding = response.headers.get("Content-Encoding", "identity").strip().lower()
+        if encoding not in {"", "identity", "gzip", "deflate", "br"}:
             raise WebSearchError("Web search provider unavailable")
         size = response.headers.get("Content-Length")
         if size is not None and (
@@ -280,9 +283,10 @@ async def _search(query: str, *, transport=None, public_term=False) -> list[Sear
     if public_term and not _term_key(query):
         return []
     providers = ((_DDG, "text/html", _duck_results), (_MWMBL, "application/json", _mwmbl_results))
-    async with httpx.AsyncClient(transport=transport, follow_redirects=False, trust_env=False,
+    trust_env = os.getenv("ANGELA_WEB_SEARCH_TRUST_ENV", "1").strip().casefold() not in {"0", "false", "no", "off"}
+    async with httpx.AsyncClient(transport=transport, follow_redirects=False, trust_env=trust_env,
                                  timeout=_PROVIDER_SECONDS,
-                                 headers={"User-Agent": _USER_AGENT, "Accept-Encoding": "identity"}) as client:
+                                 headers={"User-Agent": _USER_AGENT}) as client:
         primary_missed = asyncio.Event()
 
         async def fetch(provider, *, primary):
@@ -321,9 +325,8 @@ async def _search(query: str, *, transport=None, public_term=False) -> list[Sear
             await asyncio.gather(*tasks, return_exceptions=True)
         if public_term:
             return await _encyclopedia(client, query)
-        # An explicit short East Asian entity lookup can recover from search
-        # provider failure using the same bounded literal encyclopedia query.
-        if re.fullmatch(r"[㐀-鿿ぁ-ヿ가-힣]{2,32}", query):
+        # Fall back to Wikipedia for any query when search providers yield no results.
+        if len(query) <= 120:
             rows = await _encyclopedia(client, query)
             if rows:
                 return rows

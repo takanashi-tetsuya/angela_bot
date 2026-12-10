@@ -26,9 +26,10 @@ class PersonalDialogueTurnTests(unittest.IsolatedAsyncioTestCase):
         public.assert_not_awaited()
         self.assertEqual([c.args[0] for c in provider.decide.await_args_list],
                          [(DialogueRead.PUBLIC_NAME, DialogueRead.MEMORY),
-                          (DialogueRead.MEMORY,), (DialogueRead.MEMORY,)])
+                          (DialogueRead.PUBLIC_NAME, DialogueRead.MEMORY),
+                          (DialogueRead.PUBLIC_NAME, DialogueRead.MEMORY)])
         self.assertEqual([c.kwargs["allow_read"] for c in provider.decide.await_args_list],
-                         [True, True, False])
+                         [True, True, True])
         self.assertEqual([c.args[0].intent for c in provider.observe.call_args_list], [first,second])
         self.assertEqual(receipts, [(DialogueRead.MEMORY.value,"empty"),(DialogueRead.MEMORY.value,"ok")])
 
@@ -41,6 +42,10 @@ class PersonalDialogueTurnTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             state.observe(ReadOutcome(ReadIntent("read2", DialogueRead.PUBLIC_NAME, "{}"), {"status":"ok"}))
         state.observe(ReadOutcome(action, {"status":"ok"}))
+        self.assertEqual(state.available, (DialogueRead.PUBLIC_NAME,))
+        action2 = ReadIntent("read2", DialogueRead.PUBLIC_NAME, '{"term":"book plot"}')
+        state.accept(action2)
+        state.observe(ReadOutcome(action2, {"status":"ok"}))
         self.assertEqual(state.available, ())
         state.complete()
         with self.assertRaises(ValueError):

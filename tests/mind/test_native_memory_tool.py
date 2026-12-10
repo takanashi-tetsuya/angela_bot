@@ -32,11 +32,12 @@ class NativeMemoryToolTests(unittest.IsolatedAsyncioTestCase):
                                  {"recall_personal_memory","search_public_name"})
                 return model_response(calls=[action("first query")])
             self.assertEqual(packet["messages"][-1]["role"],"tool")
-            self.assertEqual({t["function"]["name"] for t in packet["tools"]},{"recall_personal_memory"})
+            self.assertEqual({t["function"]["name"] for t in packet["tools"]},
+                             {"recall_personal_memory","search_public_name"})
             if len(seen) == 2:
                 self.assertEqual(packet["tool_choice"], "auto")
                 return model_response(calls=[action("second query","memory2")])
-            self.assertEqual(packet["tool_choice"], "none")
+            self.assertEqual(packet["tool_choice"], "auto")
             return model_response("思い出したわ。")
         answer, web = await generate_with_public_tool(NS(configs=[config()]),
                 messages=[ChatTurn("user","何をした？")],system_prompt="persona",
@@ -48,16 +49,19 @@ class NativeMemoryToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(web)
         self.assertEqual([x.args[0] for x in memory.await_args_list],["first query","second query"])
 
-    async def test_private_observation_cannot_trigger_external_search(self):
-        replies=iter([model_response(calls=[action("some memory")]),
-                      model_response(calls=[tool_call("八目迷")])])
-        search=AsyncMock()
-        with self.assertRaises(ValueError):
-            await generate_with_public_tool(NS(configs=[config()]),
-                messages=[ChatTurn("user","八目迷")],system_prompt="persona",
-                source_text="八目迷",platform="telegram",memory_recall=AsyncMock(return_value={"status":"ok"}),
-                search=search,transport=httpx.MockTransport(lambda _:next(replies)))
-        search.assert_not_awaited()
+    async def test_memory_recall_can_chain_into_public_search(self):
+        from services.core.chatbot.web_search import SearchResult
+        replies=iter([model_response(calls=[action("what book was mentioned")]),
+                      model_response(calls=[tool_call("昨日の春に君を待つ あらすじ")]),
+                      model_response("あらすじを確認したわ[1]。")])
+        search=AsyncMock(return_value=[SearchResult("きのうの春で、君を待つ", "八目迷の小説。", "https://example.org/book")])
+        answer, web = await generate_with_public_tool(NS(configs=[config()]),
+            messages=[ChatTurn("user","劇情你自己查一下吧")],system_prompt="persona",
+            source_text="劇情你自己查一下吧",platform="telegram",memory_recall=AsyncMock(return_value={"status":"ok"}),
+            search=search,transport=httpx.MockTransport(lambda _:next(replies)))
+        search.assert_awaited_once_with("昨日の春に君を待つ あらすじ")
+        self.assertIsNotNone(web)
+        self.assertIn("確認したわ", answer)
 
     async def test_runtime_writer_can_recall_when_classifier_skips_and_public_disabled(self):
         engine=NS(configs=[config()], generate_response=AsyncMock())

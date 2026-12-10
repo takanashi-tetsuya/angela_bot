@@ -599,7 +599,7 @@ class LLMEngine:
                             if remaining is not None and config.timeout_seconds is not None
                             else config
                         )
-                        if self.async_http:
+                        if self.async_http or is_loopback_http(call_config.base_url or ""):
                             operation = self._call_http_async(call_config, messages, system_prompt)
                         else:
                             operation = asyncio.to_thread(self._call_openai, call_config, messages, system_prompt)

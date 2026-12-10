@@ -56,7 +56,7 @@ class NativePublicToolTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(packet["tool_choice"], "auto")
                 self.assertEqual(packet["tools"][0]["function"]["name"], "search_public_name")
                 return model_response(calls=[tool_call("八目迷")])
-            self.assertEqual(packet["tool_choice"], "none")
+            self.assertEqual(packet["tool_choice"], "auto")
             self.assertEqual(packet["messages"][-2]["tool_calls"][0]["id"], "abc123")
             observation = packet["messages"][-1]
             self.assertEqual(observation["role"], "tool")
@@ -77,11 +77,15 @@ class NativePublicToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.observations, [])
         self.search.assert_not_awaited()
 
-    async def test_private_term_or_generated_query_rejected(self):
-        for source, term in [("我的同學小葉寫了小說", "小葉"),
-                             (self.user, "private earlier history"),
-                             (self.user, "https://example.org"),
+    async def test_freeform_query_allowed_and_secret_or_control_rejected(self):
+        # Cross-turn reference and multi-word plot query are now allowed without literal matching.
+        for source, term in [("劇情故事你自己在網上查一下吧", "昨日の春に君を待つ あらすじ"),
                              (self.user, "八目迷 最新作品")]:
+            self.assertTrue(permitted_term(term, source, "telegram"))
+        # Malformed control chars and literal secret tokens are still denied.
+        for source, term in [(self.user, "sk-1234567890abcdef"),
+                             (self.user, "bad\nquery"),
+                             (self.user, "   ")]:
             seen = []
             def handle(req):
                 packet = json.loads(req.content)
@@ -121,14 +125,18 @@ class NativePublicToolTests(unittest.IsolatedAsyncioTestCase):
             update={"base_url": "https://example.org/v1"})])))
         self.search.assert_not_awaited()
 
-    async def test_one_observation_no_second_tool_call(self):
-        replies = iter([model_response(calls=[tool_call("八目迷")]),
-                        model_response(calls=[tool_call("八目迷")])])
+    async def test_up_to_two_searches_and_no_third_tool_call(self):
+        call1 = {"id": "c1", "type": "function", "function": {"name": "search_public_name", "arguments": json.dumps({"term": "八目迷"}, ensure_ascii=False)}}
+        call2 = {"id": "c2", "type": "function", "function": {"name": "search_public_name", "arguments": json.dumps({"term": "八目迷 あらすじ"}, ensure_ascii=False)}}
+        call3 = {"id": "c3", "type": "function", "function": {"name": "search_public_name", "arguments": json.dumps({"term": "八目迷 感想"}, ensure_ascii=False)}}
+        replies = iter([model_response(calls=[call1]),
+                        model_response(calls=[call2]),
+                        model_response(calls=[call3])])
         from services.core.chatbot.public_search_agent import PublicToolAnswerUnavailable
         with self.assertRaises(PublicToolAnswerUnavailable) as caught:
             await self.run_model(lambda _: next(replies))
-        self.assertEqual(caught.exception.evidence.query, "八目迷")
-        self.search.assert_awaited_once()
+        self.assertEqual(caught.exception.evidence.query, "八目迷 あらすじ")
+        self.assertEqual(self.search.await_count, 2)
 
     async def test_writer_uses_native_tool_result_and_existing_review(self):
         from packages.protocol.contracts.identity import PlatformIdentity

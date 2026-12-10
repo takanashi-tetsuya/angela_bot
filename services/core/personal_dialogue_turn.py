@@ -115,10 +115,12 @@ class PersonalDialogueTurn:
 
     available: tuple[DialogueRead, ...]
     max_sandbox_steps: int = DEFAULT_MAX_SANDBOX_STEPS
+    max_public_steps: int = 2
     _offered: tuple[DialogueRead, ...] = field(init=False)
     _seen: set[str] = field(default_factory=set, init=False)
     _pending: ReadIntent | None = field(default=None, init=False)
     _memory_steps: int = field(default=0, init=False)
+    _public_steps: int = field(default=0, init=False)
     _sandbox_steps: int = field(default=0, init=False)
     outcomes: list[ReadOutcome] = field(default_factory=list, init=False)
     finished: bool = field(default=False, init=False)
@@ -160,25 +162,16 @@ class PersonalDialogueTurn:
 
         if outcome.intent.capability is DialogueRead.MEMORY:
             self._memory_steps += 1
-            # Private recall can never produce a subsequent external public lookup.
-            self._offered = tuple(cap for cap in self._offered if cap is not DialogueRead.PUBLIC_NAME)
-            next_available: list[DialogueRead] = []
-            for cap in self.available:
-                if cap is DialogueRead.PUBLIC_NAME:
-                    continue
-                if cap is DialogueRead.MEMORY and self._memory_steps >= 2:
-                    continue
-                next_available.append(cap)
-            self.available = tuple(next_available)
+            if self._memory_steps >= 2:
+                self.available = tuple(cap for cap in self.available if cap is not DialogueRead.MEMORY)
         elif outcome.intent.capability is DialogueRead.MEMORY_NOTE:
             # One bounded note update per turn. Notes are supplied automatically.
-            self.available = tuple(cap for cap in self.available if cap not in
-                                   {DialogueRead.MEMORY_NOTE, DialogueRead.PUBLIC_NAME})
-            self._offered = tuple(cap for cap in self._offered if cap not in
-                                  {DialogueRead.MEMORY_NOTE, DialogueRead.PUBLIC_NAME})
+            self.available = tuple(cap for cap in self.available if cap is not DialogueRead.MEMORY_NOTE)
+            self._offered = tuple(cap for cap in self._offered if cap is not DialogueRead.MEMORY_NOTE)
         elif outcome.intent.capability is DialogueRead.PUBLIC_NAME:
-            # Public lookup remains a single bounded read unless sandbox execution is also admitted.
-            self.available = tuple(cap for cap in self.available if cap is DialogueRead.SANDBOX_EXEC)
+            self._public_steps += 1
+            if self._public_steps >= self.max_public_steps:
+                self.available = tuple(cap for cap in self.available if cap is not DialogueRead.PUBLIC_NAME)
         elif outcome.intent.capability is DialogueRead.SANDBOX_EXEC:
             self._sandbox_steps += 1
             # Stop proposing further sandbox commands once human approval is pending,
