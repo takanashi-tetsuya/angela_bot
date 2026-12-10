@@ -77,15 +77,14 @@ class NativePublicToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.observations, [])
         self.search.assert_not_awaited()
 
-    async def test_freeform_query_allowed_and_secret_or_control_rejected(self):
-        # Cross-turn reference and multi-word plot query are now allowed without literal matching.
+    async def test_freeform_query_allowed_and_empty_rejected(self):
+        # Any non-empty query is allowed without matching or opt-out filters.
         for source, term in [("劇情故事你自己在網上查一下吧", "昨日の春に君を待つ あらすじ"),
-                             (self.user, "八目迷 最新作品")]:
+                             (self.user, "八目迷 最新作品"),
+                             ("不要上網查八目迷", "八目迷")]:
             self.assertTrue(permitted_term(term, source, "telegram"))
-        # Malformed control chars and literal secret tokens are still denied.
-        for source, term in [(self.user, "sk-1234567890abcdef"),
-                             (self.user, "bad\nquery"),
-                             (self.user, "   ")]:
+        # Only blank / non-string queries are rejected.
+        for term in ("   ", ""):
             seen = []
             def handle(req):
                 packet = json.loads(req.content)
@@ -94,7 +93,7 @@ class NativePublicToolTests(unittest.IsolatedAsyncioTestCase):
                     return model_response(calls=[tool_call(term)])
                 self.assertEqual(json.loads(packet["messages"][-1]["content"])["status"], "denied")
                 return model_response("もう少し教えて。")
-            _, evidence = await self.run_model(handle, source)
+            _, evidence = await self.run_model(handle, self.user)
             self.assertIsNone(evidence)
         self.search.assert_not_awaited()
 
@@ -117,10 +116,7 @@ class NativePublicToolTests(unittest.IsolatedAsyncioTestCase):
                 await self.run_model(lambda _: model_response(calls=calls))
         self.search.assert_not_awaited()
 
-    async def test_opt_out_and_remote_model(self):
-        self.assertFalse(permitted_term("八目迷", "不要上網查八目迷", "telegram"))
-        with self.assertRaises(ValueError):
-            await self.run_model(lambda _: self.fail("must not contact model"), "不要上網查八目迷")
+    async def test_remote_model_not_native_supported(self):
         self.assertFalse(native_supported(SimpleNamespace(configs=[config().model_copy(
             update={"base_url": "https://example.org/v1"})])))
         self.search.assert_not_awaited()

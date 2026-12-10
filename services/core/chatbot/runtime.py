@@ -600,7 +600,6 @@ class AdapterRuntime:
                     handle_options["web_evidence"] = lookup
                 elif source_user_text and getattr(self, "web_term_engine", None) is not None:
                     from services.core.chatbot.public_search_agent import native_supported
-                    from services.core.chatbot.web_terms import _NO_SEARCH
                     auto_lookup = os.getenv("ANGELA_AUTO_PUBLIC_LOOKUP", "1").strip().casefold() not in {"0", "false", "no", "off"}
                     life = getattr(self, "character_life", None)
                     personal = bool(life and life.allows(identity, conversation_key))
@@ -609,7 +608,7 @@ class AdapterRuntime:
                     native_available = (personal and not image_rows and not public_group_context and not voice_turn
                                         and native_supported(engines[0])
                                         and (engines[1] is None or native_supported(engines[1])))
-                    native = native_available and auto_lookup and not _NO_SEARCH.search(source_user_text)
+                    native = native_available and auto_lookup
                     if native and accepts_keyword(self.coordinator.handle, "native_public_tool"):
                         handle_options["native_public_tool"] = True
                     # Route on the original human message only. When an image is
