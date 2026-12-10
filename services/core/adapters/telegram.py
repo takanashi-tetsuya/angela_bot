@@ -316,8 +316,20 @@ async def _checkin_loop(application, runtime, checkins):
     async def send(room, text):
         kwargs = {"message_thread_id": room.thread_id} if room.thread_id else {}
         receipt = await application.bot.send_message(chat_id=room.user_id, text=text, **kwargs)
-        runtime.coordinator.sessions.add(room.session, "assistant", text,
-                                         message_id=f"checkin:{receipt.message_id}")
+        sessions = runtime.coordinator.sessions
+        reply_id = f"checkin:{receipt.message_id}"
+        if hasattr(sessions, "add_delivered_assistant_turn"):
+            try:
+                sessions.add_delivered_assistant_turn(
+                    PlatformIdentity("telegram", str(room.user_id)),
+                    room.session,
+                    text,
+                    reply_id=reply_id,
+                )
+                return
+            except PermissionError:
+                pass
+        sessions.add(room.session, "assistant", text, message_id=reply_id)
 
     def busy(room):
         return room.session in user_debounce_tasks or user_processing_locks[room.session].locked()

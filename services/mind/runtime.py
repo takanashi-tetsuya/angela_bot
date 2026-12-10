@@ -18,7 +18,7 @@ from services.core.chatbot.utils.logger import setup_logger
 
 from .capabilities import general_conditions, inventory
 from .deliberation import LocalThoughtModel, build_context, read_proposal, role_background
-from .proactive_policy import ProactiveNotebook
+from .proactive_policy import ProactiveCandidate, ProactiveNotebook
 from .store import MindStore
 from .scheduled_work import ScheduledWork, ScheduledText, WorkResult
 from .work_evidence import WorkEvidence
@@ -42,7 +42,7 @@ def _default_min_interval() -> float:
 class MindRuntime:
     def __init__(self, home, *, mode="active", owner="desktop:local", provider=None, clock=time.time,
                  timeout=45., min_interval=None, retry_delay=30., work_provider=None,
-                 sandbox_gateway=None, on_sandbox_approval=None):
+                 sandbox_gateway=None, on_sandbox_approval=None, memory_notes=None):
         if min_interval is None:
             min_interval = _default_min_interval()
         if mode not in {"legacy", "shadow", "active"}:
@@ -58,6 +58,7 @@ class MindRuntime:
         self.work_provider = work_provider if work_provider is not None else ScheduledText()
         self.sandbox_gateway = sandbox_gateway
         self.on_sandbox_approval = on_sandbox_approval
+        self.memory_notes = memory_notes
         self._writer = self._closed = self._stepping = False
         self.renderer = None
         self._step_finished = asyncio.Event()
@@ -172,6 +173,8 @@ class MindRuntime:
         """Honor forgetting in every previously used mode, including a currently inactive journal."""
         for store in self._journals():
             store.revoke("desktop.dialogue", source_id)
+            if not source_id.endswith(":reply"):
+                store.revoke("desktop.dialogue", f"{source_id}:reply")
         self._interrupt_inference()
         self._notify_commit()
         self.wake()
@@ -313,6 +316,50 @@ class MindRuntime:
         )
         self.wake()
 
+    def _stage_proactive_thought(self, prev_snapshot, note) -> None:
+        if self.proactive is None or self.store is None or not note.utterance:
+            return
+        try:
+            current_focus = self.store.snapshot().focus
+            topic = (note.text.splitlines()[0] if note.text else "thought").strip()[:80] or "thought"
+            trigger = "open_followup" if prev_snapshot.revisit else "context_shift"
+            sources = ((current_focus,) if current_focus else ()) + tuple(note.links)
+            self.proactive.stage_private_note(
+                ProactiveCandidate(
+                    topic=topic,
+                    note=note.text[:1000],
+                    offer_text=note.utterance.strip()[:240],
+                    trigger=trigger,
+                    confidence=0.85,
+                    source_ids=sources[:8],
+                )
+            )
+        except Exception as exc:
+            LOG.warning("Could not stage proactive private note (%s)", type(exc).__name__)
+
+    def _apply_scheduled_task(self, task) -> None:
+        if self.work is None:
+            return
+        try:
+            if task.action == "add" and task.goal:
+                active_self = self.work.list(origin="self", status="active")
+                if len(active_self) >= 8:
+                    return
+                self.work.add(
+                    task.goal.strip(),
+                    int(task.interval_seconds),
+                    delay=float(task.delay_seconds),
+                    kind="todo",
+                    origin="self",
+                )
+                self.wake()
+            elif task.action == "complete" and task.task_id:
+                active_ids = {r["id"] for r in self.work.list(origin="self", status="active")}
+                if task.task_id in active_ids:
+                    self.work.complete(task.task_id)
+        except Exception as exc:
+            LOG.warning("Could not apply self-scheduled task (%s)", type(exc).__name__)
+
     def _dispatch_if_authorized(self):
         if self.active and self._may_run() and self._permitted():
             return self.store.apply_board_effects()
@@ -371,6 +418,23 @@ class MindRuntime:
                 sbx_ctx = self._sandbox_workspace_context()
                 if sbx_ctx is not None:
                     context.request["sandbox_workspace"] = sbx_ctx
+                if self.memory_notes is not None:
+                    try:
+                        notes_summary = self.memory_notes.snapshot_notes()
+                    except Exception:
+                        notes_summary = []
+                    if notes_summary:
+                        context.request["consolidated_memory_notes"] = notes_summary
+                if self.work is not None:
+                    context.request["self_todos"] = [
+                        {
+                            "id": row["id"],
+                            "goal": str(row["goal"])[:200],
+                            "runs": row["runs"],
+                            "checkpoint": str(row["checkpoint"])[:200],
+                        }
+                        for row in self.work.list(origin="self", status="active")[:8]
+                    ]
             # A non-remembered inspection may inform one local utterance. Never commit a thought,
             # effect or transcript inferred from that view. Pending journal input gets serviced first.
             renderer = self.renderer
@@ -424,6 +488,10 @@ class MindRuntime:
                 return False
             if not feature_question:
                 self._dispatch_if_authorized()
+                if self.proactive is not None and proposal.note is not None and proposal.note.utterance:
+                    self._stage_proactive_thought(context.snapshot, proposal.note)
+                if proposal.scheduled_task is not None and self.work is not None:
+                    self._apply_scheduled_task(proposal.scheduled_task)
                 if proposal.sandbox_command is not None:
                     await self._execute_background_sandbox(proposal.sandbox_command)
             self._notify_commit()
@@ -465,7 +533,8 @@ class MindRuntime:
         epoch, success = self._epoch, False
         try:
             evidence = WorkEvidence(self.work.path, clock=self.clock).context(work["id"])
-            work = dict(work, evidence=evidence)
+            sbx_ctx = self._sandbox_workspace_context()
+            work = dict(work, evidence=evidence, **({"sandbox_workspace": sbx_ctx} if sbx_ctx is not None else {}))
             self._provider_job = asyncio.create_task(self.work_provider(work))
             async with asyncio.timeout(self.timeout) as deadline:
                 result = await self._provider_job
@@ -479,6 +548,8 @@ class MindRuntime:
             success = True
             self.last_outcome = "scheduled_work" if committed else "stale"
             if committed:
+                if getattr(result, "sandbox_command", None) is not None:
+                    await self._execute_background_sandbox(result.sandbox_command)
                 self._notify_commit()
             return committed
         except asyncio.CancelledError:

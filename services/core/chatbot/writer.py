@@ -488,6 +488,21 @@ async def generate_reply(host: ConversationCoordinator, turn: RecalledTurn,
                     if summary:
                         prior = generation_kwargs["messages"]
                         generation_kwargs["messages"] = [*prior[:-1], ChatTurn("user", summary), prior[-1]]
+                    life = turn.request.character_life
+                    record_sbx = getattr(life, "record_sandbox_result", None) if life is not None else None
+                    if callable(record_sbx):
+                        for obs in sandbox_bridge.observations:
+                            if obs.status == "approval_required":
+                                continue
+                            obs_text = (
+                                f"status={obs.status} exit_code={obs.exit_code}\n"
+                                f"{(obs.output or '(no output)')[:700]}"
+                            )
+                            try:
+                                record_sbx(identity, turn.request.session_key,
+                                           execution_id=obs.execution_id, summary=obs_text)
+                            except Exception as exc:
+                                logger.debug("Could not project sandbox observation to mind (%s)", type(exc).__name__)
                 return answer
             generate = tool_writer
 

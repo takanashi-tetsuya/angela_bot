@@ -127,6 +127,23 @@ class ConversationSessionBuffer:
         self.add(session, "user", user_text, message_id=user_id, source_user_text=source_user_text)
         self.add(session, "assistant", reply_text, message_id=reply_id, reply_to=user_id)
 
+    def add_delivered_assistant_turn(self, identity, session, reply_text, *,
+                                     reply_id, delivered_at=None):
+        """Persist a verified standalone assistant turn (e.g. proactive speech or sandbox follow-up)."""
+        if not isinstance(reply_text, str) or not reply_text.strip():
+            return
+        scope = self._durable_scope(session)
+        if self._bound_personal_scope(session) and not self._allows(identity, session):
+            raise PermissionError("Conversation does not belong to the verified owner")
+        if scope is not None:
+            if not self._allows(identity, session):
+                raise PermissionError("Conversation does not belong to the verified owner")
+            self.recent_store.append(scope, reply_id, reply_id, "", None,
+                                     reply_text, delivered_at=time.time() if delivered_at is None else delivered_at,
+                                     max_messages=self.max_messages)
+            return
+        self.add(session, "assistant", reply_text, message_id=reply_id)
+
     def get_for(self, identity, session):
         """Bind model-facing reads to the actual authenticated identity."""
         if (self._bound_personal_scope(session) or self._durable_scope(session) is not None) and not self._allows(identity, session):
@@ -164,12 +181,14 @@ class ConversationSessionBuffer:
         rows, cutoff = self.recent_store.read(scope, self.max_messages)
         restored = []
         for row in rows:
-            restored.extend((
-                ChatTurn("user", row["user_text"], row["source_id"],
-                         source_user_text=row["source_user_text"], added_at=row["delivered_at"]),
-                ChatTurn("assistant", row["reply_text"], row["reply_id"],
-                         reply_to=row["source_id"], added_at=row["delivered_at"]),
-            ))
+            if row["user_text"]:
+                restored.append(ChatTurn("user", row["user_text"], row["source_id"],
+                                         source_user_text=row["source_user_text"], added_at=row["delivered_at"]))
+                restored.append(ChatTurn("assistant", row["reply_text"], row["reply_id"],
+                                         reply_to=row["source_id"], added_at=row["delivered_at"]))
+            else:
+                restored.append(ChatTurn("assistant", row["reply_text"], row["reply_id"],
+                                         added_at=row["delivered_at"]))
         seen = {turn.message_id for turn in restored}
         # Delivered proactive lines are still transient; don't persist speech that
         # may originate from local-only screen observations.

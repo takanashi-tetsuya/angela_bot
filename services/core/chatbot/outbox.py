@@ -11,6 +11,7 @@ import re
 from typing import Any
 from weakref import WeakValueDictionary
 
+from services.core.chatbot.call_options import accepts_keyword
 from services.core.chatbot.character_life import CharacterLife, private_desktop
 from services.core.chatbot.delivery import DeliveryLedger, write_exchange
 from services.core.chatbot.messages import split_reply_paragraphs
@@ -273,8 +274,9 @@ class DeliveryOutbox:
                     identity = PlatformIdentity(**payload["identity"])
                     if not life.allows(identity, payload["conversation_key"]):
                         continue
+                    project_kwargs = {"reply_text": payload.get("reply_text")} if accepts_keyword(life.project, "reply_text") else {}
                     life.project(self.memory, identity, payload["conversation_key"],
-                                 row["id"], payload.get("memory_store_identity"))
+                                 row["id"], payload.get("memory_store_identity"), **project_kwargs)
                 self.ledger.finish_handoff(row["id"])
             except Exception as exc:
                 logger.warning("Character handoff remains pending (%s)", type(exc).__name__)

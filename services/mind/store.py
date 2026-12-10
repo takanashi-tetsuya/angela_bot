@@ -374,10 +374,10 @@ class MindStore:
             consumed = state["consumed"]
             batch = db.execute("""SELECT * FROM events WHERE owner=? AND reviewed=0 AND revoked=0
                                ORDER BY seq LIMIT 32""", (self.owner,)).fetchall()
-            # Even with a long backlog the newest human observations must be eligible this wake.
+            # Even with a long backlog the newest human observations and paired replies must be eligible this wake.
             latest = db.execute("""SELECT * FROM events WHERE owner=? AND producer='desktop.dialogue'
-                                AND kind='dialogue.delivered' AND reviewed=0 AND revoked=0
-                                ORDER BY seq DESC LIMIT 2""", (self.owner,)).fetchall()
+                                AND kind IN ('dialogue.delivered','dialogue.assistant') AND reviewed=0 AND revoked=0
+                                ORDER BY seq DESC LIMIT 4""", (self.owner,)).fetchall()
             pending = {r["id"]: r for r in [*batch, *latest]}
             batch = sorted(pending.values(), key=lambda r: r["seq"])
             watermark = batch[-1]["seq"] if batch else consumed
@@ -504,14 +504,14 @@ class MindStore:
         with self._transaction() as db:
             db.execute("UPDATE mind_state SET next_wake=? WHERE owner=?", (until, self.owner))
 
-    def _insert_note(self, db, snapshot, note, focus, now, wake):
+    def _insert_note(self, db, snapshot, note, focus, now, wake, *, revisited=False):
         evidence = [*snapshot.events, *snapshot.notes]
         audience = "local" if any(ref.audience == "local" for ref in evidence) else note.audience
-        db.execute("""INSERT INTO notes(owner,id,text,kind,activity,speak,utterance,at,revisit_at,audience,emotion)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+        db.execute("""INSERT INTO notes(owner,id,text,kind,activity,speak,utterance,at,revisit_at,audience,emotion,revisited)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
                    (self.owner, focus, note.text, note.kind, note.activity,
                     bool(note.utterance and (self.owner == "desktop:local" or self.owner.startswith("telegram:"))) or (note.speak and audience == "shareable"),
-                    note.utterance, now, wake, audience, note.emotion))
+                    note.utterance, now, wake, audience, note.emotion, int(revisited)))
         self._index_terms(db, self.owner, focus, note.text)
         # Withdrawal covers every input the model saw, even sources it did not explicitly cite.
         db.executemany("INSERT INTO note_links VALUES(?,?,?,?)",
@@ -570,7 +570,17 @@ class MindStore:
             if draft.note:
                 note = draft.note
                 focus = _stable("note", self.owner, state["version"] + 1)
-                self._insert_note(db, snapshot, note, focus, now, wake)
+                # Closing a due revisit without new input or a new open question/commitment
+                # records a concluding reflection without scheduling another revisit loop.
+                closing_reflection = (
+                    snapshot.revisit in evidence
+                    and draft.revisit_action == "close"
+                    and not snapshot.pending_events
+                    and note.kind not in {"question", "commitment"}
+                    and draft.intent is None
+                    and draft.sandbox_command is None
+                )
+                self._insert_note(db, snapshot, note, focus, now, wake, revisited=closing_reflection)
                 if draft.intent:
                     eid = _stable("effect", self.owner, focus)
                     mode = db.execute("SELECT mode FROM rollout WHERE owner=?", (self.owner,)).fetchone()
@@ -711,7 +721,7 @@ class MindStore:
                 LEFT JOIN notes n ON n.owner=? AND n.id=a.id
                 WHERE (e.id IS NULL AND n.id IS NULL) OR (n.id IS NOT NULL AND n.valid=0)
                    OR (e.id IS NOT NULL AND (e.revoked=1 OR NOT (
-                    e.producer IN ('desktop.dialogue','character.profile')
+                    e.producer IN ('desktop.dialogue','character.profile','sandbox.gateway')
                     OR (e.producer='mind.board' AND e.source_id='initial')
                     OR (e.producer='mind.renderer' AND e.kind='speech.result')
                    ))) LIMIT 1
@@ -796,3 +806,18 @@ class MindStore:
             if row and row["valid"] and row["audience"] == "shareable":
                 return {key: row[key] for key in ("id", "at", "text")}
             return None
+
+    def recent_remote_speech(self):
+        """Resolve the most recent completed speech safe to reuse on remote surfaces (no screen observations)."""
+        now = self.clock()
+        with self._transaction(write=False) as db:
+            row = db.execute("""SELECT c.execution AS id, c.note_id, e.at, COALESCE(n.utterance,n.text) AS text, n.valid
+                             FROM events e JOIN output_claims c ON c.owner=e.owner AND c.receipt=e.id
+                             JOIN notes n ON n.owner=c.owner AND n.id=c.note_id
+                             WHERE e.owner=? AND e.producer='mind.renderer' AND e.kind='speech.result'
+                             AND c.execution=e.source_id AND c.channel='speech' AND c.action='speak'
+                             AND c.status='completed' AND e.revoked=0 AND e.at BETWEEN ? AND ?
+                             ORDER BY e.seq DESC LIMIT 1""", (self.owner, now - 3600, now)).fetchone()
+        if row and row["valid"] and self.remote_text_allowed(row["note_id"]):
+            return {key: row[key] for key in ("id", "at", "text")}
+        return None

@@ -336,25 +336,28 @@ class AdapterRuntime:
             if not text:
                 return
             await send_text(text)
-            if self.delivery_ledger is None:
-                from uuid import uuid4
-                from packages.protocol.contracts.delivery import exchange_turn_id
-                delivery_id = uuid4().hex
-                self.coordinator.sessions.add_delivered_exchange(
-                    identity,
-                    conversation_key or identity.key,
-                    "[sandbox execution completed]",
-                    text,
-                    user_id=exchange_turn_id(delivery_id, "user"),
-                    reply_id=exchange_turn_id(delivery_id, "assistant"),
-                    source_user_text="[sandbox execution completed]",
-                )
+            from uuid import uuid4
+            from packages.protocol.contracts.delivery import exchange_turn_id
+            delivery_id = uuid4().hex
+            reply_id = exchange_turn_id(delivery_id, "assistant")
+            target_session = conversation_key or identity.key
+            if hasattr(self.coordinator.sessions, "add_delivered_assistant_turn"):
+                try:
+                    self.coordinator.sessions.add_delivered_assistant_turn(
+                        identity, target_session, text, reply_id=reply_id,
+                    )
+                except PermissionError:
+                    self.coordinator.sessions.add(target_session, "assistant", text, message_id=reply_id)
             else:
-                self.coordinator.sessions.add(
-                    conversation_key or identity.key,
-                    "assistant",
-                    text,
-                )
+                self.coordinator.sessions.add(target_session, "assistant", text, message_id=reply_id)
+            life = getattr(self, "character_life", None)
+            record_reply = getattr(life, "record_assistant_reply", None) if life is not None else None
+            if callable(record_reply):
+                with suppress(Exception):
+                    record_reply(identity, target_session, reply_id=reply_id, text=text)
+            if self.journal is not None:
+                with suppress(Exception):
+                    await self.journal.record_exchange(identity, "[sandbox execution completed]", text)
         except Exception:
             logger.exception("发送 %s 沙盒执行后续回复失败", identity.platform)
         finally:

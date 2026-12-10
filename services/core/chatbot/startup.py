@@ -86,7 +86,10 @@ async def create_runtime(runtime_type, *, memory_factory: Callable[[Path], Memor
         memory_notes = MemoryNotes(
             _project_path("ANGELA_MEMORY_NOTES_PATH", "data/memory_notes.json"),
             personal_owner.telegram_id,
+            auto_flush=True,
         ) if personal_owner else None
+        if memory_notes is not None and character_life is not None and getattr(character_life, "runtime", None) is not None:
+            character_life.runtime.memory_notes = memory_notes
         coordinator = ConversationCoordinator(
             chat_engine=chat_engine,
             voice_chat_engine=fast_chat_engine,

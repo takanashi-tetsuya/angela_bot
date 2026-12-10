@@ -48,9 +48,10 @@ NOTE_GUIDANCE = (
 class MemoryNotes:
     """One shared RAM-first note document with atomic checkpoint on shutdown."""
 
-    def __init__(self, path: Path, owner: str):
+    def __init__(self, path: Path, owner: str, *, auto_flush: bool = False):
         self.path = Path(path)
         self.owner = owner
+        self._auto_flush = bool(auto_flush)
         self._lock = RLock()
         self._notes: dict[str, dict] = {}
         self._dirty = False
@@ -97,6 +98,29 @@ class MemoryNotes:
             return json.dumps({"kind": "consolidated_memory_notes",
                                "notes": list(self._notes.values())}, ensure_ascii=False)
 
+    def snapshot_notes(self, *, max_chars: int = 2400) -> list[dict[str, str]]:
+        """Return bounded read-only summaries suitable for background MindRuntime context."""
+        with self._lock:
+            rows = sorted(
+                self._notes.values(),
+                key=lambda r: str(r.get("updated_at", "")),
+                reverse=True,
+            )
+            out: list[dict[str, str]] = []
+            used = 0
+            for row in rows:
+                entry = {
+                    "id": str(row.get("id", "")),
+                    "kind": str(row.get("kind", "")),
+                    "content": str(row.get("content", ""))[:400],
+                }
+                cost = len(entry["id"]) + len(entry["kind"]) + len(entry["content"]) + 24
+                if out and used + cost > max_chars:
+                    break
+                out.append(entry)
+                used += cost
+            return out
+
     def upsert(self, args, allowed_sources, *, fact_sources=()):
         try:
             self._validate(args)
@@ -128,6 +152,8 @@ class MemoryNotes:
                 return {"status": "denied", "reason": "Note context limit reached; shorten an existing note"}
             self._notes = replacement
             self._dirty = True
+            if self._auto_flush:
+                self._flush_locked()
             return {"status": "ok", "note": row}
 
     def forget_source(self, source_id):
@@ -141,24 +167,27 @@ class MemoryNotes:
                 self._dirty = True
             self.close()
 
+    def _flush_locked(self):
+        if not self._dirty:
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = None
+        try:
+            with NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.path.parent, delete=False) as fp:
+                tmp = Path(fp.name)
+                json.dump({"version": 1, "owner": self.owner, "notes": list(self._notes.values())},
+                          fp, ensure_ascii=False, indent=2)
+                fp.flush()
+                os.fsync(fp.fileno())
+            os.replace(tmp, self.path)
+            self._dirty = False
+        finally:
+            if tmp is not None:
+                tmp.unlink(missing_ok=True)
+
     def close(self):
         with self._lock:
-            if not self._dirty:
-                return
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = None
-            try:
-                with NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.path.parent, delete=False) as fp:
-                    tmp = Path(fp.name)
-                    json.dump({"version": 1, "owner": self.owner, "notes": list(self._notes.values())},
-                              fp, ensure_ascii=False, indent=2)
-                    fp.flush()
-                    os.fsync(fp.fileno())
-                os.replace(tmp, self.path)
-                self._dirty = False
-            finally:
-                if tmp is not None:
-                    tmp.unlink(missing_ok=True)
+            self._flush_locked()
 
 
 def source_ids(turn, owner_id):

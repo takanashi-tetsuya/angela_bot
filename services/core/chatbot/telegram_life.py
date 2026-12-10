@@ -7,6 +7,7 @@ configured private owner, after opt-in.
 from __future__ import annotations
 
 from collections import deque
+import json
 import os
 import re
 from uuid import uuid4
@@ -16,6 +17,7 @@ from packages.protocol.contracts.delivery import exchange_turn_id, waking_time_a
 from packages.protocol.contracts.identity import PlatformIdentity
 from services.core.chatbot.checkin_preferences import asks_for_space, topic_preferences
 from services.core.chatbot.utils.logger import setup_logger
+from services.mind.proactive_policy import DeliveryContext, ProactiveCandidate, ProactiveRestraintPolicy
 
 LOG = setup_logger(__name__)
 
@@ -38,6 +40,7 @@ class TelegramCharacterLife:
         if sandbox_flow is None or not sandbox_shell_enabled():
             return
         self._sandbox_flow = sandbox_flow
+        sandbox_flow._character_life = self
         self.runtime.sandbox_gateway = sandbox_flow.gateway
         if not hasattr(self, "_pending_sandbox_notices"):
             self._pending_sandbox_notices = deque(maxlen=16)
@@ -90,7 +93,7 @@ class TelegramCharacterLife:
     def writer_self_state(self, identity, session):
         return {}
 
-    def project(self, memory, identity, session, delivery_id, store_identity):
+    def project(self, memory, identity, session, delivery_id, store_identity, *, reply_text=None):
         if not self.allows(identity, session):
             return
         if not store_identity or memory.storage_identity != store_identity:
@@ -102,6 +105,26 @@ class TelegramCharacterLife:
             return
         self.runtime.store.append_event("desktop.dialogue", source, "dialogue.delivered",
                                         text[:900], audience="local", foreground=True)
+        if isinstance(reply_text, str) and reply_text.strip():
+            self.runtime.store.append_event("desktop.dialogue", f"{source}:reply", "dialogue.assistant",
+                                            reply_text.strip()[:900], audience="local", foreground=True)
+        self.runtime.wake()
+
+    def record_assistant_reply(self, identity, session, *, reply_id: str, text: str) -> None:
+        if (not self.allows(identity, session) or self.mode not in {"active", "shadow"}
+                or self.runtime.store is None or not isinstance(text, str) or not text.strip()):
+            return
+        self.runtime.store.append_event("desktop.dialogue", str(reply_id)[:180], "dialogue.assistant",
+                                        text.strip()[:900], audience="local", foreground=True)
+        self.runtime.wake()
+
+    def record_sandbox_result(self, identity, session, *, execution_id: str, summary: str,
+                              kind: str = "sandbox.result") -> None:
+        if (not self.allows(identity, session) or self.mode not in {"active", "shadow"}
+                or self.runtime.store is None or not isinstance(summary, str) or not summary.strip()):
+            return
+        self.runtime.store.append_event("sandbox.gateway", f"fg:{str(execution_id)[:170]}", kind,
+                                        summary.strip()[:900], audience="shareable", foreground=True)
         self.runtime.wake()
 
     def forget(self, identity, session, source_id):
@@ -142,6 +165,31 @@ class TelegramCharacterLife:
 
     def allows_outbound_note(self, note):
         return True
+
+    def allows_outbound_note_id(self, note_id):
+        return True
+
+    @staticmethod
+    def _proactive_policy() -> ProactiveRestraintPolicy:
+        try:
+            cooldown = max(60.0, float(os.getenv("ANGELA_MIND_CONTACT_COOLDOWN_SECONDS", "86400")))
+        except ValueError:
+            cooldown = 86400.0
+        try:
+            settle = max(0.0, float(os.getenv("ANGELA_MIND_PROACTIVE_SETTLE_SECONDS", "0")))
+        except ValueError:
+            settle = 0.0
+        try:
+            daily_cap = max(1, int(os.getenv("ANGELA_MIND_MAX_DAILY_OUTREACH", "6")))
+        except ValueError:
+            daily_cap = 6
+        return ProactiveRestraintPolicy(
+            min_settle_seconds=settle,
+            min_confidence=0.75,
+            min_outreach_interval_seconds=cooldown,
+            max_daily_outreach=daily_cap,
+            dedup_window_seconds=24 * 3600.0,
+        )
 
     async def deliver_work_notice(self, room, *, can_send, busy, send, permits_text=lambda text: True):
         """Notify only the opted-in private owner that an explicit draft is ready.
@@ -187,6 +235,101 @@ class TelegramCharacterLife:
         if (not settings["enabled"] or settings["silent"] or settings["busy"]
                 or waking_time_at(now, ZoneInfo("Asia/Tokyo")) != now):
             return False
+        proactive = getattr(runtime, "proactive", None)
+        if proactive is not None:
+            return await self._deliver_via_proactive_notebook(
+                room, settings=settings, can_send=can_send, busy=busy, send=send, permits_text=permits_text,
+            )
+        return await self._deliver_legacy_thought(
+            room, now=now, can_send=can_send, busy=busy, send=send, permits_text=permits_text,
+        )
+
+    async def _deliver_via_proactive_notebook(self, room, *, settings, can_send, busy, send, permits_text):
+        runtime = self.runtime
+        proactive = runtime.proactive
+        # Ensure any speech note written directly into MindStore is staged in ProactiveNotebook too.
+        pending_speech = runtime.store.speech_note()
+        if pending_speech and pending_speech.utterance and self.allows_outbound_note(pending_speech):
+            topic = (pending_speech.text.splitlines()[0] if pending_speech.text else "thought").strip()[:80] or "thought"
+            staged_existing = proactive.list_private_notes(status="staged")
+            already_staged = any(
+                pending_speech.id in json.loads(str(row.get("source_ids") or "[]"))
+                for row in staged_existing
+            )
+            if not already_staged:
+                try:
+                    proactive.stage_private_note(
+                        ProactiveCandidate(
+                            topic=topic,
+                            note=pending_speech.text[:1000],
+                            offer_text=pending_speech.utterance.strip()[:240],
+                            trigger="context_shift",
+                            confidence=0.85,
+                            source_ids=(pending_speech.id,),
+                        )
+                    )
+                except Exception:
+                    pass
+
+        policy = self._proactive_policy()
+        ctx = DeliveryContext(
+            enabled=bool(settings["enabled"]),
+            silent=bool(settings["silent"]),
+            busy=bool(settings["busy"] or busy(room)),
+            foreground_active=bool(getattr(runtime, "foreground_active", False)),
+            quiet_enabled=True,
+            quiet_start=1320,
+            quiet_end=480,
+        )
+        pnote, _reason = proactive.claim_for_delivery(ctx, policy=policy)
+        if pnote is None:
+            return False
+
+        utterance = str(pnote.get("offer_text") or "").strip()
+        try:
+            source_ids = json.loads(str(pnote.get("source_ids") or "[]"))
+        except Exception:
+            source_ids = []
+        mind_note_id = next((sid for sid in source_ids if isinstance(sid, str) and sid.startswith("note-")), None)
+
+        if (not utterance or len(utterance) > 240 or re.search(r"https?://|```", utterance)
+                or not permits_text(utterance)
+                or (mind_note_id is not None and not self.allows_outbound_note_id(mind_note_id))):
+            proactive.finish_delivery(pnote["id"], "suppressed", reason="policy_rejected")
+            return False
+
+        execution = uuid4().hex
+        claimed_in_store = False
+        if mind_note_id is not None:
+            claimed_in_store = runtime.store.claim_speech(mind_note_id, execution)
+            if claimed_in_store and (not runtime.store.speech_current(mind_note_id)
+                                     or busy(room) or not can_send(room) or not self.contact_enabled()
+                                     or not permits_text(utterance)):
+                runtime.store.record_execution_result(execution, "speak", "interrupted", channel="speech")
+                proactive.finish_delivery(pnote["id"], "suppressed", reason="interrupted")
+                return False
+        elif busy(room) or not can_send(room) or not self.contact_enabled():
+            proactive.finish_delivery(pnote["id"], "suppressed", reason="interrupted")
+            return False
+
+        try:
+            await send(room, utterance)
+        except Exception as exc:
+            if claimed_in_store:
+                runtime.store.record_execution_result(execution, "speak", "failed", channel="speech")
+            proactive.finish_delivery(pnote["id"], "uncertain", reason=type(exc).__name__)
+            return False
+
+        if claimed_in_store:
+            runtime.store.record_execution_result(execution, "speak", "completed", channel="speech")
+        proactive.finish_delivery(pnote["id"], "delivered")
+        runtime.budget.log_event(self.owner, "speech.result", data={
+            "status": "completed", "id": execution, "intent": "speak", "text": utterance})
+        LOG.info("Private Telegram character thought delivered via ProactiveNotebook")
+        return True
+
+    async def _deliver_legacy_thought(self, room, *, now, can_send, busy, send, permits_text):
+        runtime = self.runtime
         last_attempt = runtime.home / "last-contact-at"
         try:
             cooldown = max(60.0, float(os.getenv("ANGELA_MIND_CONTACT_COOLDOWN_SECONDS", "86400")))
@@ -256,8 +399,11 @@ class SharedPersonalLife(TelegramCharacterLife):
     def writer_previous_speech(self, identity, session):
         if self.personal_owner.desktop(identity, session):
             return self.desktop_life.writer_previous_speech(identity, session)
-        # Desktop playback may contain screen observations; do not reuse remotely.
-        return None
+        if not self.allows(identity, session) or not self.runtime.active or self.runtime.store is None:
+            return None
+        # Only reuse remote-safe speech (verified via remote_text_allowed; excludes desktop screen observations).
+        recent = self.runtime.store.recent_remote_speech()
+        return recent["text"] if recent else None
 
     def writer_self_state(self, identity, session):
         return self.desktop_life.writer_self_state(identity, session)
@@ -276,6 +422,9 @@ class SharedPersonalLife(TelegramCharacterLife):
 
     def allows_outbound_note(self, note):
         return self.runtime.store.remote_text_allowed(note.id)
+
+    def allows_outbound_note_id(self, note_id):
+        return self.runtime.store.remote_text_allowed(note_id)
 
     def command(self, arguments):
         if not self.runtime.active:

@@ -76,7 +76,9 @@ class NotesLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(final, "了解。")
         write.assert_awaited_once_with(args())
         self.assertEqual(state.available, ())
-        self.assertEqual(state.offered, ())
+        # Offered tool declarations stay stable mid-turn to preserve KV-cache prefixes;
+        # execution is still blocked via state.available == () and allow_read == False.
+        self.assertEqual(state.offered, (DialogueRead.MEMORY_NOTE,))
         self.assertEqual(provider.observe.call_args.args[0].result, {"status":"ok"})
         self.assertFalse(provider.decide.await_args_list[-1].kwargs["allow_read"])
 

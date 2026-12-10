@@ -105,6 +105,7 @@ class SandboxChatFlow:
         self._gateway = gateway
         self._lock = Lock()
         self._pending: dict[str, _StoredPending] = {}
+        self._character_life = None
 
     @property
     def gateway(self) -> SandboxGateway:
@@ -259,6 +260,14 @@ class SandboxChatFlow:
             return f"Sandbox decision failed: {exc}"
 
         receipt = _format_execution_receipt(event)
+        life = getattr(self, "_character_life", None)
+        record_sbx = getattr(life, "record_sandbox_result", None) if life is not None else None
+        if callable(record_sbx):
+            try:
+                record_sbx(identity, conversation_key or identity.key,
+                           execution_id=stored.item.execution_id, summary=receipt)
+            except Exception as exc:
+                LOG.debug("Could not project approved sandbox receipt to mind (%s)", type(exc).__name__)
         follow_up = None
         if approved:
             follow_up = (

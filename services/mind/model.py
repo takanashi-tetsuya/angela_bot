@@ -136,10 +136,30 @@ class SandboxCommandDraft(Record):
     timeout_seconds: float = Field(default=15.0, ge=1.0, le=60.0)
 
 
+class ScheduledTaskDraft(Record):
+    """Optional self-authored todo creation or completion for ScheduledWork."""
+    action: Literal["add", "complete"]
+    goal: Annotated[str, Field(min_length=1, max_length=400)] | None = None
+    interval_seconds: int = Field(default=3600, ge=300, le=604800)
+    delay_seconds: int = Field(default=600, ge=0, le=604800)
+    task_id: Identifier | None = None
+
+    @model_validator(mode="after")
+    def valid_task_action(self):
+        if self.action == "add":
+            if not self.goal or not self.goal.strip():
+                raise ValueError("Adding a self-todo requires a non-empty goal")
+        elif self.action == "complete":
+            if not self.task_id or not self.task_id.strip():
+                raise ValueError("Completing a self-todo requires a task_id")
+        return self
+
+
 class ThoughtDraft(Record):
     note: NoteDraft | None = None
     intent: ActionIntent | None = None
     sandbox_command: SandboxCommandDraft | None = None
+    scheduled_task: ScheduledTaskDraft | None = None
     board_receipt: Identifier | None = None
     revisit_after: float = Field(default=600, ge=1, le=604800)
     # Revisit is a review, not a receipt of completed work. Only the currently
@@ -148,6 +168,6 @@ class ThoughtDraft(Record):
 
     @model_validator(mode="after")
     def effect_has_origin(self):
-        if (self.intent is not None or self.sandbox_command is not None) and self.note is None:
+        if (self.intent is not None or self.sandbox_command is not None or self.scheduled_task is not None) and self.note is None:
             raise ValueError("An effect requires an originating note")
         return self

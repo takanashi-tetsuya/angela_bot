@@ -166,7 +166,7 @@ class CharacterLife:
         if self.runtime.owner == _OWNER and private_desktop(identity, session):
             self.runtime.revoke_dialogue(source_id)
 
-    def project(self, memory, identity, session, delivery_id, store_identity) -> None:
+    def project(self, memory, identity, session, delivery_id, store_identity, *, reply_text=None) -> None:
         if not private_desktop(identity, session):
             return
         if self.runtime.owner != _OWNER or (self.runtime.store and self.runtime.store.owner != _OWNER):
@@ -184,4 +184,24 @@ class CharacterLife:
             # withdrawn, is the only authority on what the user actually reported.
             self.runtime.store.append_event(_PRODUCER, source_id, "dialogue.delivered", text[:900],
                                             audience="local", foreground=True)
+            if isinstance(reply_text, str) and reply_text.strip():
+                self.runtime.store.append_event(_PRODUCER, f"{source_id}:reply", "dialogue.assistant",
+                                                reply_text.strip()[:900], audience="local", foreground=True)
             self.runtime.wake()
+
+    def record_assistant_reply(self, identity, session, *, reply_id: str, text: str) -> None:
+        if (not private_desktop(identity, session) or self.mode not in {"active", "shadow"}
+                or self.runtime.store is None or not isinstance(text, str) or not text.strip()):
+            return
+        self.runtime.store.append_event(_PRODUCER, str(reply_id)[:180], "dialogue.assistant",
+                                        text.strip()[:900], audience="local", foreground=True)
+        self.runtime.wake()
+
+    def record_sandbox_result(self, identity, session, *, execution_id: str, summary: str,
+                              kind: str = "sandbox.result") -> None:
+        if (not private_desktop(identity, session) or self.mode not in {"active", "shadow"}
+                or self.runtime.store is None or not isinstance(summary, str) or not summary.strip()):
+            return
+        self.runtime.store.append_event("sandbox.gateway", f"fg:{str(execution_id)[:170]}", kind,
+                                        summary.strip()[:900], audience="shareable", foreground=True)
+        self.runtime.wake()

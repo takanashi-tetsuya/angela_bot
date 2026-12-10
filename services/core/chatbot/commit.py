@@ -67,7 +67,8 @@ async def commit_turn(host: ConversationCoordinator, turn: RecalledTurn, chat_re
         life = turn.request.character_life
         if (life and life.mode in {"active", "shadow"} and not turn.request.public_group_context
                 and getattr(host.memory_system, "delivered_source_text", None)):
-            life.project(host.memory_system, identity, session_key, delivery_id, host.memory_system.storage_identity)
+            life.project(host.memory_system, identity, session_key, delivery_id, host.memory_system.storage_identity,
+                         reply_text=reply)
     record_answer = getattr(host.memory_system, 'record_answer', None)
     if record_answer is not None:
         try:
