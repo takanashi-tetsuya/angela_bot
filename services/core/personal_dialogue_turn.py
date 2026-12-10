@@ -165,9 +165,9 @@ class PersonalDialogueTurn:
             if self._memory_steps >= 2:
                 self.available = tuple(cap for cap in self.available if cap is not DialogueRead.MEMORY)
         elif outcome.intent.capability is DialogueRead.MEMORY_NOTE:
-            # One bounded note update per turn. Notes are supplied automatically.
+            # One bounded note update per turn. Keep _offered constant so llama-server's
+            # Jinja tools prefix stays byte-for-byte identical for KV-cache reuse on Step 2.
             self.available = tuple(cap for cap in self.available if cap is not DialogueRead.MEMORY_NOTE)
-            self._offered = tuple(cap for cap in self._offered if cap is not DialogueRead.MEMORY_NOTE)
         elif outcome.intent.capability is DialogueRead.PUBLIC_NAME:
             self._public_steps += 1
             if self._public_steps >= self.max_public_steps:

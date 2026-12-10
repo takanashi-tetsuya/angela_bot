@@ -84,9 +84,8 @@ class NoteDraft(Reflection):
     def spoken_japanese(cls, value):
         if value is None:
             return None
-        from services.core.chatbot.reply_language import looks_like_japanese
-        if not value.strip() or not value.isprintable() or not looks_like_japanese(value):
-            raise ValueError("Expected a Japanese line addressed to the desktop owner")
+        if not value.strip() or not value.isprintable():
+            raise ValueError("Expected a printable line addressed to the owner")
         return value.strip()
 
 

@@ -179,9 +179,8 @@ class AutonomousSpeech:
 
     async def speak(self, execution_id, intent, *, emotion="neutral", intensity=0.3, before_playback=None,
                     shared_text=None) -> str:
-        from services.core.chatbot.reply_language import looks_like_japanese
         text = LINES.get(intent)
-        if intent == "mind_share" and isinstance(shared_text, str) and 0 < len(shared_text) <= 480 and looks_like_japanese(shared_text):
+        if intent == "mind_share" and isinstance(shared_text, str) and 0 < len(shared_text) <= 480:
             text = shared_text
         if self.active_id or not text or not self.voice.available_for_performance():
             return "unavailable"

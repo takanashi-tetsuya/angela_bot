@@ -1,6 +1,7 @@
 """OpenAI-compatible local text model wire adapter for the personal dialogue turn."""
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from time import perf_counter
@@ -29,11 +30,12 @@ def _trace_content_enabled() -> bool:
 
 
 class LocalDialogueProvider:
-    def __init__(self, config, *, wire, client, schemas):
+    def __init__(self, config, *, wire, client, schemas, step_timeout: float | None = None):
         self.config = config
         self.wire = wire
         self.client = client
         self.schemas = schemas
+        self.step_timeout = step_timeout
         self.endpoint = config.base_url.rstrip("/") + "/chat/completions"
         self.headers = {"Authorization": f"Bearer {config.api_key}"} if config.api_key else {}
 
@@ -63,13 +65,14 @@ class LocalDialogueProvider:
                 logger.info("[TRACE-CONTENT] LocalDialogue messages: %s", self.wire)
         started = perf_counter()
         try:
-            body = await post_chat_completion(
-                self.client,
-                self.endpoint,
-                payload=payload,
-                headers=self.headers,
-                stream=True,
-            )
+            async with asyncio.timeout(self.step_timeout):
+                body = await post_chat_completion(
+                    self.client,
+                    self.endpoint,
+                    payload=payload,
+                    headers=self.headers,
+                    stream=True,
+                )
         except Exception as exc:
             duration_ms = int((perf_counter() - started) * 1000)
             record_llm_transcript(

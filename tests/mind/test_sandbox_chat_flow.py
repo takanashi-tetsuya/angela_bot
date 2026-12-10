@@ -527,6 +527,68 @@ class TestLiveSandboxChatWiring(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reply.generation_metadata["producer_stage"], "deadline_fallback")
         host.chat_engine.generate_response.assert_not_awaited()
 
+    async def test_static_system_prompt_prefix_stays_identical_across_personal_turns(self) -> None:
+        from packages.protocol.contracts.memory import RetrievedMemory
+
+        host = self._coordinator()
+        life = SimpleNamespace(
+            allows=lambda *_: True,
+            writer_notes=lambda *_: ("思考メモ",),
+            writer_previous_speech=lambda *_: None,
+            writer_self_state=lambda *_: {},
+        )
+        seen_system_prompts: list[str] = []
+        seen_turn_contexts: list[str] = []
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            seen_system_prompts.append(body["messages"][0]["content"])
+            seen_turn_contexts.append(body["messages"][-2]["content"])
+            return model_response("了解したわ。")
+
+        real_async_client = httpx.AsyncClient
+
+        def _client_factory(*args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(_handler)
+            return real_async_client(*args, **kwargs)
+
+        clocks = iter(["CURRENT CLOCK: 2026-12-10T12:15+09:00", "CURRENT CLOCK: 2026-12-10T12:16+09:00"])
+        memories = iter([
+            RetrievedMemory("Memory batch A", {"events": [{"id": "e1", "text": "A"}]}, domains=("user",)),
+            RetrievedMemory("Memory batch B", {"events": [{"id": "e2", "text": "B"}]}, domains=("user",)),
+        ])
+        host.memory_system.recall = AsyncMock(side_effect=lambda *a, **k: next(memories))
+
+        with patch.dict(
+            os.environ,
+            {"ANGELA_SANDBOX_SHELL": "1", "ANGELA_NATIVE_MEMORY_TOOL": "1", "ANGELA_PROSPECTIVE_RECALL": "0"},
+        ), patch(
+            "services.core.chatbot.public_search_agent.httpx.AsyncClient",
+            side_effect=_client_factory,
+        ), patch(
+            "services.core.chatbot.writer.clock_prompt",
+            side_effect=lambda *_: next(clocks),
+        ):
+            for text in ("第一輪問題", "第二輪問題"):
+                await host.handle(
+                    identity=self.owner,
+                    conversation_key=self.session,
+                    text=text,
+                    character_life=life,
+                    defer_commit=True,
+                    turn_needs=TurnNeeds(memory_scope="private", social_plan=False),
+                )
+
+        self.assertEqual(len(seen_system_prompts), 2)
+        # System prompt prefix must be byte-for-byte identical across turns for KV-cache hits!
+        self.assertEqual(seen_system_prompts[0], seen_system_prompts[1])
+        self.assertNotIn("12:15", seen_system_prompts[0])
+        self.assertNotIn("Memory batch A", seen_system_prompts[0])
+        self.assertIn("12:15", seen_turn_contexts[0])
+        self.assertIn('"id":"e1"', seen_turn_contexts[0])
+        self.assertIn("12:16", seen_turn_contexts[1])
+        self.assertIn('"id":"e2"', seen_turn_contexts[1])
+
 
 if __name__ == "__main__":
     unittest.main()

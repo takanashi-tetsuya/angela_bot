@@ -7,7 +7,6 @@ import unicodedata
 
 from packages.protocol.contracts.delivery import exchange_turn_id
 from packages.protocol.contracts.identity import PlatformIdentity
-from services.core.chatbot.reply_language import looks_like_japanese
 from services.core.chatbot.self_report import describe_ability, describe_options, describe_preference, question_kind
 from services.mind.capabilities import general_conditions
 from services.core.chatbot.web_answer import requested_search
@@ -143,7 +142,7 @@ class CharacterLife:
         if notes and notes[0].feature_preference:
             note = notes[0]
             return describe_preference(note, self.runtime.self_capabilities(), self.runtime.store.preference_basis(note.id))
-        if notes and looks_like_japanese(notes[0].text):
+        if notes and notes[0].text.strip():
             return f"さっき、こう考えていたの。『{notes[0].text}』"
         if notes:
             return "気になっていることはあるわ。まだうまく日本語でまとめられていないの。"
@@ -159,7 +158,7 @@ class CharacterLife:
         prefix = f"私が並べ替えたのは第{version}版よ。"
         if board.last_editor == "user" and board.version > version:
             prefix += "今の配置は、そのあとあなたが変えたものね。"
-        if note is None or not looks_like_japanese(note.text):
+        if note is None or not note.text.strip():
             return prefix + "そのときの理由までは、今確認できないわ。"
         return prefix + f"あのときはこう考えていたの。『{note.text}』"
 

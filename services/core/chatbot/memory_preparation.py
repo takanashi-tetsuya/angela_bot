@@ -62,7 +62,8 @@ async def prepare_personal_memory(host, turn, engine, options, *, mentioned):
             or not native_supported(host.chat_engine)
             or getattr(host.memory_system, "backend_name", "") != "mem0"):
         return
-    options["system_prompt"] += "\n\n" + READER_GUIDANCE
+    if READER_GUIDANCE not in options["system_prompt"]:
+        options["system_prompt"] += "\n\n" + READER_GUIDANCE
     # Bounded, local-only input. Retain genuine human sources and the latest
     # message independently of the writer's request-local compressed history.
     recent = []

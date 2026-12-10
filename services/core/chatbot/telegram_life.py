@@ -15,7 +15,6 @@ from zoneinfo import ZoneInfo
 from packages.protocol.contracts.delivery import exchange_turn_id, waking_time_at
 from packages.protocol.contracts.identity import PlatformIdentity
 from services.core.chatbot.checkin_preferences import asks_for_space, topic_preferences
-from services.core.chatbot.reply_language import looks_like_japanese
 from services.core.chatbot.utils.logger import setup_logger
 
 LOG = setup_logger(__name__)
@@ -196,7 +195,7 @@ class TelegramCharacterLife:
         if last_attempt.exists() and now - float(last_attempt.read_text()) < cooldown:
             return False
         note = runtime.store.speech_note()
-        if not note or not note.utterance or not self.allows_outbound_note(note) or not looks_like_japanese(note.utterance):
+        if not note or not note.utterance or not self.allows_outbound_note(note):
             return False
         # The model can only propose a line of chat. No tools are available here.
         if len(note.utterance) > 240 or re.search(r"https?://|```", note.utterance) or not permits_text(note.utterance):

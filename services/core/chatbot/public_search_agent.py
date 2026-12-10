@@ -179,10 +179,11 @@ async def generate_with_public_tool(engine, *, messages, system_prompt, source_t
         if on_observation is not None:
             on_observation(name, status)
 
-    async with asyncio.timeout(limit):
+    turn_ceiling = max(limit * 3.0, limit + 60.0)
+    async with asyncio.timeout(turn_ceiling):
         async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
                                      transport=transport, timeout=limit) as client:
-            provider = LocalDialogueProvider(config, wire=wire, client=client, schemas=schemas)
+            provider = LocalDialogueProvider(config, wire=wire, client=client, schemas=schemas, step_timeout=limit)
             try:
                 answer = await state.run(
                     provider,

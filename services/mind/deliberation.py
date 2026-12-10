@@ -80,8 +80,6 @@ def _feature_schema(data, new_feature):
 
 
 async def _choose_feature(model, data):
-    from services.core.chatbot.reply_language import looks_like_japanese
-
     new_feature = data["feature_question"] == "extension"
     task = ("The user offers to build one new feature for you. Consider a useful extension to an existing capability. "
             "Read its scope and name the new tool or operation in a short Japanese extension field. "
@@ -99,8 +97,6 @@ async def _choose_feature(model, data):
     choice = schema.model_validate(await model.complete_local_text(messages, schema, 320))
     if choice.capability == "undecided":
         return ThoughtDraft()
-    if not looks_like_japanese(choice.reason):
-        raise ValueError("Expected a Japanese preference")
     return ThoughtDraft(note=NoteDraft(text=choice.reason, kind="preference", links=choice.links,
                                        feature_preference=FeaturePreference(capability=choice.capability,
                                                                             extension=choice.extension)))
@@ -464,9 +460,6 @@ class LocalThoughtModel:
             or (note.sandbox_command and "sandbox_workspace" not in data)
         ):
             raise ValueError("Decision refers to evidence outside this prompt")
-        from services.core.chatbot.reply_language import looks_like_japanese
-        if not looks_like_japanese(note.text):
-            raise ValueError("Expected a Japanese character note")
         return ThoughtDraft(
             note=NoteDraft.model_validate(note.model_dump(exclude={"experiment", "sandbox_command", "board_receipt"})),
             intent=note.experiment,
