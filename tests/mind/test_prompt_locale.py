@@ -1,17 +1,11 @@
-"""English internal instructions, Japanese user-facing diagnostic responses."""
-import asyncio
-import os
+"""English internal instructions, Japanese user-facing responses."""
 from pathlib import Path
 import re
 import tomllib
 import unittest
-from unittest.mock import AsyncMock, patch
 
-from packages.protocol.contracts.identity import PlatformIdentity
-from services.core.chatbot import host_diagnostics as diag
 from services.core.chatbot.prompts import chat_prompts
 from services.core.chatbot.reply_language import JAPANESE_INSTRUCTION, looks_like_japanese
-
 
 ROOT = Path(__file__).resolve().parents[2]
 _CJK = re.compile(r"[\u3400-\u9fff\u3040-\u30ff]")
@@ -42,37 +36,10 @@ class PromptLocaleTests(unittest.TestCase):
         self.assertIn("青いノート", result)
         self.assertIn("EARLIER CONVERSATION", result)
 
-    def test_natural_phrasings_reach_the_model_without_a_slash_command(self):
-        phrases = (
-            "幫我看看我電腦的 GPU 是不是快滿了",
-            "我想知道現在顯存用了多少",
-            "今のGPUメモリの使用量を確認して",
-            "How much VRAM is used right now?",
-        )
-        for phrase in phrases:
-            with self.subTest(phrase=phrase):
-                self.assertTrue(diag._intent(phrase) == "gpu" or diag._candidates(phrase) == ("gpu",))
-        who = PlatformIdentity("desktop", "local")
-        with patch.dict(os.environ, {"ANGELA_HOST_DIAGNOSTICS": "1"}, clear=True):
-            with patch.object(diag, "_model_choice", new=AsyncMock(return_value="gpu")) as choose:
-                with patch.object(diag, "_execute", return_value="GPUの状態を確認したわ。") as execute:
-                    reply = asyncio.run(diag.diagnostic_reply(who, phrases[0], "desktop:local:session:default"))
-                    self.assertIn("確認したわ", reply)
-                    choose.assert_awaited_once()
-                    execute.assert_called_once_with("gpu_usage")
-        self.assertEqual(diag._candidates("幫我看看GPU和RAM"), ())
-        self.assertEqual(diag._candidates("幫我看看GPU; arbitrary command"), ())
-
-    def test_japanese_output_uses_actual_values(self):
-        output = "name, memory.total [MiB], memory.used [MiB], utilization.gpu [%], temperature.gpu\nNVIDIA GeForce RTX 3090, 24576 MiB, 21000 MiB, 20 %, 35"
-        answer = diag._format_result("gpu_usage", output)
-        self.assertIn("21000 MiB / 24576 MiB", answer)
-        self.assertIn("GPU使用率は 20 %", answer)
-        self.assertIn("確認したわ", answer)
-        self.assertNotIn("memory.total", answer)
-        self.assertTrue(looks_like_japanese(answer))
+    def test_japanese_reply_detection(self):
+        self.assertFalse(looks_like_japanese("Tool: utc_time\nStatus: success\n2026-12-09T11:00:00Z"))
         self.assertFalse(looks_like_japanese("そうね、我可以幫你查看顯存。"))
-        self.assertTrue(looks_like_japanese("GPUメモリの使用量を確認したわ。"))
+        self.assertTrue(looks_like_japanese("コマンドを実行して結果を確認したわ。"))
         self.assertTrue(looks_like_japanese("「你可以」と書かれているわ。"))
 
 

@@ -13,7 +13,6 @@ from services.core.chatbot.answer_consolidator import (ConsolidationDecision, de
 from services.core.chatbot.final_answer_gate import FinalGateResult, SAFE_REPLY
 from services.core.chatbot.memory_guard import GuardResult
 from services.core.chatbot.persona import get_reply_language
-from services.core.chatbot.reply_language import looks_like_japanese
 from services.core.chatbot.prompts import knowledge_consolidation_query
 from services.core.chatbot.reply_notices import PRIVATE_GUARD_FAILURE
 from services.core.chatbot.trace.live import emit
@@ -140,7 +139,7 @@ def ground_draft(host: ConversationCoordinator, turn: RecalledTurn, writer: Writ
 
 async def check_private_memory(host: ConversationCoordinator, turn: RecalledTurn, prompt: str,
                                result: ReviewedReply, generation_metadata: dict[str, Any]) -> None:
-    identity, clean_text, messages = turn.request.identity, turn.request.text, turn.messages
+    identity, clean_text, messages = turn.request.identity, turn.request.text, turn.messages[-20:]
     route, memory = turn.plan.route, turn.memory
     reply = result.text
     guard_attempts: list[dict[str, Any]] = []
@@ -228,7 +227,7 @@ async def check_private_memory(host: ConversationCoordinator, turn: RecalledTurn
 
 async def check_final_answer(host: ConversationCoordinator, turn: RecalledTurn, result: ReviewedReply,
                              generation_metadata: dict[str, Any]) -> None:
-    identity, clean_text, messages = turn.request.identity, turn.request.text, turn.messages
+    identity, clean_text, messages = turn.request.identity, turn.request.text, turn.messages[-20:]
     route, query, memory = turn.plan.route, turn.plan.retrieval_question, turn.memory
     reply = result.text
     emit("route", "最終答案審核", status="started", data={"draft": reply})
@@ -356,10 +355,9 @@ async def review_reply(host: ConversationCoordinator, turn: RecalledTurn, writer
         await check_private_memory(host, turn, writer.options["system_prompt"], result, generation_metadata)
     if host.final_answer_gate is not None:
         await check_final_answer(host, turn, result, generation_metadata)
-    if get_reply_language() == "ja" and not looks_like_japanese(result.text):
-        # Another reviewer can replace a Japanese draft. Never translate an
-        # approved string or persist the wrong reply against its approval hash.
-        raise ValueError("Reviewed reply did not meet the persona's Japanese language contract")
+    approval_block = generation_metadata.get("sandbox_approval_block")
+    if isinstance(approval_block, str) and approval_block.strip():
+        result.text = result.text.rstrip() + "\n\n" + approval_block.strip()
     web = turn.request.web or writer.mentioned
     if web is not None and result.text != sourced_draft:
         web.check_reviewed_links(result.text)

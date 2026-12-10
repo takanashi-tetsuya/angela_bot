@@ -141,6 +141,13 @@ def test_delivered_handoff_recovers_without_resend_and_forgetting_removes_deriva
         monkeypatch.setattr(life, "project", Mock(side_effect=OSError("temporarily unavailable")))
         try:
             assert await asyncio.wait_for(rt.process_message(identity=OWNER, text=source, conversation_key=SESSION, send_text=sink), 5)
+            events, active = rt.session_state.snapshot()
+            assert active == 0
+            assert [e.phase for e in events] == [
+                "admitted", "recalled", "prepared", "generated", "reviewed", "reply_ready",
+                "transport_ack", "handled",
+            ]
+            assert len({e.turn_id for e in events}) == 1
             rows = rt.delivery_ledger.pending_mind("active")
             assert len(rows) == 1
             delivery_id = rows[0]["id"]

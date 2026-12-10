@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -12,7 +13,7 @@ import tomllib
 from packages.protocol.contracts.delivery import exchange_turn_id
 from packages.protocol.contracts.memory import RetrievedMemory
 
-from .dialog_backend import DialogBackend
+from .dialog_backend import DialogBackend, _HISTORICAL
 from .mem0_index import Mem0Index
 from .src.sennmem.dialog_recall import _DATE, rank_events
 
@@ -82,7 +83,15 @@ class Mem0Backend(DialogBackend):
         if _DATE.search(question):
             return rank_events(question, events, reference_date=reference_date, limit=limit, source_roles=("user",))
         matched = [event for event in events if event.source_id in source_scores]
-        return sorted(matched, key=lambda event: -source_scores[event.source_id])[:limit]
+        if _HISTORICAL.search(question):
+            return sorted(matched, key=lambda event: -source_scores[event.source_id])[:limit]
+        # Modest recency preference within already relevant candidates. Never
+        # substitute a recent unrelated memory or penalize explicit past queries.
+        now = reference_date or datetime.now(timezone.utc).date()
+        def rank(event):
+            age = max(0, (now - datetime.fromisoformat(event.recorded_at).date()).days)
+            return float(source_scores[event.source_id]) + 0.05 / (1.0 + age / 30.0)
+        return sorted(matched, key=rank, reverse=True)[:limit]
 
     def forget_source(self, identity, session_id, source_id):
         with self._lock, self._store(identity, session_id) as store:

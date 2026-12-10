@@ -25,6 +25,72 @@ L1 採 Rootless Podman、唯讀根檔案系統、獨立 /work tmpfs、無網路�
 
 專案保留 OpenAI Codex `rust-v0.166.0` 的 Linux 沙盒與 Guardian reviewer 的原始碼、政策及授權，作為歷史來源和可選審查介面。日常工具執行不再呼叫外部 Codex CLI。固定診斷由原生唯讀介面執行；L1 測試使用 Rootless Podman 的隔離。只有可選 Guardian 審查介面需要 Rust 構建。
 
+### Codex 風格沙盒執行（已實作，按任務授權）
+
+依 [個人代理 Core 架構](personal-agent-architecture.md) 的決定，一般 shell 能力只透過 vendored `codex-linux-sandbox` helper（bubblewrap + seccomp）與 `SandboxGateway` 授予：預設唯讀、逐任務宣告可寫根目錄、網路僅經 Gateway loopback proxy 網域白名單、清除環境並限制時間與輸出。家目錄、憑證、隱藏路徑與 `.angela-recovery` 永遠在沙盒外。
+
+核准模式比照 Codex 由操作者選擇：**manual**（除自動 L0 讀取外逐次人工確認）、**auto-review**（硬性政策先審，再由 Guardian 風格的本機模型覆核，准許即在沙盒內執行；模型拒絕、故障或輸出無效即拒絕）、**full access**（沙盒內免逐次確認，但沙盒邊界與永久拒絕仍然有效）。審查只看到本次工具請求，不看完整對話或其他應用歷史。
+
+可寫根目錄採逐任務宣告：`tool_workspace/` 是預設可寫根；任務建立或提案時可額外宣告其他目錄，Gateway 驗證路徑（不可為家目錄根、不可含符號連結或隱藏路徑）、記錄於批准預覽與回執，沙盒只掛這次宣告的根。首次宣告新目錄需一次人工確認，同一任務內沿用已確認的根。
+
+網路採 managed-proxy 姿態：沙盒內處理序只能透過 Gateway 管理的 proxy 外連，proxy 依任務的網域白名單放行；沙盒內直接網路存取被封鎖。不需要網路的任務使用空白白名單。
+
+`sudo`、權限提升、系統配置與檔案刪除在任何模式下都由 Gateway 拒絕，留在系統外由操作者執行。
+
+此沙盒與核准架構已完成實作並通過實機驗收（工作區限定、無憑證與家目錄存取、managed-proxy 網路姿態、三種核准模式與 Guardian 故障 fail-closed）。預設在未部署 root 所有且雜湊釘選的 helper，或呼叫端未明確掛載 `GatewaySandboxBridge` 時一律 fail-closed 維持關閉；一般對話維持原有封閉工具集，L3（sudo、系統配置、刪除）與 `/test_review` 維持原有邊界。
+
+#### Helper 建置與操作手冊（已驗證）
+
+`codex-linux-sandbox` helper 已從 vendored 原始碼建置並在本機驗證（bubblewrap 0.13.1，system bwrap 路徑）。建議使用部署腳本 [install_sandbox_helper.sh](../scripts/install_sandbox_helper.sh) 分階段建置、安裝與驗證：
+
+```sh
+# 1. 一般使用者建置（勿以 root 執行 cargo）
+./scripts/install_sandbox_helper.sh --build
+
+# 2. 操作者一次性以 root 安裝並寫入 SHA-256 釘選檔
+sudo ./scripts/install_sandbox_helper.sh --install \
+  --binary third_party/codex/codex-rs/target/release/codex-linux-sandbox
+
+# 3. 一般使用者驗證權限、雜湊與 bwrap 冒煙測試
+./scripts/install_sandbox_helper.sh --verify
+```
+
+或手動重建：
+
+```sh
+cd third_party/codex/codex-rs
+OPENSSL_DIR=/usr LIBRARY_PATH=/usr/lib/openssl-3 CFLAGS="-I/usr/include/openssl-3" \
+  cargo build --release --package codex-linux-sandbox
+```
+
+本機 openssl-3 套件不提供 `/usr/include/openssl-3`，但標頭實際位於 `/usr/include/openssl-3/`；腳本會自動偵測並帶入 `OPENSSL_DIR=/usr`、`LIBRARY_PATH=/usr/lib/openssl-3` 與 `CFLAGS=-I/usr/include/openssl-3` 通過 openssl-sys 建置。產物為單一靜態連結 OpenSSL 的 release 二進位（約 72–75 MB）。
+
+操作要點（Gateway 封裝見 [codex_sandbox.py](../services/tool_gateway/codex_sandbox.py)）：
+
+- **執行檔命名、路徑與雜湊釘選**：helper 以 re-exec 兩階段運作（外層 bwrap → 內層 seccomp）。外層將 `current_exe` 作為第二階段執行檔路徑，並在系統 bwrap 支援 `--argv0` 時設定 `--argv0 codex-linux-sandbox`；因此執行檔必須位於沙盒內唯讀可見且不可被寫入或取代的位置。正式部署須由操作者一次性安裝至 root 所有、非群組/全員可寫的路徑（預設 `/usr/local/lib/angela/codex-linux-sandbox`，mode `0755`），**檔名必須恰為 `codex-linux-sandbox`**，並以同路徑 `.sha256` 檔或 `.env` 的 `ANGELA_SANDBOX_HELPER_SHA256` 釘選雜湊。Gateway 預設嚴格 fail-closed：未安裝、非 root、可寫、使用符號連結、與可寫根重疊或雜湊不符一律拒絕。
+- **Permission profile JSON**（`--permission-profile`，tagged 格式，由 Gateway 依已驗證的可寫根產生，不暴露給模型）：
+
+  ```json
+  {"type":"managed",
+   "file_system":{"type":"restricted","entries":[
+     {"path":{"type":"special","value":{"kind":"minimal"}},"access":"read"},
+     {"path":{"type":"path","path":"/abs/writable/root"},"access":"write"},
+     {"path":{"type":"path","path":"/abs/writable/root/.angela-recovery"},"access":"none"}]},
+   "network":"restricted"}
+  ```
+
+  注意三層 tag：profile 用 `type`（`managed`/`disabled`/`external`），路徑用 `type`（`path`/`glob_pattern`/`special`），special path 用 `kind`（`minimal`/`root`/`tmpdir`/…）。`minimal` 可讀根會自動帶入 `/bin /sbin /usr /etc /lib /lib64` 等平台預設路徑；缺漏時沙盒內連 `/bin/true` 都會因缺動態連結器而 `execvp ... No such file or directory`（此錯誤訊息易誤導為掛載失敗）。可寫根內的私有 `.angela-recovery` 目錄由 Gateway 以 `"access": "none"` 遮蔽。
+- **`/proc` 策略**：一般主機保留預設（不傳 `--no-proc`，由 helper 掛載私有 `--proc /proc`，且上游內建 `preflight_proc_mount_support` 失敗回退）；在已知不允許掛載 `/proc` 的受限容器環境中，可在 `.env` 設定 `ANGELA_SANDBOX_NO_PROC=1`（或驗證時帶 `--no-proc`）顯式跳過 `/proc` 掛載並重新驗證。
+- **資源與環境限制**：Gateway 清除子程序環境（只保留 `PATH`、`LC_ALL`、`LANG` 與 `HOME=/nonexistent`），預設逾時 30 秒（硬上限 120 秒，超時回傳碼 124 並終止整個程序群組），stdout+stderr 合併上限預設 32 KiB（硬上限 256 KiB，超限回傳碼 122 並終止）。
+- **網路（Managed Proxy 白名單）**：未宣告網域白名單（空白名單）時固定 `network: "restricted"`（bwrap `--unshare-net` + seccomp 封鎖 `AF_INET`，不啟動 proxy）。宣告網域白名單時，Gateway 啟動純 Python 標準庫的 loopback HTTP/CONNECT proxy（[managed_proxy.py](../services/tool_gateway/managed_proxy.py)），並透過 `codex-linux-sandbox --managed-network "{}"` 將 proxy 橋接進隔離的網路命名空間；沙盒內直連仍被封鎖，proxy 僅放行白名單網域與允許埠號（預設 80/443），且拒絕非公網 IP（防 SSRF/DNS rebinding），不進行 TLS 攔截。
+- **核准模式、永久邊界與預覽/回執**（[approval_policy.py](../services/tool_gateway/approval_policy.py) · [sandbox_gateway.py](../services/tool_gateway/sandbox_gateway.py)）：
+  - 操作者可透過 `.env` 的 `ANGELA_APPROVAL_MODE`（預設 `manual`）或操作者介面切換 `manual`、`auto-review`、`full-access`；未知值一律 fail-closed 拒絕。
+  - **永久邊界（所有模式包含 `full-access` 皆由 Gateway 拒絕）**：`sudo`/權限提升、系統配置與檔案刪除命令由 Gateway 硬政策直接回傳 L3 拒絕（此為命令層防禦深度，實體邊界仍由 bwrap/seccomp/`PR_SET_NO_NEW_PRIVS` 強制）。
+  - **首次宣告額外可寫根**：預設可寫根為 `tool_workspace/`；任務首次宣告額外可寫目錄時，在任何模式（含 `auto-review` 與 `full-access`）都必須經一次人工確認，確認後記錄於 `receipts.sqlite` 的 `confirmed_roots` 表供同一任務後續沿用，跨任務不共用。
+  - **Guardian 風格覆核（`auto-review`）**：[codex_guard.py](../services/tool_gateway/codex_guard.py) 的 `review_sandbox_request` 只傳送本次工具請求欄位（不含對話歷史），透過 `local_reviewer.review_endpoint()` 按需啟動並在審查結束立即釋放，逾時上限 15 秒；在 `auto-review` 模式下，未配置、逾時、審查器故障、前景忙碌或輸出無效一律 fail-closed 拒絕。
+  - **預覽、回執與相容性**：批准預覽與 `receipts.sqlite` 持久回執皆記錄命令、`writable_roots`、`allowed_domains`、`network_mode` 與 proxy 摘要；審計日誌僅記錄輸出 SHA-256 摘要不落盤正文。既有 `/test_review`、`/test_approve`、`/test_deny`（`reviewed_run_test`）在任何模式下皆維持一次性人工核准不變。
+- 已驗證隔離效果：可寫根內寫入成功；`/etc`、未宣告路徑唯讀或不可見；家目錄與隱藏路徑不可見；`.angela-recovery` 拒絕存取；空白名單直連網路被封鎖；managed-proxy 僅放行白名單網域並封鎖非白名單與直連；超時與輸出上限可確實終止子程序；本機環境預設 `/proc` 與 `--no-proc` 皆已通過驗證。
+
 Guardian 使用上游同步審查模板、租戶政策、結構化 schema 和直接編譯的 Rust 判讀程式。Angela 把這次操作交給本機模型，再把判讀結果交給硬性政策。模型拒絕、故障或輸出無效時，已啟用的審查流程拒絕該操作。模型准許的 L2 仍須人工批准。審查只使用此次工具請求；聊天帳號的完整對話及其他應用的歷史不提供給審查模型。Codex 託管服務的 reviewer 權重與服務端狀態由 OpenAI 管理。[OpenAI Docs 的自動審查說明](https://developers.openai.com/api/docs/guides/agents-api/sessions/approvals)
 
 原始碼安裝可在根目錄編譯審查介面。
@@ -53,21 +119,15 @@ ANGELA_TEST_PODMAN=1 .venv/bin/python -m unittest tests.mind.test_native_diagnos
 執行帳本位於 `$ANGELA_HOME/data/tool_gateway/receipts.sqlite`。Gateway 在動作開始前將唯一執行 ID 寫入帳本。相同 ID 與參數的重送可讀回已完成結果；跨任務或參數不符的重送會被拒絕。若程序在外部動作開始後、回執寫入前遭中斷，執行結果標記為不確定，須先由使用者核對實際檔案與日誌。已開始的受限操作與同一任務的撤銷依序處理。操作員可以透過 `TaskGatewayAdmin.inspect(task_id, execution_id)` 查閱到期或撤銷後的回執。[執行帳本](../services/tool_gateway/task_ledger.py) · [跨任務與中斷測試](../tests/security/test_task_gateway.py)
 
 
-## 本機唯讀診斷（桌寵及 Telegram）
+## 聊天室沙盒指令（桌寵及 Telegram 私聊）
 
-在根目錄 `.env` 中設定 `ANGELA_HOST_DIAGNOSTICS=1` 開啟本機私聊的固定診斷。Telegram 還需設定 `ANGELA_HOST_DIAGNOSTICS_TELEGRAM_USER_ID` 為自己的數字 ID、啟用白名單並將同一 ID 加入 `allowed_users`。只能在這個帳號的私聊使用；群聊、其他平台和其他帳號沒有授權。
+在已驗證的單一主人私聊（桌寵 `desktop:local` 或 `.env` 設定 `ANGELA_TELEGRAM_MIND_USER_ID` 並加入 Telegram 白名單的私聊），且已部署 root 所有並釘選 SHA-256 的 `/usr/local/lib/angela/codex-linux-sandbox` 時，預設啟用沙盒 shell 工具（可用 `ANGELA_SANDBOX_SHELL=0` 關閉）：
 
-可輸入 `/diag` 查詢能力，`/diag os`、`/diag time`、`/diag cpu`、`/diag ram`、`/diag disk`、`/diag gpu` 執行固定診斷，也可說「幫我查看顯存」或「幫我查看內存」。執行透過原有 Gateway L0 規則及固定原生唯讀模組，不執行任意 Shell，沒有模型提供的路徑、網路、檔案寫入或批准接口。此模組由有時限及輸出限制的獨立子程序執行；Linux 系統資料來自標準函式庫與固定 proc 路徑，GPU 資料來自系統 NVML。若驅動或平台不足就回報失敗。成功後將本輪請求與實測資料交給本機純文字模型，以日文自然回覆；程式另附未經改寫的實測數值。模型只負責敘述，沒有工具接口或後續執行權。模型失敗時仍返回真實診斷結果。
-
-不需要記住指令：若使用者在已授權私聊提出明確的電腦狀態查詢，而常見措辭未直接匹配，系統將本輪請求交給配置的 HTTP loopback 本機文字模型。模型僅能從該請求允許的具名診斷中選出一項（或拒絕），之後仍由同一 Gateway 執行。無模型時不執行不明確請求；多項、任意 Shell、寫入、背景或模型自行生成的指令不在此接口範圍。
-
-### 本機安裝與測試
-
-固定診斷不需要 Podman、Codex CLI、Rust 或額外 Python 套件。Podman 僅在執行已註冊的開發測試工具時啟用，使用前須由操作者安裝 rootless 環境並建立上述固定映像，不能將主機 Shell、任意命令、使用者家目錄、憑證、容器 API socket 或 GPU 裝置交給模型。請使用受信任的 Podman 配置，不要替容器設定額外預設掛載、網路或權限。容器仍與主機共用 Linux 核心，不能宣稱等同虛擬機隔離。
-
-舊實驗版的 `ANGELA_DIAGNOSTICS_SANDBOX_BIN` 與 `ANGELA_CODEX_BIN` 不再參與執行，可從 `.env` 移除。原本固定診斷及 Telegram 授權仍必須保留；在私人聊天可用 `/diag gpu` 或自然語言查詢。
-
-每次成功診斷會記錄 `Host diagnostic completed`，本機模型請求會記錄 `Local structured text request` 及模型名稱與 schema；不記錄對話文字或金鑰。常見措辭無需模型選擇，但仍會在工具完成後呼叫模型生成回覆。
+- 主模型在對話中可直接呼叫 `run_sandbox_command`，一律經 `GatewaySandboxBridge` 與 `SandboxGateway` 審核與隔離執行；記憶查詢工具（`recall_personal_memory`）與公開查詢工具（`search_public_name`）同時保留運作。
+- `/sandbox_status`：查看目前核准模式、helper 驗證狀態、可寫根與待核准請求 ID。
+- `/sandbox_mode manual | auto-review | full-access`：即時切換核准模式（審計記錄於 `tool_gateway.jsonl`）。
+- `/sandbox_approve [ID]`、`/sandbox_deny [ID]`：核准或拒絕 `manual` 模式或首次宣告新目錄時的待審命令（僅有一筆待審時可省略 ID）。
+- 舊版固定 `/diag` 與 NVML GPU／RAM／CPU／磁碟專有診斷捷徑已移除；一般開發工具 `system_name`、`utc_time` 與 `/test_review`、時間與天氣查詢維持保留。
 
 ### 一次性審核的已登記測試
 
@@ -79,4 +139,8 @@ ANGELA_TEST_PODMAN=1 .venv/bin/python -m unittest tests.mind.test_native_diagnos
 
 主模型的每次正常回覆都附有應用程式提供的當前時鐘，精確至分鐘，不會將時間當作歷史記憶。已授權私聊可在 `.env` 設定 `ANGELA_TIMEZONE=Asia/Tokyo`，未設定時使用主機時區；其他會話只取得 UTC。明確詢問「現在幾點」或「今何時？」會即時讀取時鐘並由本機模型組織回覆。
 
-天氣功能預設關閉；操作者可在 `.env` 選擇 `ANGELA_WEATHER_ENABLED=1` 並設定 `ANGELA_WEATHER_LOCATION=Tokyo, Japan`（可省略，當未指定城市時會詢問）。僅在已授權私聊的明確查詢中使用固定的 Open-Meteo HTTPS 地理編碼與預報接口，傳送公開城市名及氣象查詢座標，不傳送對話、記憶、憑證或精確住址。支援今日、明日與目前天氣，例如「東京明天天氣」「今日の天気を教えて」，也可使用 `/weather Tokyo, Japan`。城市模糊或外部接口失敗時不猜測。回覆由本機模型組織並附上帶時間與地點的原始氣象數值及來源。氣象資料是模型推估與預報，不是直接觀測；服務依其使用條款及來源標註使用。[Open-Meteo 預報 API](https://open-meteo.com/en/docs) · [城市查詢 API](https://open-meteo.com/en/docs/geocoding-api)。
+天氣功能預設關閉；操作者可在 `.env` 選擇 `ANGELA_WEATHER_ENABLED=1` 並設定 `ANGELA_WEATHER_LOCATION=Tokyo, Japan`（可省略，當未指定城市時會詢問）。僅在已授權私聊的明確查詢中使用固定的 Open-Meteo HTTPS 地理編碼與預報接口，傳送公開城市名及氣象查詢座標，不傳送對話、記憶、憑證或精確住址。支援今日、明日與目前天氣，例如「東京明天天氣」「今日の天気を教えて」，也可使用 `/weather Tokyo, Japan`。城市模糊或外部接口失敗時不猜測。自然語言回覆由本機模型組織並附上帶時間與地點的原始氣象數值及來源，送達後進入工作記憶；斜線命令及模型敘述失敗只回傳英文資料，不進入工作記憶。氣象資料是模型推估與預報，不是直接觀測；服務依其使用條款及來源標註使用。[Open-Meteo 預報 API](https://open-meteo.com/en/docs) · [城市查詢 API](https://open-meteo.com/en/docs/geocoding-api)。
+
+### Workspace recovery
+
+既有受審核的 `write_file` 變更現在在覆寫前，以 SHA-256 保存舊版本於同一資料夾的私有 `.angela-recovery/<digest>`。若備份失敗，原檔案不會被覆寫。審核日誌記錄變更前後的雜湊，而不記錄舊檔內容；成功結果顯示舊版本雜湊。資料夾不屬於模型的檔案存取範圍，操作者可在本機查看舊檔並手動復原；只有已存在的檔案被覆寫時才建立備份，新建檔案不需要備份。備份不會自動刪除，操作者可依需要管理。這不是任意 Shell 或系統層復原功能，Podman 測試依然不直接掛載主機工作區。

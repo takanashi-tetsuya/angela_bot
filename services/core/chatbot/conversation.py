@@ -7,10 +7,12 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
+import time
 from typing import Awaitable, Callable
 from uuid import uuid4
 
 from packages.protocol.contracts.identity import PlatformIdentity
+from packages.protocol.contracts.personal_owner import DESKTOP_SESSION
 
 
 @dataclass(slots=True, frozen=True)
@@ -23,6 +25,7 @@ class ChatTurn:
     # None is legacy/unspecified; "" explicitly means no human text was sent.
     source_user_text: str | None = None
     reply_to: str | None = None
+    added_at: float = field(default_factory=time.time, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.source_user_text is not None and (
@@ -31,18 +34,104 @@ class ChatTurn:
             raise ValueError("source_user_text requires a user turn and text")
 
 
-class ConversationSessionBuffer:
-    """Bounded, process-local context; durable memory lives in Source/Episode."""
+@dataclass(slots=True)
+class WorkingContextDerived:
+    """RAM-only artifacts from the authorized working history."""
+    revision: int = 0
+    summary: object | None = None
+    receipt: object | None = None
 
-    def __init__(self, max_messages: int = 20, *, max_sessions: int = 256):
+    def invalidate(self) -> None:
+        self.revision += 1
+        self.summary = None
+        self.receipt = None
+
+
+class ConversationSessionBuffer:
+    """Bounded working context, optionally durable for the verified personal owner."""
+
+    def __init__(self, max_messages: int = 20, *, max_sessions: int = 256,
+                 recent_store=None, personal_owner=None):
         self.max_messages = max(2, int(max_messages))
         self.max_sessions = max(1, int(max_sessions))
-        self.personal_owner = None
+        self.personal_owner = personal_owner
+        self.recent_store = recent_store
         self._messages: OrderedDict[str, deque[ChatTurn]] = OrderedDict()
+        self._derived: dict[str, WorkingContextDerived] = {}
+
+    def derived_context(self, identity, session) -> WorkingContextDerived | None:
+        """Derived artifacts share the same owner mapping as working history."""
+        if not self._allows(identity, session):
+            return None
+        return self._derived.setdefault(self.scope_key(session), WorkingContextDerived())
+
+    def _invalidate_derived(self, scope: str) -> None:
+        state = self._derived.pop(scope, None)
+        if state is not None:
+            # In-flight summarizers may still hold this object, so invalidate it
+            # before detaching it from the canonical session.
+            state.invalidate()
+
+    def close(self):
+        for scope in tuple(self._derived):
+            self._invalidate_derived(scope)
+        if self.recent_store is not None:
+            self.recent_store.close()
 
     def scope_key(self, key):
         key = str(key)
         return self.personal_owner.session_key(key) if self.personal_owner else key
+
+    def _bound_personal_scope(self, key):
+        # Ownership must not depend on whether persistence is enabled.
+        return bool(self.personal_owner and self.scope_key(key) == self.personal_owner.telegram_session)
+
+    def _durable_scope(self, key):
+        if self.recent_store is None:
+            return None
+        scoped = self.scope_key(key)
+        if self.personal_owner:
+            return scoped if scoped == self.personal_owner.telegram_session else None
+        if scoped == DESKTOP_SESSION or re.fullmatch(r"telegram:([1-9][0-9]{0,18}):root:\1", scoped):
+            return scoped
+        return None
+
+    def recovery_scope(self, identity, session):
+        """Only opt in already-authorized durable working context to recovery."""
+        return self._durable_scope(session) if self._allows(identity, session) else None
+
+    def _allows(self, identity, session):
+        if self.personal_owner:
+            return self.personal_owner.allows(identity, session)
+        if identity.key == "desktop:local" and session == DESKTOP_SESSION:
+            return True
+        # Only the exact authenticated private Telegram root; groups, other
+        # speakers and topics never inherit this durable context.
+        return (identity.platform == "telegram"
+                and re.fullmatch(r"[1-9][0-9]{0,18}", identity.platform_user_id) is not None
+                and session == f"telegram:{identity.platform_user_id}:root:{identity.platform_user_id}")
+
+    def add_delivered_exchange(self, identity, session, user_text, reply_text, *,
+                               user_id, reply_id, source_user_text=None, delivered_at=None):
+        """Keep the pair in RAM after transport acknowledgement."""
+        scope = self._durable_scope(session)
+        if self._bound_personal_scope(session) and not self._allows(identity, session):
+            raise PermissionError("Conversation does not belong to the verified owner")
+        if scope is not None:
+            if not self._allows(identity, session):
+                raise PermissionError("Conversation does not belong to the verified owner")
+            self.recent_store.append(scope, user_id, reply_id, user_text, source_user_text,
+                                     reply_text, delivered_at=time.time() if delivered_at is None else delivered_at,
+                                     max_messages=self.max_messages)
+            return
+        self.add(session, "user", user_text, message_id=user_id, source_user_text=source_user_text)
+        self.add(session, "assistant", reply_text, message_id=reply_id, reply_to=user_id)
+
+    def get_for(self, identity, session):
+        """Bind model-facing reads to the actual authenticated identity."""
+        if (self._bound_personal_scope(session) or self._durable_scope(session) is not None) and not self._allows(identity, session):
+            return []
+        return self.get(session)
 
     def add(self, identity_key: str, role: str, content: str, *, message_id: str | None = None,
             source_user_text: str | None = None, reply_to: str | None = None) -> None:
@@ -68,10 +157,36 @@ class ConversationSessionBuffer:
         key = self.scope_key(identity_key)
         if key in self._messages:
             self._messages.move_to_end(key)
-        return list(self._messages.get(key, ()))
+        turns = list(self._messages.get(key, ()))
+        scope = self._durable_scope(key)
+        if scope is None:
+            return turns
+        rows, cutoff = self.recent_store.read(scope, self.max_messages)
+        restored = []
+        for row in rows:
+            restored.extend((
+                ChatTurn("user", row["user_text"], row["source_id"],
+                         source_user_text=row["source_user_text"], added_at=row["delivered_at"]),
+                ChatTurn("assistant", row["reply_text"], row["reply_id"],
+                         reply_to=row["source_id"], added_at=row["delivered_at"]),
+            ))
+        seen = {turn.message_id for turn in restored}
+        # Delivered proactive lines are still transient; don't persist speech that
+        # may originate from local-only screen observations.
+        restored.extend(turn for turn in turns
+                        if turn.added_at > cutoff and turn.message_id not in seen)
+        restored.sort(key=lambda turn: turn.added_at)
+        return restored[-self.max_messages:]
 
-    def forget_exchange(self, session_key: str, user_source: str) -> None:
+    def forget_exchange(self, session_key: str, user_source: str, *, identity=None) -> None:
+        if self._bound_personal_scope(session_key) and (identity is None or not self._allows(identity, session_key)):
+            return
+        if scope := self._durable_scope(session_key):
+            if identity is None or not self._allows(identity, session_key):
+                return
+            self.recent_store.forget(scope, user_source)
         session_key = self.scope_key(session_key)
+        self._invalidate_derived(session_key)
         turns = self._messages.get(session_key)
         if turns:
             self._messages[session_key] = deque(
@@ -79,8 +194,17 @@ class ConversationSessionBuffer:
                 maxlen=self.max_messages,
             )
 
-    def clear(self, identity_key: str) -> int:
-        return len(self._messages.pop(self.scope_key(identity_key), ()))
+    def clear(self, identity_key: str, *, identity=None) -> int:
+        scope = self._durable_scope(identity_key)
+        if (scope is not None or self._bound_personal_scope(identity_key)) and (identity is None or not self._allows(identity, identity_key)):
+            return 0
+        key = self.scope_key(identity_key)
+        count = len(self.get(key))
+        if scope is not None:
+            self.recent_store.clear(scope)
+        self._messages.pop(key, None)
+        self._invalidate_derived(key)
+        return count
 
 
 def _safe_component(value: str) -> str:

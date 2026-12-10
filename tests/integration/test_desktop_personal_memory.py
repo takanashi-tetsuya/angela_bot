@@ -36,7 +36,10 @@ def test_delivered_chat_is_recalled_after_a_desktop_restart(tmp_path, monkeypatc
         current = kwargs["messages"][-1].content
         if current == statement:
             return GenerationText("そうなのね。どの場面が印象に残った？", finish_reason="stop")
-        assert current == question and all(title not in row.content for row in kwargs["messages"])
+        assert current == question
+        # The current Core restores the delivered working context as well as
+        # recalling the long-term source; both must contain the actual statement.
+        assert any(statement == row.content for row in kwargs["messages"][:-1])
         writer_prompts.append(kwargs["system_prompt"])
         reply = answer if statement in kwargs["system_prompt"] else "どの映画だったか、覚えていないわ。"
         return GenerationText(reply, finish_reason="stop")
@@ -90,5 +93,6 @@ def test_public_film_questions_keep_the_ordinary_router(question):
     model = SimpleNamespace(generate_response=AsyncMock(return_value=GenerationText(
         '{"terms":[],"memory_scope":"knowledge","social_plan":false}', finish_reason="stop")))
     route = asyncio.run(classify_chat_turn(question, model))
-    model.generate_response.assert_awaited_once()
+    contexts = [call.kwargs["task_context"] for call in model.generate_response.await_args_list]
+    assert contexts in (["chat:route"], ["chat:route", "web:public-mentions"])
     assert route.memory_scope == "knowledge"

@@ -40,4 +40,4 @@ class Settings(BaseModel):
     quiet_start: int = Field(default=1320, ge=0, le=1439)
     quiet_end: int = Field(default=480, ge=0, le=1439)
     speech_interval_minutes: int = Field(default=45, ge=5, le=1440)
-    daily_llm_budget: int = Field(default=4, ge=0, le=24)
+    daily_llm_budget: int = Field(default=60, ge=0, le=240)

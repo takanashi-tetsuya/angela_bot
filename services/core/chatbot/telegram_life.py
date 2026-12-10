@@ -6,17 +6,19 @@ configured private owner, after opt-in.
 """
 from __future__ import annotations
 
-import logging
+from collections import deque
 import os
 import re
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from packages.protocol.contracts.delivery import exchange_turn_id, waking_time_at
+from packages.protocol.contracts.identity import PlatformIdentity
 from services.core.chatbot.checkin_preferences import asks_for_space, topic_preferences
 from services.core.chatbot.reply_language import looks_like_japanese
+from services.core.chatbot.utils.logger import setup_logger
 
-LOG = logging.getLogger(__name__)
+LOG = setup_logger(__name__)
 
 
 class TelegramCharacterLife:
@@ -25,8 +27,45 @@ class TelegramCharacterLife:
         self.user_id = str(user_id)
         self.owner = f"telegram:{self.user_id}"
         self.session = f"telegram:{self.user_id}:root:{self.user_id}"
+        self._sandbox_flow = None
+        self._pending_sandbox_notices: deque[str] = deque(maxlen=16)
         if runtime.owner != self.owner:
             raise ValueError("Character scope mismatch")
+
+    def attach_sandbox(self, sandbox_flow) -> None:
+        """Share the verified owner's SandboxGateway and approval flow with background MindRuntime."""
+        from services.core.chatbot.sandbox_chat import format_approval_preview_block, sandbox_shell_enabled
+
+        if sandbox_flow is None or not sandbox_shell_enabled():
+            return
+        self._sandbox_flow = sandbox_flow
+        self.runtime.sandbox_gateway = sandbox_flow.gateway
+        if not hasattr(self, "_pending_sandbox_notices"):
+            self._pending_sandbox_notices = deque(maxlen=16)
+
+        def _on_approval(pending_item, reason: str) -> None:
+            identity = PlatformIdentity("telegram", self.user_id)
+            sandbox_flow.register_pending(identity, self.session, [pending_item])
+            header = f"自律思考からサンドボックス実行を提案したわ。\n理由: {reason}\n\n" if reason else ""
+            self._pending_sandbox_notices.append(header + format_approval_preview_block([pending_item]))
+
+        self.runtime.on_sandbox_approval = _on_approval
+
+    async def deliver_sandbox_notice(self, room, *, can_send, busy, send) -> bool:
+        """Deliver queued background sandbox approval previews to the verified private owner."""
+        notices = getattr(self, "_pending_sandbox_notices", None)
+        if (not notices or str(room.user_id) != self.user_id or room.thread_id or not self.runtime.active
+                or os.getenv("ANGELA_TELEGRAM_MIND_USER_ID", "") != self.user_id
+                or not can_send(room) or busy(room)):
+            return False
+        text = notices.popleft()
+        try:
+            await send(room, text)
+        except Exception:
+            notices.appendleft(text)
+            return False
+        LOG.info("Private Telegram background sandbox approval notice delivered")
+        return True
 
     @property
     def mode(self):
@@ -85,7 +124,13 @@ class TelegramCharacterLife:
         state = "動作中" if settings["enabled"] else "停止中"
         speech = "停止中" if settings["silent"] else "許可済み"
         count = self.runtime.budget.decision_calls_today(self.owner)
-        return f"思考: {state}。今日の思考回数: {count}。手帳の記録: {len(self.runtime.store.snapshot().notes)}件。自発的な連絡: {speech}。 /mind on・/mind off で切り替えられるわ。"
+        budget = settings["daily_llm_budget"]
+        gw = getattr(self.runtime, "sandbox_gateway", None)
+        sbx_desc = f"有効（モード: {gw.approval_mode.value}）" if gw is not None else "無効"
+        return (
+            f"思考: {state}。今日の思考回数: {count}/{budget}。手帳の記録: {len(self.runtime.store.snapshot().notes)}件。"
+            f"自発的な連絡: {speech}。サンドボックス自律実行: {sbx_desc}。 /mind on・/mind off で切り替えられるわ。"
+        )
 
     def pause_if_requested(self, text):
         if asks_for_space(text) or any(not x.allowed for x in topic_preferences(text)) or re.search(
@@ -97,6 +142,39 @@ class TelegramCharacterLife:
         return True
 
     def allows_outbound_note(self, note):
+        return True
+
+    async def deliver_work_notice(self, room, *, can_send, busy, send, permits_text=lambda text: True):
+        """Notify only the opted-in private owner that an explicit draft is ready.
+        No model-generated content or source text is sent automatically.
+        """
+        runtime = self.runtime
+        if (str(room.user_id) != self.user_id or room.thread_id or not runtime.active
+                or os.getenv("ANGELA_TELEGRAM_MIND_USER_ID", "") != self.user_id
+                or not can_send(room) or busy(room) or not self.contact_enabled()
+                or runtime.work is None):
+            return False
+        settings = runtime.budget.get_settings(self.owner)
+        now = runtime.clock()
+        if (not settings["enabled"] or settings["silent"] or settings["busy"]
+                or waking_time_at(now, ZoneInfo("Asia/Tokyo")) != now):
+            return False
+        notice = runtime.work.claim_review_notice()
+        if notice is None:
+            return False
+        text = (("リマインダーの時間になったわ。 /work show " if notice["kind"] == "reminder"
+                 else "定期タスクの下書きが確認できる状態になったわ。未検証の結果よ。 /work show ")
+                + notice["id"])
+        if (not runtime.work.review_notice_current(notice) or not can_send(room)
+                or busy(room) or not self.contact_enabled() or not permits_text(text)):
+            runtime.work.finish_review_notice(notice, "suppressed")
+            return False
+        try:
+            await send(room, text)
+        except Exception:
+            runtime.work.finish_review_notice(notice, "uncertain")
+            return False
+        runtime.work.finish_review_notice(notice, "delivered")
         return True
 
     async def deliver_thought(self, room, *, can_send, busy, send, permits_text=lambda text: True):
@@ -111,7 +189,11 @@ class TelegramCharacterLife:
                 or waking_time_at(now, ZoneInfo("Asia/Tokyo")) != now):
             return False
         last_attempt = runtime.home / "last-contact-at"
-        if last_attempt.exists() and now - float(last_attempt.read_text()) < 86400:
+        try:
+            cooldown = max(60.0, float(os.getenv("ANGELA_MIND_CONTACT_COOLDOWN_SECONDS", "86400")))
+        except ValueError:
+            cooldown = 86400.0
+        if last_attempt.exists() and now - float(last_attempt.read_text()) < cooldown:
             return False
         note = runtime.store.speech_note()
         if not note or not note.utterance or not self.allows_outbound_note(note) or not looks_like_japanese(note.utterance):
@@ -154,6 +236,8 @@ class SharedPersonalLife(TelegramCharacterLife):
         self.owner = runtime.owner
         self.session = personal_owner.telegram_session
         self._desktop_life = None
+        self._sandbox_flow = None
+        self._pending_sandbox_notices: deque[str] = deque(maxlen=16)
 
     @property
     def desktop_life(self):

@@ -161,7 +161,12 @@ async def launch(executable: str, options: argparse.Namespace) -> int:
             args.extend(["--", *preview])
 
         async with AsyncExitStack() as stack:
-            if not options.standalone:
+            agent = None
+            if getattr(options, "attach_core", False):
+                from services.mind.daemon import read_endpoint
+                endpoint = read_endpoint(application_home())
+                env.update(ANGELA_DESKTOP_TOKEN=endpoint["token"], ANGELA_DESKTOP_PORT=str(endpoint["port"]))
+            elif not options.standalone:
                 from services.core.agent import DesktopAgent
 
                 token = secrets.token_urlsafe(32)
@@ -200,7 +205,7 @@ async def launch(executable: str, options: argparse.Namespace) -> int:
                 else:
                     bridges.append(integration)
                     env.update(integration.environment)
-                    if not options.standalone and isinstance(integration, KWinBridge):
+                    if agent is not None and isinstance(integration, KWinBridge):
                         agent.motion_surface = integration.observed_surface
 
             async def bind_window(pid):
@@ -221,6 +226,7 @@ def main(argv=None) -> int:
     mode.add_argument("--standalone", action="store_true", help="run without a chat server")
     mode.add_argument("--playground", action="store_true", help="open the offline 3D animation workbench")
     bot_mode = parser.add_mutually_exclusive_group()
+    bot_mode.add_argument("--attach-core", action="store_true", help="attach to an already running personal Core")
     bot_mode.add_argument("--no-bot", action="store_true", help="launch the desktop without messaging platforms")
     bot_mode.add_argument("--start-configured-bot", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--avatar", default=os.environ.get("ANGELA_AVATAR_PATH"), help="Angela PMX, private VRM 1.0 or GLB file")
@@ -243,6 +249,8 @@ def main(argv=None) -> int:
                      "--setup-only installs and exits. "
                      "--no-models skips media; --no-vision-models skips vision setup; --vision-only prepares vision only. --offline only uses local setup files.")
     options = parser.parse_args(argv)
+    if options.attach_core and (options.mock or options.standalone or options.playground or options.experimental_microphone):
+        parser.error("--attach-core requires a real desktop without experimental microphone")
     if not 0 <= options.port <= 65535:
         parser.error("--port must be in 0..65535")
     if options.quit_after is not None and options.quit_after < 1:
@@ -257,7 +265,7 @@ def main(argv=None) -> int:
     if not executable:
         parser.exit(1, f"Install Godot {GODOT_VERSION} or specify its executable with --godot.\n")
     options.local_model = None
-    if not (options.mock or options.standalone or options.playground):
+    if not (options.mock or options.standalone or options.playground or options.attach_core):
         from services.core.chatbot.settings import has_chat_configuration
 
         if not has_chat_configuration():

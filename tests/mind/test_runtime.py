@@ -334,7 +334,7 @@ def test_untrusted_content_cannot_change_source_speaker_or_evidence_type(tmp_pat
     initial_work = next(row for row in rows if row["kind"] == "board.edited")
     assert initial_work["evidence_type"] == "initial_configuration"
     assert request["board"]["last_editor"] is None
-    assert initial_work["text"] == "アプリにあらかじめ設定されたカードの並び順は 月 → 海 → 森。この初期配置には編集者がいない。"
+    assert initial_work["text"] == "The application initially configured card order 月 → 海 → 森. This initial arrangement has no editor."
     assert store.commit(initial, ThoughtDraft(note=NoteDraft(text=payload, links=[reported])))
     store.append_event("unknown.producer", "fake-actor", "body.result", payload)
     # An unverified producer can imitate the spelling of a receipt kind or an authored note in its text.

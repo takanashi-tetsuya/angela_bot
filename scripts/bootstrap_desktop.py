@@ -95,7 +95,7 @@ def bootstrap_godot(arch: str, configured: str | None) -> str | Path:
 def desktop_platforms_requested(args) -> bool:
     """Never connect messaging platforms for offline previews or setup-only runs."""
     return not any(flag in args for flag in (
-        "--no-bot", "--mock", "--standalone", "--playground", "--headless", "--setup-only", "--vision-only",
+        "--no-bot", "--attach-core", "--mock", "--standalone", "--playground", "--headless", "--setup-only", "--vision-only",
     ))
 
 

@@ -50,6 +50,7 @@ async def lookup_mentions(
                                                   persona_names=get_persona_names())
             terms = tuple(term for term in terms if not detect_sensitive_topic(identity.platform, term))
             if not terms:
+                logger.info("Public lookup skipped: no eligible public entity")
                 return None
 
             scope = (identity.key, conversation_key or identity.key)
@@ -81,6 +82,7 @@ async def lookup_mentions(
                         sources.setdefault(row.url, (term, row))
             selected = list(sources.values())[:MAX_RESULTS]
             emit("route", "專有名詞自動查詢", data={"term_count": len(terms), "source_count": len(selected)})
+            logger.info("Public lookup completed: terms=%d, sources=%d", len(terms), len(selected))
             if selected:
                 language = get_reply_language() or ("en" if original_text.isascii() else "")
                 return WebEvidence("、".join(terms), tuple(row for _, row in selected), language,

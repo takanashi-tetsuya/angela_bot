@@ -50,7 +50,7 @@ def test_state_restart_action_receipts_and_real_episodic_memory(tmp_path):
 
 def test_bad_motion_or_settings_cannot_replace_valid_configuration(tmp_path):
     store = AutonomyStore(tmp_path / "db")
-    for invalid in ({"daily_llm_budget":25}, {"enabled":"false"}, {"unrelated":True}):
+    for invalid in ({"daily_llm_budget":241}, {"enabled":"false"}, {"unrelated":True}):
         with pytest.raises(ValueError):
             store.set_settings(OWNER, **invalid)
     assert store.get_settings(OWNER)["enabled"]

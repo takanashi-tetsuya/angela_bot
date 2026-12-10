@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from services.core.chatbot.character_life import CharacterLife
+from services.core.personal_session_state import PersonalSessionState
 from services.core.chatbot.reviewed_test import ReviewedTestFlow
 from services.core.chatbot.prompts import VISION_SYSTEM, VISION_USER
 from services.core.chatbot.chat_service import ConversationCoordinator
@@ -82,6 +83,7 @@ class AdapterRuntime:
     _delivery_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     _role_state_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     _closed: bool = False
+    session_state: PersonalSessionState = field(default_factory=PersonalSessionState, init=False, repr=False)
     _reviewed_tests: ReviewedTestFlow = field(default_factory=ReviewedTestFlow, init=False, repr=False)
     web_term_engine: Any | None = None
     # Short-lived public excerpts are scoped to the participant and conversation.
@@ -93,6 +95,7 @@ class AdapterRuntime:
     psychology_plugin: Any | None = None
     character_life: CharacterLife | None = None
     role_state_path: Path | None = None
+    sandbox_flow: Any | None = None
 
     @property
     def outbox(self) -> DeliveryOutbox:
@@ -127,6 +130,19 @@ class AdapterRuntime:
                 await reviewed.close()
         except Exception as exc:
             results.append(exc)
+        try:
+            sessions = getattr(self.coordinator, "sessions", None)
+            close_sessions = getattr(sessions, "close", None)
+            if close_sessions is not None:
+                close_sessions()
+        except Exception as exc:
+            results.append(exc)
+        try:
+            notes = getattr(self.coordinator, "memory_notes", None)
+            if notes is not None:
+                notes.close()
+        except Exception as exc:
+            results.append(exc)
         psychology = self.psychology_plugin or getattr(self.coordinator, "role_state_store", None)
         if psychology is not None:
             try:
@@ -159,8 +175,19 @@ class AdapterRuntime:
         *,
         conversation_key: str | None = None,
     ) -> str | None:
-        from services.core.chatbot.host_diagnostics import diagnostic_reply
         from services.core.chatbot.environment_status import environment_reply
+
+        from services.mind.task_facade import authorized_dispatch
+        goal_reply = await authorized_dispatch(getattr(self, "character_life", None),
+                                               identity, conversation_key, command_line)
+        if goal_reply is not None:
+            return goal_reply
+
+        sandbox = getattr(self, "sandbox_flow", None)
+        if sandbox is not None:
+            sandbox_reply = await sandbox.reply(identity, command_line, conversation_key)
+            if sandbox_reply is not None:
+                return sandbox_reply
 
         reviewed = getattr(self, "_reviewed_tests", None)
         if reviewed is not None:
@@ -170,14 +197,16 @@ class AdapterRuntime:
         environment = await environment_reply(identity, command_line, conversation_key)
         if environment is not None:
             return environment
-        diagnosis = await diagnostic_reply(identity, command_line, conversation_key)
-        if diagnosis is not None:
-            return diagnosis
         parts = command_line.strip().split()
         if not parts or not parts[0].startswith("/"):
             return None
         command = parts[0][1:].split("@", 1)[0].casefold()
         args = parts[1:]
+        if command == "work":
+            from services.mind.scheduled_work import authorized_command
+            command_args = command_line.strip().split(maxsplit=1)
+            return authorized_command(getattr(self, "character_life", None), identity,
+                                      conversation_key, command_args[1] if len(command_args) > 1 else "")
         if command == "search":
             # The conversation path performs the lookup inside its concurrency and delivery boundaries.
             return None
@@ -211,6 +240,12 @@ class AdapterRuntime:
                 return "確認好了，這段對話的近期內容原本就是空的。長期記憶仍保留。"
             count = f" {removed} 則" if removed is not None else ""
             return f"已清空這段對話的{count}近期訊息。長期記憶仍保留。"
+        if command == "memory_evidence":
+            from services.core.chatbot.memory_receipt import previous_receipt, render_receipt
+            life = getattr(self, "character_life", None)
+            if not life or not life.allows(identity, conversation_key):
+                return "この会話では記憶参照記録を確認できないわ。"
+            return render_receipt(previous_receipt(self.coordinator, identity, conversation_key, life))
         if command == "memory_status":
             return await self.memory_status(identity, conversation_key=conversation_key)
         if command in {"tei", "episodes", "forget_episode"}:
@@ -223,10 +258,13 @@ class AdapterRuntime:
             return apply_model_setting(self.model_settings_store, identity, args)
         return (
             "未知命令。可用命令：/start、/source、/identity、/clear、"
-            "/memory_status、/episodes、/forget_episode、/tei、/search、/model。"
+            "/memory_status、/memory_evidence、/episodes、/forget_episode、/tei、/search、/model。"
         )
 
     def _forget_character_source(self, identity, session, source_id) -> None:
+        notes = getattr(self.coordinator, "memory_notes", None)
+        if notes is not None:
+            notes.forget_source(source_id)
         self.character_life.forget(identity, session, source_id)
         roles = getattr(self.coordinator, "role_state_store", None)
         if roles is not None or self.role_state_path is not None:
@@ -235,7 +273,7 @@ class AdapterRuntime:
                 roles.forget_source(identity, source_id, known_source=known)
             else:
                 forget_inactive_relationship(self.role_state_path, identity, source_id, known_source=known)
-        self.coordinator.sessions.forget_exchange(session, source_id)
+        self.coordinator.sessions.forget_exchange(session, source_id, identity=identity)
         self._mention_cache.pop((identity.key, session), None)
 
     async def describe_images(self, images: list[tuple[bytes, str]]) -> str:
@@ -264,6 +302,72 @@ class AdapterRuntime:
     async def retry_delivery_commits(self) -> None:
         await self._retry_delivery_commits()
 
+    async def _deliver_tool_followup(
+        self,
+        *,
+        identity: PlatformIdentity,
+        conversation_key: str | None,
+        prompt_text: str,
+        send_text: SendText,
+        set_typing: SetTyping | None = None,
+    ) -> None:
+        """Let Angela read a completed /sandbox_approve receipt and reply immediately."""
+        if set_typing is not None:
+            with suppress(Exception):
+                await set_typing(True)
+        try:
+            async with self.semaphore:
+                handle_options: dict[str, Any] = {}
+                life = getattr(self, "character_life", None)
+                if (
+                    life
+                    and life.allows(identity, conversation_key)
+                    and accepts_keyword(self.coordinator.handle, "character_life")
+                ):
+                    handle_options["character_life"] = life
+                reply = await self.coordinator.handle(
+                    identity=identity,
+                    text=prompt_text,
+                    conversation_key=conversation_key,
+                    defer_commit=True,
+                    **handle_options,
+                )
+            text = str(getattr(reply, "text", "") or "").strip()
+            if not text:
+                return
+            await send_text(text)
+            if self.delivery_ledger is None:
+                from uuid import uuid4
+                from packages.protocol.contracts.delivery import exchange_turn_id
+                delivery_id = uuid4().hex
+                self.coordinator.sessions.add_delivered_exchange(
+                    identity,
+                    conversation_key or identity.key,
+                    "[sandbox execution completed]",
+                    text,
+                    user_id=exchange_turn_id(delivery_id, "user"),
+                    reply_id=exchange_turn_id(delivery_id, "assistant"),
+                    source_user_text="[sandbox execution completed]",
+                )
+            else:
+                self.coordinator.sessions.add(
+                    conversation_key or identity.key,
+                    "assistant",
+                    text,
+                )
+        except Exception:
+            logger.exception("发送 %s 沙盒执行后续回复失败", identity.platform)
+        finally:
+            if set_typing is not None:
+                with suppress(Exception):
+                    await set_typing(False)
+
+    def _turn_owner_key(self, identity: PlatformIdentity, session: str) -> str:
+        # The canonical personal owner may have two transport identities.
+        # Only the authenticated private surfaces share ordering.
+        owner = getattr(getattr(self.coordinator, "sessions", None), "personal_owner", None)
+        return owner.memory_scope(identity, session)[0].key if owner and owner.allows(identity, session) else identity.key
+
     def _role_state_lock(self, identity_key: str) -> asyncio.Lock | None:
         if getattr(self.coordinator, "role_state_store", None) is None:
             return None
@@ -284,7 +388,7 @@ class AdapterRuntime:
                     await self.outbox.commit(row)
                     continue
                 payload = json.loads(row["payload"])
-                owner = PlatformIdentity(**payload["identity"]).key
+                owner = self._turn_owner_key(PlatformIdentity(**payload["identity"]), payload["conversation_key"])
                 if identity_key is not None and owner != identity_key:
                     continue
                 if role_lock_held:
@@ -315,8 +419,16 @@ class AdapterRuntime:
             self.delivery_ledger = None
         claims = event_claims or []
         key = conversation_key or identity.key
+        from services.core.foreground_admission import foreground_admission
         async with AsyncExitStack() as locks:
-            role_lock = self._role_state_lock(identity.key)
+            life = getattr(self, "character_life", None)
+            locks.enter_context(foreground_admission(life, identity, key))
+            if not hasattr(self, "session_state"):
+                self.session_state = PersonalSessionState()
+            send_text, settle = locks.enter_context(self.session_state.admission(
+                allowed=bool(life and life.allows(identity, key)), send=send_text))
+            owner_key = self._turn_owner_key(identity, key)
+            role_lock = self._role_state_lock(owner_key)
             if role_lock is not None:
                 await locks.enter_async_context(role_lock)
             scope = getattr(getattr(self.coordinator, "sessions", None), "scope_key", lambda value: value)(key)
@@ -326,7 +438,7 @@ class AdapterRuntime:
             else:
                 # This lock spans planning, generation, sending and commit.
                 # Other users' pending writes must acquire their own locks.
-                await self._retry_delivery_commits(identity_key=identity.key, role_lock_held=True)
+                await self._retry_delivery_commits(identity_key=owner_key, role_lock_held=True)
             if claims and self.delivery_ledger is not None:
                 row = self.delivery_ledger.find(claims)
                 if row is not None:
@@ -334,11 +446,14 @@ class AdapterRuntime:
                     if payload["identity"]["platform"] != identity.platform or payload["identity"]["platform_user_id"] != identity.platform_user_id or payload["conversation_key"] != key:
                         raise ValueError("delivery event identity mismatch")
                     try:
-                        return await self.outbox.deliver(row, send_text)
+                        handled = await self.outbox.deliver(row, send_text)
+                        settle(handled)
+                        return handled
                     except Exception:
                         logger.exception("Persisted delivery failed")
+                        settle(False)
                         return False
-            return await self._process_message(
+            handled = await self._process_message(
                 identity=identity, text=text, send_text=send_text,
                 conversation_key=conversation_key, set_typing=set_typing,
                 images=images, event_claims=claims,
@@ -346,6 +461,8 @@ class AdapterRuntime:
                 **({"on_presentation": on_presentation} if on_presentation else {}),
                 **({"public_group_context": public_group_context} if public_group_context else {}),
             )
+            settle(handled)
+            return handled
 
     async def _look_up_mentions(
         self, identity: PlatformIdentity, original_text: str, *, terms: tuple[str, ...] | None = None,
@@ -372,15 +489,25 @@ class AdapterRuntime:
     ) -> bool:
         clean_text = text.strip()
         source_user_text = clean_text
-        async def local_send(reply_text: str) -> None:
+        async def local_send(reply_text: str, *, working_context_only=False) -> None:
             payload = await self._review_outbound(DeliveryLedger.payload(
                 identity, conversation_key, clean_text, reply_text, commit=False))
+            if working_context_only and payload["reply_text"] == reply_text:
+                payload["working_context_only"] = True
             if self.delivery_ledger is not None:
                 row = self.delivery_ledger.prepare(payload, event_claims or [])
                 if not await self.outbox.deliver(row, send_text):
                     raise RuntimeError("local reply delivery uncertain")
             else:
                 await send_text(payload["reply_text"])
+                if payload.get("working_context_only"):
+                    from uuid import uuid4
+                    from packages.protocol.contracts.delivery import exchange_turn_id
+                    delivery_id = uuid4().hex
+                    self.coordinator.sessions.add_delivered_exchange(
+                        identity, conversation_key or identity.key, clean_text, payload["reply_text"],
+                        user_id=exchange_turn_id(delivery_id, "user"),
+                        reply_id=exchange_turn_id(delivery_id, "assistant"), source_user_text=clean_text)
 
         filtered = await _send_domestic_topic_notice(identity, clean_text, local_send)
         if filtered is not None:
@@ -397,8 +524,17 @@ class AdapterRuntime:
             try:
                 emit("route", "本地指令", data={"reply": command})
                 emit("transport", "傳送指令回覆", status="started", data={"text": command})
-                await local_send(command)
+                await local_send(command, working_context_only=bool(getattr(command, "narrated", False)))
                 emit("transport", "指令回覆已送出", status="completed")
+                follow_up = getattr(command, "follow_up_prompt", None)
+                if follow_up:
+                    await self._deliver_tool_followup(
+                        identity=identity,
+                        conversation_key=conversation_key,
+                        prompt_text=follow_up,
+                        send_text=send_text,
+                        set_typing=set_typing,
+                    )
                 return True
             except Exception:
                 emit("transport", "指令回覆傳送失敗", status="error")
@@ -463,18 +599,35 @@ class AdapterRuntime:
                         return True
                     handle_options["web_evidence"] = lookup
                 elif source_user_text and getattr(self, "web_term_engine", None) is not None:
+                    from services.core.chatbot.public_search_agent import native_supported
+                    from services.core.chatbot.web_terms import _NO_SEARCH
+                    auto_lookup = os.getenv("ANGELA_AUTO_PUBLIC_LOOKUP", "1").strip().casefold() not in {"0", "false", "no", "off"}
+                    life = getattr(self, "character_life", None)
+                    personal = bool(life and life.allows(identity, conversation_key))
+                    engines = [getattr(self.coordinator, "chat_engine", None),
+                               getattr(self.coordinator, "fast_chat_engine", None)]
+                    native_available = (personal and not image_rows and not public_group_context and not voice_turn
+                                        and native_supported(engines[0])
+                                        and (engines[1] is None or native_supported(engines[1])))
+                    native = native_available and auto_lookup and not _NO_SEARCH.search(source_user_text)
+                    if native and accepts_keyword(self.coordinator.handle, "native_public_tool"):
+                        handle_options["native_public_tool"] = True
                     # Route on the original human message only. When an image is
                     # present, keep recall and appraisal for the full multimodal turn.
                     terms = None
                     classifier = getattr(self, "turn_classifier", None)
                     if classifier is not None and not image_rows:
-                        needs = await classifier(source_user_text, self.web_term_engine,
-                                                 persona_names=get_persona_names())
+                        classifier_options = {"persona_names": get_persona_names()}
+                        if native_available and accepts_keyword(classifier, "allow_public_retry"):
+                            classifier_options["allow_public_retry"] = False
+                        needs = await classifier(source_user_text, self.web_term_engine, **classifier_options)
                         handle_options["turn_needs"] = needs
                         terms = needs.terms
+                        logger.info("Public entity routing: terms=%d, routing_failed=%s",
+                                    len(terms), getattr(needs, "routing_failed", False))
                         emit("route", "判斷本輪需要的資料", data={"memory_scope": needs.memory_scope,
                              "social_plan": needs.social_plan, "public_term_count": len(terms)})
-                    if terms is None or terms:
+                    if auto_lookup and not native_available and (terms is None or terms):
                         # Public lookup overlaps recall and appraisal. Never send
                         # surrounding dialogue to a search provider.
                         mentioned_web_lookup = asyncio.create_task(

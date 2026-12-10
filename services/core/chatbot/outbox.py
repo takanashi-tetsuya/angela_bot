@@ -14,6 +14,7 @@ from weakref import WeakValueDictionary
 from services.core.chatbot.character_life import CharacterLife, private_desktop
 from services.core.chatbot.delivery import DeliveryLedger, write_exchange
 from services.core.chatbot.messages import split_reply_paragraphs
+from services.core.chatbot.memory_receipt import PendingMemoryReceipt
 from services.core.chatbot.qq_topic_review import QQ_TOPIC_POLICY_ID
 from services.core.chatbot.reply_notices import is_known_failure_notice
 from services.core.chatbot.sensitive_topic_filter import SENSITIVE_TOPIC_REPLY, qq_party_topic
@@ -102,6 +103,8 @@ class DeliveryOutbox:
         default_factory=dict, init=False, repr=False,
     )
 
+    _memory_receipts: dict[str, PendingMemoryReceipt] = field(default_factory=dict, init=False, repr=False)
+
     _commit_locks: WeakValueDictionary[str, asyncio.Lock] = field(
         default_factory=WeakValueDictionary, init=False, repr=False,
     )
@@ -136,7 +139,34 @@ class DeliveryOutbox:
                                   pending_answer=record is not None)
         if record is not None:
             self._answer_receipts[row["id"]] = record
+        pending = getattr(reply, "pending_memory_receipt", None)
+        if (isinstance(pending, PendingMemoryReceipt) and payload.get("commit")
+                and self.character_life and self.character_life.allows(identity, payload["conversation_key"])):
+            self._memory_receipts[row["id"]] = pending
         return row
+
+    def _context_scope(self, payload):
+        if not (payload.get("commit") or payload.get("working_context_only")):
+            return None
+        scope = getattr(getattr(self.coordinator, "sessions", None), "recovery_scope", None)
+        if scope is None:
+            return None
+        return scope(PlatformIdentity(**payload["identity"]), payload["conversation_key"])
+
+    def restore_recent_context(self) -> None:
+        """Replay only confirmed, opted-in exchanges into the RAM-first store."""
+        sessions = self.coordinator.sessions
+        for row in self.ledger.recent_context_recovery(sessions.max_messages):
+            payload = json.loads(row["payload"])
+            if self._context_scope(payload) != row["context_scope"]:
+                continue
+            try:
+                if payload.get("commit") and self._exchange_was_forgotten(payload, row["id"]):
+                    continue
+                self._restore_exchange(payload, row["id"], row["context_ack_at"])
+                self._session_deliveries.add(row["id"])
+            except (PermissionError, ValueError, RuntimeError, OSError) as exc:
+                logger.warning("Working context recovery skipped (%s)", type(exc).__name__)
 
     async def commit(self, row: Any) -> None:
         # Retry scans from different conversations can find the same row.
@@ -154,13 +184,14 @@ class DeliveryOutbox:
             return erased(identity, session, exchange_turn_id(delivery_id, "user"))
         return False
 
-    def _restore_exchange(self, payload, delivery_id) -> None:
+    def _restore_exchange(self, payload, delivery_id, delivered_at) -> None:
         session = payload["conversation_key"]
         source = exchange_turn_id(delivery_id, "user")
-        self.coordinator.sessions.add(session, "user", payload["user_text"], message_id=source,
-            source_user_text=payload.get("source_user_text", payload.get("memory_user_text")))
-        self.coordinator.sessions.add(session, "assistant", payload["reply_text"], reply_to=source,
-            message_id=exchange_turn_id(delivery_id, "assistant"))
+        self.coordinator.sessions.add_delivered_exchange(
+            PlatformIdentity(**payload["identity"]), session, payload["user_text"], payload["reply_text"],
+            user_id=source, reply_id=exchange_turn_id(delivery_id, "assistant"),
+            source_user_text=payload.get("source_user_text", payload.get("memory_user_text")),
+            delivered_at=delivered_at)
 
     async def _commit_confirmed(self, delivery_id: str) -> None:
         row = self.ledger.get(delivery_id)
@@ -179,11 +210,15 @@ class DeliveryOutbox:
                                or payload["memory_store_identity"] != getattr(self.memory, "storage_identity", None)):
                 raise RuntimeError(f"pending {target_backend} delivery requires its original source ledger")
         erased = payload["commit"] and self._exchange_was_forgotten(payload, delivery_id)
+        if payload.get("working_context_only") and not payload["commit"]:
+            if row["id"] not in self._session_deliveries:
+                self._restore_exchange(payload, row["id"], row["context_ack_at"] or row["updated"])
+                self._session_deliveries.add(row["id"])
         if payload["commit"] and not erased:
             # Delivery is already confirmed. Keep the actual exchange visible
             # even if a later subjective-state, journal or memory write fails.
             if row["id"] not in self._session_deliveries:
-                self._restore_exchange(payload, row["id"])
+                self._restore_exchange(payload, row["id"], row["context_ack_at"] or row["updated"])
                 self._session_deliveries.add(row["id"])
             proposal = payload.get("role_state_proposal")
             if (proposal is not None
@@ -249,8 +284,10 @@ class DeliveryOutbox:
         ledger = self.ledger
         state = row["state"]
         if state == "committed":
+            self._memory_receipts.pop(row["id"], None)
             return True
         if state in {"sending", "delivery_uncertain"}:
+            self._memory_receipts.pop(row["id"], None)
             logger.error("Delivery uncertain; automatic resend blocked: %s", row["id"])
             return False
         if state == "prepared":
@@ -268,15 +305,32 @@ class DeliveryOutbox:
                 await send_final_reply(payload["reply_text"], send_text)
             except BaseException:
                 self._answer_receipts.pop(row["id"], None)
+                self._memory_receipts.pop(row["id"], None)
                 ledger.transition(row["id"], "sending", "delivery_uncertain")
                 raise
             try:
-                ledger.transition(row["id"], "sending", "delivered")
+                scope = self._context_scope(payload)
+                if scope is None:
+                    ledger.transition(row["id"], "sending", "delivered")
+                else:
+                    ledger.transition(row["id"], "sending", "delivered", context_scope=scope)
             except Exception:
                 self._answer_receipts.pop(row["id"], None)
+                self._memory_receipts.pop(row["id"], None)
                 # Acknowledged sends cannot be undone. Recovery treats sending as uncertain.
                 logger.exception("Sends acknowledged but delivery receipt write failed: %s", row["id"])
                 return True
+        pending = self._memory_receipts.pop(row["id"], None)
+        if pending is not None:
+            try:
+                payload = json.loads(ledger.get(row["id"])["payload"])
+                identity = PlatformIdentity(**payload["identity"])
+                if (payload.get("commit") and self.character_life
+                        and self.character_life.allows(identity, payload["conversation_key"])):
+                    pending.acknowledge(self.coordinator, identity, payload["conversation_key"], row["id"])
+            except Exception as exc:
+                # Diagnostic metadata must not change a confirmed delivery's outcome.
+                logger.warning("Memory receipt unavailable (%s)", type(exc).__name__)
         try:
             await self.commit(ledger.get(row["id"]))
         except Exception:

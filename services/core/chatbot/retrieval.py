@@ -51,7 +51,7 @@ async def plan_request(host: ConversationCoordinator, request: IncomingTurn) -> 
         planned_request = PlannedChatRequest(
             route=fallback_route,
             retrieval_question=fallback_retrieval_question(
-                host.sessions.get(session_key), clean_text, fallback_route
+                host.sessions.get_for(identity, session_key), clean_text, fallback_route
             ),
             planner="deadline_fallback",
             error="planning deadline exhausted",
@@ -71,7 +71,7 @@ async def prepare_turn(host: ConversationCoordinator, request: IncomingTurn) -> 
     route, query = planned_request.route, planned_request.retrieval_question
     if active():
         emit("route", "規劃結果", status="completed", data=planned_request.trace())
-    messages = [] if request.web is not None else host.sessions.get(request.session_key)
+    messages = [] if request.web is not None else host.sessions.get_for(request.identity, request.session_key)
     clarification_of = None
     if not request.public_group_context:
         previous = getattr(host.memory_system, "previous_exchange", None)

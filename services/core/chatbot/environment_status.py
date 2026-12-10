@@ -18,7 +18,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
-from services.core.chatbot.host_diagnostics import _authorized, _narrate
+from services.core.chatbot.owner_access import (
+    ToolReply,
+    authorized_private_owner as _authorized,
+    narrate_tool_result as _narrate,
+)
 
 logger = logging.getLogger(__name__)
 _GEOCODE = "https://geocoding-api.open-meteo.com/v1/search"
@@ -173,15 +177,15 @@ def _condition(code):
     code = _number(code, 0, 99)
     if code != int(code):
         raise ValueError("Invalid condition code")
-    if code == 0: return "快晴"
-    if code in (1, 2): return "晴れ時々曇り"
-    if code == 3: return "曇り"
-    if code in (45, 48): return "霧"
-    if code in (51, 53, 55, 56, 57): return "霧雨"
-    if code in (61, 63, 65, 66, 67, 80, 81, 82): return "雨"
-    if code in (71, 73, 75, 77, 85, 86): return "雪"
-    if code in (95, 96, 99): return "雷雨"
-    return f"不明（WMO {int(code)}）"
+    if code == 0: return "Clear"
+    if code in (1, 2): return "Partly cloudy"
+    if code == 3: return "Overcast"
+    if code in (45, 48): return "Fog"
+    if code in (51, 53, 55, 56, 57): return "Drizzle"
+    if code in (61, 63, 65, 66, 67, 80, 81, 82): return "Rain"
+    if code in (71, 73, 75, 77, 85, 86): return "Snow"
+    if code in (95, 96, 99): return "Thunderstorm"
+    return f"Unknown (WMO {int(code)})"
 
 
 def _iso(value, date_only=False):
@@ -194,7 +198,7 @@ def _iso(value, date_only=False):
 async def weather(city, tomorrow=False, *, transport=None):
     city = _city(city)
     async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=8, transport=transport) as client:
-        places = await _get(client, _GEOCODE, {"name": city, "count": 5, "language": "ja", "format": "json"})
+        places = await _get(client, _GEOCODE, {"name": city, "count": 5, "language": "en", "format": "json"})
         label, lat, lon = _place(places)
         data = await _get(client, _FORECAST, {"latitude": lat, "longitude": lon, "timezone": "auto", "forecast_days": 2,
             "temperature_unit": "celsius", "wind_speed_unit": "kmh",
@@ -207,8 +211,8 @@ async def weather(city, tomorrow=False, *, transport=None):
     hi = _number(daily["temperature_2m_max"][idx], -90, 65)
     lo = _number(daily["temperature_2m_min"][idx], -90, 65)
     chance = _number(daily["precipitation_probability_max"][idx], 0, 100)
-    forecast = f"{date} の予報: {_condition(daily['weather_code'][idx])}、最高 {hi}°C、最低 {lo}°C、最大降水確率 {chance}%"
-    lines = [f"地点: {label}（{zone}）"]
+    forecast = f"{date} forecast: {_condition(daily['weather_code'][idx])}; maximum {hi}°C; minimum {lo}°C; peak precipitation probability {chance}%"
+    lines = [f"Location: {label} ({zone})"]
     if not tomorrow:
         current = data["current"]
         time = _iso(current["time"])
@@ -216,9 +220,9 @@ async def weather(city, tomorrow=False, *, transport=None):
         feels = _number(current["apparent_temperature"], -110, 80)
         humidity = _number(current["relative_humidity_2m"], 0, 100)
         wind = _number(current["wind_speed_10m"], 0, 400)
-        lines.append(f"{time} の現在推定: {_condition(current['weather_code'])}、気温 {temperature}°C、体感 {feels}°C、湿度 {humidity}%、風速 {wind}km/h")
+        lines.append(f"{time} current estimate: {_condition(current['weather_code'])}; temperature {temperature}°C; feels like {feels}°C; humidity {humidity}%; wind {wind}km/h")
     lines.append(forecast)
-    lines.append("出典: Open-Meteo（気象モデルによる推定・予報） https://open-meteo.com/")
+    lines.append("Source: Open-Meteo (model estimates and forecasts) https://open-meteo.com/")
     return "\n".join(lines)
 
 
@@ -229,34 +233,36 @@ async def environment_reply(identity, text, session_key):
     private = _private(identity, session_key)
     if _TIME.fullmatch(clean):
         moment, zone = _clock(private)
-        evidence = f"現在時刻: {moment.isoformat(timespec='seconds')}（{zone}）"
+        evidence = f"Current time: {moment.isoformat(timespec='seconds')} ({zone})"
         operation = "local_time"
     else:
         try:
             request = _weather_request(text)
         except ValueError:
-            return "都市名を指定してね。住所やURLは不要よ。" if _WEATHER.search(text) else None
+            return "Specify a public city name, not an address or URL." if _WEATHER.search(text) else None
         if request is None:
             return None
         if not private or os.getenv("ANGELA_WEATHER_ENABLED") != "1":
-            return "この会話では外部の天気情報の取得が許可されていないわ。"
+            return "Weather lookup is not authorized in this conversation."
         city = request.city or os.getenv("ANGELA_WEATHER_LOCATION", "").strip()
         if not city:
-            return "どの都市の天気を知りたい？都市名を教えてね。"
+            return "Specify a city."
         try:
             evidence = await asyncio.wait_for(weather(city, request.tomorrow), timeout=20)
         except LookupError as error:
             if str(error).startswith("City ambiguous: "):
-                return "同じ名前の地点が複数あるわ。国や地域も指定してね。\n" + str(error).removeprefix("City ambiguous: ")
-            return "その都市が見つからなかったわ。国名や地域名も付けてみてね。"
+                return "Multiple locations match. Specify a country or region.\n" + str(error).removeprefix("City ambiguous: ")
+            return "City not found. Specify a country or region."
         except (httpx.HTTPError, asyncio.TimeoutError, ValueError, KeyError, TypeError, IndexError):
             logger.warning("Public weather lookup unavailable")
-            return "今は天気情報を取得できなかったわ。推測で答えないようにするね。"
+            return "Weather lookup failed."
         operation = "public_weather"
     logger.info("Environment lookup completed: tool=%s", operation)
+    if clean.startswith("/"):
+        return evidence
     try:
         reply = await asyncio.wait_for(_narrate(text, operation, evidence), timeout=35)
     except Exception:
         logger.warning("Environment narration unavailable: tool=%s", operation)
         return evidence
-    return reply + "\n\n" + evidence
+    return ToolReply(reply + "\n\n[Measured result]\n" + evidence, narrated=True)

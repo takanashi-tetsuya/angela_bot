@@ -4,13 +4,14 @@ from __future__ import annotations
 import asyncio
 from contextlib import closing, contextmanager
 from dataclasses import replace
-from datetime import datetime, time
+from datetime import datetime, time, timezone
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import re
 from zoneinfo import ZoneInfo
+from threading import Lock
 
 from packages.protocol.contracts.memory import RetrievedMemory, is_personal_viewing_recall
 from packages.protocol.contracts.identity import PlatformIdentity
@@ -19,7 +20,7 @@ from .dialog_continuity import previous_exchange
 
 _JA_PERSONAL_ADDRESS = r"(?:私|僕)(?:の(?:呼び名|名前|ニックネーム)|(?:を|のこと[はを])何と呼)"
 _ADDRESS_QUERY = re.compile(r"稱呼|称呼|怎[麼么](?:叫|喊)|叫我|喊我|名字|\b(?:address|name|nickname|call(?:ed)? me)\b|" + _JA_PERSONAL_ADDRESS, re.I)
-_HISTORICAL = re.compile(r"之[前後后]|以前|過去|过去|當初|当初|原本|最早|最初|當時|当时|曾經|曾经|\b(?:before|previous(?:ly)?|used to|then|original(?:ly)?|at the time)\b", re.I)
+_HISTORICAL = re.compile(r"之[前後后]|以前|過去|过去|當初|当初|原本|最早|最初|當時|当时|曾經|曾经|以前は|昔は|昔の|当時|過去の|かつて|\b(?:before|previous(?:ly)?|used to|then|original(?:ly)?|at the time)\b", re.I)
 _INTEREST_QUERY = re.compile(r"(?:我的?|我有什[麼么])(?:[興兴]趣|[愛爱]好)|我(?:平[時时])?喜[歡欢](?:什[麼么]|哪些)"
                              r"|\bmy (?:hobbies|interests)\b|\bwhat (?:do|did) I (?:like|love)\b", re.I)
 _STATE_QUERY = re.compile(r"截至|截止到|怎[麼么](?:[稱称]呼|叫|喊)我|我的(?:[稱称]呼|名字)"
@@ -37,6 +38,8 @@ class DialogBackend:
         self.storage_identity = ""
         self.command = command
         self.personal_owner = None
+        self._recall_access = {}
+        self._recall_access_lock = Lock()
 
     @classmethod
     def from_env(cls, root, **options):
@@ -71,7 +74,46 @@ class DialogBackend:
             self.storage_identity = store.storage_identity
 
     async def close(self):
+        await asyncio.to_thread(self._flush_recall_access)
         self.storage_identity = ""
+
+    def _flush_recall_access(self):
+        # Normal recall updates RAM only. Persist at orderly Core shutdown.
+        with self._recall_access_lock:
+            snapshot = {scope: dict(times) for scope, times in self._recall_access.items()}
+        # Do not hold this lock while waiting on SQLite: a concurrent read
+        # snapshot may still be finishing its in-memory annotation.
+        for scope, times in snapshot.items():
+            with closing(self._open(self.path, scope)) as store:
+                if store.storage_identity != self.storage_identity:
+                    raise RuntimeError("The active dialog store has been replaced")
+                store.flush_recall_times(times)
+            with self._recall_access_lock:
+                pending = self._recall_access.get(scope, {})
+                for source, when in times.items():
+                    if pending.get(source) == when:
+                        pending.pop(source)
+                if not pending:
+                    self._recall_access.pop(scope, None)
+
+    def _annotate_recall_times(self, store, raw, observed_at):
+        records = [(item["id"], item) for item in raw["events"]]
+        records.extend((item["source_id"], item) for key in ("claims", "history")
+                       for item in raw.get(key, ()) if item.get("source_id"))
+        records.extend((item["reply_id"], item) for item in raw.get("clarifications", ()))
+        if not records:
+            return
+        stored = store.recall_times(source for source, _ in records)
+        now = observed_at.astimezone(timezone.utc).isoformat(timespec="microseconds")
+        with self._recall_access_lock:
+            pending = self._recall_access.setdefault(store.scope, {})
+            previous_times = {source: max(stored.get(source, ""), pending.get(source, ""))
+                              for source, _ in records}
+            for source, item in records:
+                previous = previous_times[source]
+                item["previous_recalled_at"] = previous or None
+                item["recalled_at"] = now
+                pending[source] = max(previous, now)
 
     def _personal_scope(self, identity, session_id):
         return self.personal_owner.memory_scope(identity, session_id) if self.personal_owner else (identity, session_id)
@@ -295,24 +337,44 @@ class DialogBackend:
                         item.update({k: withdrawals[-1][k] for k in ("source_id", "quote", "recorded_at")})
                     if len(json.dumps(raw["claims"] + [item], ensure_ascii=False)) <= 3000:
                         raw["claims"].append(item)
-            if historic and not dated_originals_only:
+            # For an ordinary present-state lookup, a retrieved old revision
+            # must also expose its relevant successor/withdrawal. Do not infer
+            # that an unrelated newer episode supersedes an older fact.
+            if not dated_originals_only:
+                related = store.claims_for_sources(hits)
+                history_keys.update(r["key"] for r in related
+                                    if r["kind"] in {"preference", "retract"} and evidence.supports(r)
+                                    and (not owner_state or r["key"].startswith("interest:")))
+            if (historic or history_keys) and not dated_originals_only:
                 if _ADDRESS_QUERY.search(question):
                     history_keys.add("address")
                 raw["history"] = []
                 for key in sorted(history_keys):
                     rows = sorted((r for r in store.history("preference", key, cutoff) + store.history("retract", key, cutoff)
                                    if r["source_id"] in source_ids and evidence.supports(r)), key=lambda c: (c["recorded_at"], c["seq"]))
+                    # Keep adjacent revision boundaries before truncating the
+                    # display. These are observation times, not assumed real-world dates.
+                    next_revision = {r["seq"]: rows[i + 1]["recorded_at"] if i + 1 < len(rows) else None
+                                     for i, r in enumerate(rows)}
                     if len(rows) > 4:
                         rows = rows[:1] + rows[-3:]
                     effective = store.current("preference", key, cutoff)
                     for claim in rows:
                         item = {k: claim[k] for k in ("kind", "key", "value", "quote", "recorded_at", "source_id")}
+                        item["known_from"] = claim["recorded_at"]
+                        item["next_report_at"] = next_revision[claim["seq"]]
                         item["effective_at_cutoff"] = bool(effective and effective["source_id"] == claim["source_id"]
                                                           and claim["kind"] == "preference"
                                                           and evidence.supports(claim, current=True))
                         if len(json.dumps(raw["history"] + [item], ensure_ascii=False)) <= 3000:
                             raw["history"].append(item)
                 raw["history_as_of"] = cutoff.isoformat() if cutoff else "current"
+            self._annotate_recall_times(store, raw, observed_at)
+            raw["temporal_reference"] = {
+                "as_of": (cutoff or observed_at).isoformat(),
+                "observed_at": observed_at.isoformat(),
+                "timezone": str(self.zone),
+            }
         if not any(raw.get(key) for key in ("events", "claims", "history", "current_address")):
             return RetrievedMemory("", raw)
         caller_name = ""
@@ -324,11 +386,14 @@ class DialogBackend:
                    "Use the user's latest report for their preferences; the character may have her own tastes and judgment. "
                    "When current_address.status is unknown, prior forms of address are no longer supported; if none is specified in this turn, omit the address or ask. "
                    "history lists earlier settings and withdrawals of forms of address or preferences; for the past, use the version effective then. "
-                   "effective_at_cutoff means still valid at history_as_of. "
+                   "effective_at_cutoff means the ledger supports that revision at history_as_of. "
+                   "known_from and next_report_at describe when revisions were reported, not certain real-world validity dates. "
+                   "previous_recalled_at is the prior retrieval instant, not evidence of truth; recalled_at is this retrieval instant. "
+                   "Use temporal_reference.as_of for the requested perspective. Do not treat a newer unrelated event or more frequently recalled fact as a correction. "
                    "clarifications are subsequent direct user elaborations after an open question in this conversation; compare the original text using anchor_id.\n"
                    + ("In calendar_evidence, event_date is supported by the original statement; report_window only means the report was made in that period.\n"
                       if "calendar_window" in raw else "")
-                   + caller_name + json.dumps({key: raw[key] for key in ("events", "clarifications", "claims", "current_address", "history", "history_as_of", "calendar_window")
+                   + caller_name + json.dumps({key: raw[key] for key in ("events", "clarifications", "claims", "current_address", "history", "history_as_of", "calendar_window", "temporal_reference")
                                  if key in raw}, ensure_ascii=False))
         return RetrievedMemory(context, raw, domains=("private",))
 

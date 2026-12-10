@@ -45,7 +45,7 @@ def relationship_dialogue_sources(turn: RecalledTurn) -> tuple[str, ...]:
 
 async def plan_reaction(host: ConversationCoordinator, turn: RecalledTurn) -> RoleGuidance:
     identity, web_evidence, turn_needs = turn.request.identity, turn.request.web, turn.request.needs
-    messages, memory = turn.messages, turn.memory
+    messages, memory = turn.messages[-20:], turn.memory
     social_addendum = ""
     role_state_addendum = ""
     social_plan = None

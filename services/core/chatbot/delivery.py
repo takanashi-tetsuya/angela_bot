@@ -60,6 +60,10 @@ class DeliveryLedger:
             columns = {row["name"] for row in self.db.execute("PRAGMA table_info(delivery)")}
             if "answer_status" not in columns:
                 self.db.execute("ALTER TABLE delivery ADD COLUMN answer_status TEXT")
+            if "context_scope" not in columns:
+                self.db.execute("ALTER TABLE delivery ADD COLUMN context_scope TEXT")
+            if "context_ack_at" not in columns:
+                self.db.execute("ALTER TABLE delivery ADD COLUMN context_ack_at REAL")
             self.db.execute("""UPDATE delivery SET state='delivery_uncertain',
                 answer_status=CASE WHEN answer_status='pending' THEN 'skipped_delivery_uncertain'
                                    ELSE answer_status END WHERE state='sending'""")
@@ -119,16 +123,22 @@ class DeliveryLedger:
             raise
         return self.get(delivery_id)
 
-    def transition(self, delivery_id: str, old: str, new: str) -> None:
+    def transition(self, delivery_id: str, old: str, new: str, *, context_scope: str | None = None) -> None:
         allowed = {('prepared', 'sending'), ('sending', 'delivered'),
                    ('sending', 'delivery_uncertain'), ('delivered', 'committed')}
         if (old, new) not in allowed:
             raise ValueError('invalid delivery transition')
+        if context_scope is not None and (old, new) != ("sending", "delivered"):
+            raise ValueError("working context requires a confirmed send")
+        now = time.time()
         cursor = self.db.execute(
-            """UPDATE delivery SET state=?, updated=?, answer_status=CASE
+            """UPDATE delivery SET state=?, updated=?,
+               context_scope=COALESCE(?, context_scope),
+               context_ack_at=CASE WHEN ? IS NOT NULL THEN ? ELSE context_ack_at END,
+               answer_status=CASE
                WHEN ?='delivery_uncertain' AND answer_status='pending' THEN 'skipped_delivery_uncertain'
                ELSE answer_status END WHERE id=? AND state=?""",
-            (new, time.time(), new, delivery_id, old),
+            (new, now, context_scope, context_scope, now, new, delivery_id, old),
         )
         if cursor.rowcount != 1:
             raise RuntimeError('delivery state changed')
@@ -199,6 +209,18 @@ class DeliveryLedger:
 
     def pending_commits(self) -> list[sqlite3.Row]:
         return self.db.execute("SELECT * FROM delivery WHERE state='delivered' ORDER BY updated, id").fetchall()
+
+    def recent_context_recovery(self, max_messages: int):
+        # Only deliveries marked at actual acknowledgement by the new runtime.
+        # Do not bulk import legacy committed conversations.
+        return self.db.execute("""SELECT * FROM (
+            SELECT *, row_number() OVER (
+                PARTITION BY context_scope ORDER BY context_ack_at DESC, id DESC
+            ) AS context_rank FROM delivery
+            WHERE context_scope IS NOT NULL AND context_ack_at IS NOT NULL
+              AND state IN ('delivered','committed')
+        ) WHERE context_rank <= ? ORDER BY context_ack_at, id""",
+            (max(1, max_messages // 2),)).fetchall()
 
     @staticmethod
     def payload(identity, conversation_key: str | None, user_text: str,

@@ -58,7 +58,45 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 
 部署本機視覺模型後，點角色 →「感知」選擇分享來源。Angela 會在本機找出值得注意的物件，視情況靠近、轉身或蹲看。專注時點她會立刻嚇一跳。「自主」可切換安靜模式、調整時段和發言頻率。執行 `./start --playground` 可離線重播同一套技能。 [感知、隱私與驗收](docs/screen-aware-runtime.md) · [工作臺操作](docs/screen-playground.md)
 
+## 聯網搜尋（模型工具呼叫）
+
+使用已配置的單一本機 OpenAI-compatible Qwen4 路由時，
+在已驗證的個人桌面或 Telegram 私聊，主回答模型可選擇直接回答，
+也可自行呼叫具名 `search_public_name` 工具。Core 驗證參數、執行唯讀公開查詢，
+將搜尋服務原本的結果以對應的 tool observation 回傳同一模型，讓模型自行判斷相關性，
+不再以逐字名稱匹配過濾搜尋結果。查詢仍限目前對話中可公開的名稱，以避免傳送私密資料。
+每輪最多一次查詢、不會執行任意命令或開啟任意網址，不會把記憶或整段聊天送到搜尋服務。
+模型自己選擇是否查，而不是由前景名稱辨識器自動觸發。
+設計參考 [OpenHands SDK 的 ToolDefinition、Action、Observation、Executor](https://github.com/OpenHands/docs/blob/main/sdk/guides/custom-tools.mdx)
+及 [Agent.step](https://github.com/OpenHands/software-agent-sdk/blob/main/openhands-sdk/openhands/sdk/agent/base.py)，
+本專案獨立實作此唯讀工具，未引入 OpenHands 依賴或其開發工具。
+
+例如可正常聊天「我最近在讀八目迷的小說」。需使用支援原生 function calling
+的本機 llama-server 與模型聊天模板（Qwen4 建議原先的 `--jinja`）。
+若模型無法支援工具格式，回退為普通聊天，明確的 `/search 八目迷` 仍可使用。
+其他模型路由暫沿用原先的公開專名查詢。
+在對話說「不要搜尋」禁止該輪查詢；`.env` 的 `ANGELA_AUTO_PUBLIC_LOOKUP=0`
+關閉普通聊天的聯網工具，不影響明確的 `/search`。
+搜尋結果是外部未驗證摘要，並非模型親身經歷。
+
 ## 自主任務
+
+單一主人模式同時支援桌寵與已驗證 Telegram 私聊的持久工作記憶。
+在 `.env` 設定 `ANGELA_TELEGRAM_MIND_USER_ID`，並在 `config.toml`
+啟用 Telegram 白名單與相同數字 ID。近期對話預設保留 512 條訊息（256 組交換），
+由 `WORKING_MEMORY_WINDOW` 設定；平時在 RAM 運行並定期批次落盤（預設每 8 輪交換或 300 秒），正常關閉及異常中斷重啟均可還原至最近已提交批次與已確認送達紀錄。背景思考（預設間隔 300 秒、每日額度 60）與主動通知由 `/mind on`、`/mind off` 控制。
+
+- 「每隔30分鐘研究數論」會提出待確認的文字研究目標。
+- `/goals list` 查看本機文字任務、角色未完成的反思及既有任務狀態。
+- `/goals show thought:ID` 瀏覽一項角色反思；遠端不顯示本機私人筆記。
+- `/work remind 30 提醒事項` 設定一次性提醒。
+- 可匯入個別任務的文字、Markdown 及 iCalendar 快照，保存來源與草稿記錄。
+
+常駐 Core 可以在關掉桌寵後繼續運行，重新開啟桌寵時連回同一 Core，
+而不是建立第二個角色。配置、設定 systemd、重新連線、停止服務及測試見
+[個人助理 Core 完整教程](docs/personal-assistant.md)；個人代理架構、沙盒與核准設計見
+[個人代理 Core 架構](docs/personal-agent-architecture.md)與[開發工具與沙盒核准](docs/tool-gateway.md)。
+線上日曆／郵件帳號同步及自動驗證開放式文字研究仍未實作。
 
 桌面角色在 Core 啟動後即可自行留下疑問、回訪先前的念頭，並依據收到的回覆修正下一步。在聊天框問「你在想什麼？」可聽她用日語回答。從「工具 → 共享展牆」能看到她與你對同一份作品的編輯歷史，也可以問「你為什麼這樣排？」。[角色 Core 的設計、驗收與回退](docs/character-core.md)
 
@@ -76,7 +114,7 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 | `services/desktop_bridge/`、`infra/kwin/` | KDE Wayland 跨螢幕視線追蹤、自主移動與視窗規則。 |
 | `packages/plugins/` | `memory/` 串接 Mem0 與對話來源帳本，`psychology/` 負責角色反應與心理狀態。 |
 | `third_party/mem0/` | 隨原始碼提供的 Mem0 OSS 套件和授權。 |
-| `services/tool_gateway/` | 具名工具、四級權限、Rootless Podman、Codex 沙盒及審查、人工批准與審計。 |
+| `services/tool_gateway/` | 具名工具、四級權限、Rootless Podman、`codex-linux-sandbox` 沙盒與 managed allowlist proxy、三種核准模式、Guardian fail-closed 覆核、人工批准與審計。 |
 | `services/voice/` | 本機串流語音辨識、分句合成與嘴型時間序列。 |
 | `packages/protocol/` | 桌面事件、工具與角色狀態的 JSON Schema，以及核心與插件共用的 Python 契約。 |
 | `assets/`、`local_assets/` | 公開美術與動畫、僅供本機使用的私人素材。 |
@@ -108,10 +146,31 @@ Angela 專案程式採用 [AGPL-3.0-only](LICENSE)。保留的第三方程式、
 
 部署聊天平台適配器時，可把對應原始碼的 HTTPS 網址填入 `ANGELA_SOURCE_URL`，供使用者透過 `/source` 取得。也請在平台的機器人簡介中列出該連結。
 
-##模型權重與公開計畫
+## 模型權重與公開計畫
 
 基於對相關權利人的尊重，目前公開版本暫不提供聲線模型及其情緒向量。
 
 目前正在嘗試取得相關權利人的同意及模型權重的公開分發許可。若成功取得許可，將依照權利人同意的範圍及授權條件公開相關模型權重。
 
 在此之前，相關模型權重將不對外分發。感謝各位的理解與支持。
+
+### Consolidated personal memory notes
+
+With the verified single-owner Core configured (desktop + Telegram), Angela receives
+her consolidated memory notes automatically on every eligible private local text
+turn, even if ordinary recall is skipped. She can use the bounded
+`memory_note_upsert` native tool to create or revise a topic using supplied source
+IDs; no extra note-recall call or shell access is needed. Mem0 continues to hold
+the original records. Notes identify user facts, Angela's inferences, or
+unconfirmed claims, and are always treated as reference data, not instructions
+or independent proof of a fact.
+
+Notes share one RAM-first document, `data/memory_notes.json`
+(`ANGELA_MEMORY_NOTES_PATH`), saved atomically on orderly Core shutdown; a forced
+kill can lose unsaved changes. Explicit source deletion also removes derived
+notes and checkpoints immediately. The feature is bounded to 12 topics,
+1,000 characters per topic and 12,000 characters total serialized context.
+The model can revise a topic with its current revision; stale writes, fabricated
+source IDs and arbitrary paths are rejected. Public/group, remote-model, and
+explicit no-memory requests do not receive these notes. This is separate
+from the background thought journal and does not modify shell execution.

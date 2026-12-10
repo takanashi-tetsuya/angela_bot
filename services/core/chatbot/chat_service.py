@@ -1,42 +1,22 @@
 """Coordinate model generation, memory retrieval and delivery-bound plugin effects."""
 from __future__ import annotations
 
-from functools import partial
 from time import perf_counter
 from typing import Any, Awaitable, Callable
 
-from services.core.chatbot.call_options import accepts_keyword
-from services.core.chatbot.character_life import private_desktop
-from services.core.chatbot.commit import commit_turn
 from services.core.chatbot.conversation import ConversationJournal, ConversationSessionBuffer
 from services.core.chatbot.final_answer_gate import FinalAnswerGate
 from services.core.chatbot.memory_guard import PrivateMemoryResponseGuard
 from services.core.chatbot.prompts import creative_memory_context, route_prompt_addendum
 from services.core.chatbot.reply import ChatReply
 from services.core.chatbot.request_planning import ChatRequestPlanner, fallback_retrieval_question
-from services.core.chatbot.retrieval import prepare_turn
-from services.core.chatbot.review import review_reply
-from services.core.chatbot.role_guidance import plan_reaction, relationship_dialogue_sources
-from services.core.chatbot.trace.live import protect_character_request
 from services.core.chatbot.turn import IncomingTurn
+from services.core.personal_conversation_agent import PersonalConversationAgent
 from services.core.chatbot.web_answer import WebEvidence
 from services.core.chatbot.web_terms import TurnNeeds
-from services.core.chatbot.writer import generate_reply, prepare_writer
 from packages.protocol.contracts.identity import PlatformIdentity
-from packages.protocol.contracts.memory import MemoryPlugin, MemoryRoute, RetrievedMemory, route_memory_query, uses_source_ledger
+from packages.protocol.contracts.memory import MemoryPlugin, MemoryRoute, RetrievedMemory, route_memory_query
 
-
-def _omit_social_guidance(value: Any, guidance: str) -> Any:
-    """Copy audit metadata without persisting disposable mental hypotheses."""
-    if isinstance(value, str):
-        return value.replace(guidance, "[social planning omitted]")
-    if isinstance(value, dict):
-        return {key: _omit_social_guidance(item, guidance) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_omit_social_guidance(item, guidance) for item in value]
-    if isinstance(value, tuple):
-        return tuple(_omit_social_guidance(item, guidance) for item in value)
-    return value
 
 class ConversationCoordinator:
     """One message lifecycle independent of Telegram and storage internals."""
@@ -61,6 +41,8 @@ class ConversationCoordinator:
         | None = None,
         social_reasoner: Any | None = None,
         role_state_store: Any | None = None,
+        sandbox_flow: Any | None = None,
+        memory_notes: Any | None = None,
     ):
         self.chat_engine = chat_engine
         self.fast_chat_engine = fast_chat_engine
@@ -78,6 +60,9 @@ class ConversationCoordinator:
         self.generation_options_factory = generation_options_factory
         self.social_reasoner = social_reasoner
         self.role_state_store = role_state_store
+        self.sandbox_flow = sandbox_flow
+        self.memory_notes = memory_notes
+        self.agent = PersonalConversationAgent()
 
     @staticmethod
     def route(text: str) -> MemoryRoute:
@@ -91,7 +76,7 @@ class ConversationCoordinator:
         *,
         conversation_key: str | None = None,
     ) -> str:
-        session = self.sessions.get(conversation_key or identity.key)
+        session = self.sessions.get_for(identity, conversation_key or identity.key)
         return fallback_retrieval_question(session, text, route)
 
     @staticmethod
@@ -157,6 +142,7 @@ class ConversationCoordinator:
         turn_needs: TurnNeeds | None = None,
         voice_turn: bool = False,
         character_life=None,
+        native_public_tool: bool = False,
     ) -> ChatReply:
         started = perf_counter()
         request = IncomingTurn(
@@ -166,51 +152,9 @@ class ConversationCoordinator:
             allowed_scopes=allowed_scopes, knowledge_bases=knowledge_bases,
             public_group_context=public_group_context, web=web_evidence,
             mentioned_web=mentioned_web_lookup, needs=turn_needs, voice_turn=voice_turn, character_life=character_life,
+            native_public_tool=native_public_tool,
         )
-        turn = await prepare_turn(self, request)
-        role = await plan_reaction(self, turn)
-        writing_started = perf_counter()
-        writer = await prepare_writer(self, turn, role)
-        with protect_character_request(writer.includes_character_notes):
-            draft, metadata = await generate_reply(self, turn, writer, role)
-            turn.timings["chat_generation_seconds"] = round(
-                perf_counter() - writing_started - turn.timings["web_lookup_wait_seconds"], 6)
-            reviewed = await review_reply(self, turn, writer, draft, metadata)
-        if writer.includes_character_notes:
-            for attempt in metadata.get("attempts", ()):
-                for key in ("request", "response", "messages", "system_prompt"):
-                    attempt.pop(key, None)
-        for guidance in (role.current, role.previous):
-            if guidance:
-                metadata = _omit_social_guidance(metadata, guidance)
-        proposal = None
-        if (role.snapshot is not None and hasattr(role.plan, "propose_relationship")
-                and reviewed.completed_writer_reply and not reviewed.guard.get("emergency_fallback")
-                and metadata.get("final_gate_state", "approved") == "approved"):
-            options = {}
-            if (private_desktop(identity, request.session_key)
-                    and uses_source_ledger(self.memory_system)
-                    and accepts_keyword(role.plan.propose_relationship, "dialogue_sources")):
-                options["dialogue_sources"] = relationship_dialogue_sources(turn)
-            proposal = role.plan.propose_relationship(
-                self.role_state_store, role.snapshot, user_text=request.source_text, reply_text=reviewed.text, **options)
-        timings = {
-            **turn.timings,
-            "total_seconds": round(perf_counter() - started, 6),
-            "postprocess_seconds": 0.0,
-            "deadline_remaining_seconds": None,
-        }
-        result = ChatReply(
-            text=reviewed.text, route=turn.plan.route, memory=turn.memory,
-            memory_guard=reviewed.guard, memory_consolidation=reviewed.consolidation,
-            generation_metadata=metadata, role_state_proposal=proposal,
-            delivery_id=turn.delivery_id, memory_recorded_at=turn.recorded_at,
-            dialog_clarification_of=turn.clarification_of, timings=timings,
-        )
-        result._finalizer = partial(commit_turn, self, turn, result, started)
-        if not defer_commit:
-            await result.finalize()
-        return result
+        return await self.agent.run(self, request, defer_commit=defer_commit, started=started)
 
     def clear_recent_context(
         self,
@@ -218,4 +162,5 @@ class ConversationCoordinator:
         *,
         conversation_key: str | None = None,
     ) -> int:
-        return self.sessions.clear(conversation_key or identity.key)
+        session = conversation_key or identity.key
+        return self.sessions.clear(session, identity=identity)

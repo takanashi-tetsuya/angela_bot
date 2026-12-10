@@ -11,7 +11,19 @@ from typing import Literal
 
 from pydantic import Field, create_model
 
-from .model import ActionIntent, FeaturePreference, Identifier, MindNote, MindSnapshot, NoteDraft, NoteText, Record, Reflection, ThoughtDraft
+from .model import (
+    ActionIntent,
+    FeaturePreference,
+    Identifier,
+    MindNote,
+    MindSnapshot,
+    NoteDraft,
+    NoteText,
+    Record,
+    Reflection,
+    SandboxCommandDraft,
+    ThoughtDraft,
+)
 from .relevance import terms as _terms
 
 
@@ -19,6 +31,7 @@ class _Reflection(Reflection):
     utterance: NoteText | None = Field(description="Exact words you wish to say to the person now, or null if you prefer silence.")
     links: list[Identifier] = Field(min_length=1, max_length=6)
     experiment: ActionIntent | None = None
+    sandbox_command: SandboxCommandDraft | None = None
     board_receipt: Identifier | None = None
 
 
@@ -26,6 +39,7 @@ class _LocalResponse(Record):
     """An external experiment can only be proposed inside the note that originated it."""
     note: _Reflection | None
     revisit_after: int = Field(ge=30, le=604800)
+    revisit_action: Literal["close", "keep"] = "close"
 
 
 def _decision_schema(data):
@@ -37,8 +51,12 @@ def _decision_schema(data):
               "board_receipt": (Literal[*receipts] | None if receipts else type(None), None)}
     if "board" not in data:
         fields["experiment"] = (type(None), None)
+    if "sandbox_workspace" not in data:
+        fields["sandbox_command"] = (type(None), None)
     note = create_model("CharacterReflection", __base__=_Reflection, **fields)
-    return create_model("CharacterDecision", __base__=_LocalResponse, note=(note | None, ...))
+    eligible = data.get("revisit") in data.get("open_followups", []) and data.get("revisit") is not None
+    return create_model("CharacterDecision", __base__=_LocalResponse, note=(note | None, ...),
+                        revisit_action=(Literal["close", "keep"] if eligible else Literal["close"], "close"))
 
 
 class _FeatureChoice(Record):
@@ -109,6 +127,10 @@ INSTRUCTIONS = (
     "activity is an optional body movement, not proof it happened. "
     "recent_inputs is oldest first. If new reports overturn a premise, consider what changed and what remains uncertain. "
     "When a new report interests you, focus on its concrete event or question. "
+    "Open followups are earlier questions and commitments, not completed tasks or permission to act. "
+    "When revisit points to an open question or commitment, use revisit_action keep if it still warrants another review, "
+    "or close if it is no longer useful, answered or withdrawn. Keep with null note if nothing new happened. "
+    "Closing a review does not prove a task was completed. Do not claim work without an execution receipt. "
     "Use null experiment when not proposing an experiment. Results arrive later. revisit_after is seconds until reconsideration (600 seconds is ten minutes). "
     "Write note.text and any user-facing utterance in natural Japanese, regardless of input language. Return JSON only."
 )
@@ -117,6 +139,14 @@ BOARD_INSTRUCTIONS = (
     "To propose a new arrangement for the shared exhibit, include board.source in links and use note.experiment with board.reorder, "
     "the current version, and order containing all cards. The initial arrangement has no editor. "
     "To report a past edit you actually made, include the angela_edit_receipt ID in board_receipt and links."
+)
+
+SANDBOX_INSTRUCTIONS = (
+    " You also have an isolated workspace sandbox (sandbox_workspace) enforced by the Tool Gateway "
+    "(privilege elevation, system configuration, and file deletion are permanently denied). "
+    "When you genuinely want to inspect, verify, test, or organize files inside the workspace on your own initiative, "
+    "you may populate note.sandbox_command with argv, a short Japanese reason, and timeout_seconds; otherwise set sandbox_command to null. "
+    "Results arrive asynchronously as a sandbox execution_receipt in a later wake—never claim a command succeeded before seeing its receipt."
 )
 
 
@@ -139,7 +169,7 @@ def _overlap(a, b):
 
 
 def _distinct_cue(event):
-    return (event.kind in {"dialogue.delivered", "screen.corroborated", "board.conflict"}
+    return (event.kind in {"dialogue.delivered", "screen.corroborated", "board.conflict", "sandbox.result"}
             or event.producer == "desktop.presence"
             or (event.kind == "board.edited" and event.source_id.startswith("user:")))
 
@@ -149,7 +179,7 @@ def candidate_sources(snapshot: MindSnapshot, now: float):
     pending = set(snapshot.pending_events)
     fresh = [e for e in snapshot.events if e.id in pending]
     # A routine body receipt in the same batch must not displace a user's correction.
-    importance = {"dialogue.delivered": 4, "board.edited": 3, "board.conflict": 3,
+    importance = {"dialogue.delivered": 4, "sandbox.result": 4, "board.edited": 3, "board.conflict": 3,
                   "screen.corroborated": 2, "identity.profile": 1}
     latest = max(fresh, key=lambda e: (_distinct_cue(e), importance.get(e.kind, 0), e.seq), default=None)
     focus = next((n for n in snapshot.notes if n.id == snapshot.focus), None)
@@ -168,6 +198,8 @@ def candidate_sources(snapshot: MindSnapshot, now: float):
 
     take(anchor)
     take(due)
+    for ref in snapshot.open_followups:
+        take(candidates.get(ref))
     # Read the latest exchanges together so a correction and its immediate predecessor can
     # change this decision. Give older queued input guaranteed space on every wake.
     cues = [e for e in fresh if _distinct_cue(e)]
@@ -229,6 +261,8 @@ _ORIGINS = {
     ("legacy.autonomy", "history.renderer_completed"): ("renderer", "execution_receipt"),
     ("legacy.autonomy", "history.intention"): ("planner", "prior_intention"),
     ("mind.effect", "board.conflict"): ("artwork", "execution_receipt"),
+    ("sandbox.gateway", "sandbox.result"): ("sandbox", "execution_receipt"),
+    ("sandbox.gateway", "sandbox.approval_requested"): ("sandbox", "approval_pending"),
 }
 
 
@@ -288,6 +322,7 @@ def build_context(snapshot: MindSnapshot, now: float, presentation: dict, *, fea
     request = {"sources": sources, "previous_focus": aliases.get(snapshot.focus),
                "recent_inputs": [aliases[e.id] for e in used.events if e.id in snapshot.pending_events],
                "revisit": aliases.get(snapshot.revisit),
+               "open_followups": [aliases[ref] for ref in snapshot.open_followups if ref in aliases],
                "character_state": {k: presentation[k] for k in ("emotion", "intensity", "revision")
                                    if k in presentation},
                "board": {"version": snapshot.board.version, "source": aliases.get(snapshot.board.event_id),
@@ -301,6 +336,10 @@ def build_context(snapshot: MindSnapshot, now: float, presentation: dict, *, fea
 
 def read_proposal(raw, context, recent_notes=(), recent_spoken=()):
     proposal = ThoughtDraft.model_validate(raw)
+    if proposal.revisit_action == "keep":
+        due = next((n for n in context.snapshot.notes if n.id == context.snapshot.revisit), None)
+        if due is None or due.kind not in {"question", "commitment"}:
+            raise ValueError("No due open question or commitment to retain")
     if not proposal.note:
         return proposal
     note = proposal.note
@@ -346,7 +385,7 @@ def read_proposal(raw, context, recent_notes=(), recent_spoken=()):
     if not note.utterance and not context.request.get("feature_question") and any(
             old.feature_preference == note.feature_preference and
             SequenceMatcher(None, text, normalized(old.text), autojunk=False).ratio() >= .87 for old in recent_notes):
-        return ThoughtDraft(revisit_after=max(900., proposal.revisit_after))
+        return ThoughtDraft(revisit_after=max(900., proposal.revisit_after), revisit_action=proposal.revisit_action)
     return proposal.model_copy(update={"note": note.model_copy(update={
         "links": [context.refs[alias] for alias in note.links]}),
         "board_receipt": receipt.id if receipt else None})
@@ -402,7 +441,11 @@ class LocalThoughtModel:
             data["sources"] = [dict(row, links=[ref for ref in row.get("links", []) if ref not in omitted])
                                for row in sources if row["id"] not in omitted]
             data["recent_inputs"] = [ref for ref in data["recent_inputs"] if ref not in omitted]
-        instructions = INSTRUCTIONS + (BOARD_INSTRUCTIONS if "board" in data else "")
+        instructions = (
+            INSTRUCTIONS
+            + (BOARD_INSTRUCTIONS if "board" in data else "")
+            + (SANDBOX_INSTRUCTIONS if "sandbox_workspace" in data else "")
+        )
         # Put newly delivered words last so an older reflection or capability list cannot
         # bury the user's latest contribution. Keep each piece of evidence in the prompt once.
         recent = {ref: i for i, ref in enumerate(data["recent_inputs"])}
@@ -414,15 +457,24 @@ class LocalThoughtModel:
         result = schema.model_validate(await model.complete_local_text(messages, schema, 512))
         note = result.note
         if note is None:
-            return ThoughtDraft(revisit_after=result.revisit_after)
-        if not set(note.links) <= {row["id"] for row in data["sources"]} or (note.experiment and "board" not in data):
+            return ThoughtDraft(revisit_after=result.revisit_after, revisit_action=result.revisit_action)
+        if (
+            not set(note.links) <= {row["id"] for row in data["sources"]}
+            or (note.experiment and "board" not in data)
+            or (note.sandbox_command and "sandbox_workspace" not in data)
+        ):
             raise ValueError("Decision refers to evidence outside this prompt")
         from services.core.chatbot.reply_language import looks_like_japanese
         if not looks_like_japanese(note.text):
             raise ValueError("Expected a Japanese character note")
-        return ThoughtDraft(note=NoteDraft.model_validate(note.model_dump(exclude={"experiment", "board_receipt"})),
-                            intent=note.experiment, board_receipt=note.board_receipt,
-                            revisit_after=result.revisit_after)
+        return ThoughtDraft(
+            note=NoteDraft.model_validate(note.model_dump(exclude={"experiment", "sandbox_command", "board_receipt"})),
+            intent=note.experiment,
+            sandbox_command=note.sandbox_command,
+            board_receipt=note.board_receipt,
+            revisit_after=result.revisit_after,
+            revisit_action=result.revisit_action,
+        )
 
 
 

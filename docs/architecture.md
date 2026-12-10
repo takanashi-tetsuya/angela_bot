@@ -32,7 +32,7 @@ Godot 使用原生 WebSocket。每個文字訊息是一個 UTF-8 JSON 物件，�
 
 自主代理獨立於 Core 和 Godot。常駐排程器從 SQLite 派發具有執行 ID 的任務給 Research、Coding 及 Monitoring Worker。桌面 Core 收到私人控制通道的狀態後，透過 WebSocket 發出 `agent.idle`、`agent.planning`、`agent.researching`、`agent.working`、`agent.awaiting_approval`、`agent.task_completed` 和 `agent.task_failed`。Godot 用 `agent.approval` 回傳針對單次操作的人工決定，並以 `agent.ack` 確認通知送達。[自主代理](autonomous-agent.md) · [事件格式](../packages/protocol/agent.schema.json)
 
-Gateway 在已驗證桌面連線的子程序中執行，詳見[開發工作區、L0–L3 權限、Codex 與 Rootless Podman](tool-gateway.md)。
+Gateway 在已驗證桌面連線的子程序中執行，並提供 `SandboxGateway`（root 擁有且雜湊釘選的 `codex-linux-sandbox` + loopback managed allowlist proxy + 三種核准模式與 Guardian fail-closed 覆核）與 `PersonalDialogueTurn` 的 `GatewaySandboxBridge` 整合，詳見[開發工作區、L0–L3 權限、Codex 沙盒與核准](tool-gateway.md)及[個人代理 Core 架構](personal-agent-architecture.md)。本機各介面就緒狀態可由 `services/core/surface_audit.py` 盤點。
 
 ## 語音
 

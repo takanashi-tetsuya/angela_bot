@@ -91,6 +91,47 @@ class Workspace:
         except FileNotFoundError:
             return "new"
 
+    def _snapshot_at(self, directory: int, data: bytes, digest: str) -> None:
+        """Preserve a private, immutable-by-gateway copy before replacing a file."""
+        if sha256(data).hexdigest() != digest:
+            raise WorkspaceConflict("File changed before the recovery snapshot")
+        try:
+            os.mkdir(".angela-recovery", mode=0o700, dir_fd=directory)
+        except FileExistsError:
+            pass
+        recovery = os.open(".angela-recovery", _DIRECTORY, dir_fd=directory)
+        try:
+            info = os.fstat(recovery)
+            if (info.st_uid != os.getuid() or info.st_mode & 0o077
+                    or info.st_dev != os.fstat(directory).st_dev):
+                raise PermissionError("Recovery directory must be private")
+            try:
+                existing = self._read_at(recovery, digest)
+            except FileNotFoundError:
+                existing = None
+            if existing is not None:
+                if existing != data:
+                    raise WorkspaceConflict("Existing recovery snapshot does not match its digest")
+                return
+            tmp = ".angela-" + secrets.token_hex(16)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=recovery)
+            try:
+                with os.fdopen(fd, "wb") as file:
+                    file.write(data)
+                    file.flush()
+                    os.fsync(file.fileno())
+                os.link(tmp, digest, src_dir_fd=recovery, dst_dir_fd=recovery, follow_symlinks=False)
+                os.unlink(tmp, dir_fd=recovery)
+                os.fsync(recovery)
+                os.fsync(directory)
+            finally:
+                try:
+                    os.unlink(tmp, dir_fd=recovery)
+                except FileNotFoundError:
+                    pass
+        finally:
+            os.close(recovery)
+
     def write(self, path: str, content: str, revision: str) -> None:
         import fcntl
         with self._parent(path) as (directory, name):
@@ -98,6 +139,9 @@ class Workspace:
             fcntl.flock(directory, fcntl.LOCK_EX)
             if self._revision_at(directory, name) != revision:
                 raise WorkspaceConflict("File changed since the approval preview; request a new review")
+            if revision != "new":
+                previous = self._read_at(directory, name)
+                self._snapshot_at(directory, previous, revision)
             tmp = ".angela-" + secrets.token_hex(16)
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
             try:

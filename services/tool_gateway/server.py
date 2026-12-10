@@ -10,22 +10,38 @@ from uuid import uuid4
 from packages.protocol.contracts.paths import application_home
 
 from .approval_manager import ApprovalManager, ApprovalRequest
+from .approval_policy import ApprovalMode, OperatorApprovalSettings
 from .audit_log import AuditLog
 from .command_executor import execute
-from .policy_engine import INTERACTIVE_DIAGNOSTICS, MANUAL_ONLY, load_policy
+from .policy_engine import MANUAL_ONLY, load_policy
 from .workspace import Workspace, WorkspaceConflict
 
 MAX_FRAME = 64 * 1024
 
 
 class GatewaySession:
-    def __init__(self, *, policy_path=None, audit_path=None, workspace=None, clock=monotonic, reviewer=None):
+    def __init__(self, *, policy_path=None, audit_path=None, workspace=None, clock=monotonic, reviewer=None,
+                 approval_settings: OperatorApprovalSettings | None = None):
         self._policy_path = policy_path
         self._approvals = ApprovalManager(clock)
         self._audit = AuditLog(audit_path or application_home() / "logs/tool_gateway.jsonl")
         self._workspace = Workspace(workspace or application_home() / "tool_workspace")
         self._reviewer = reviewer
+        self._approval_settings = approval_settings or OperatorApprovalSettings()
         self._closed = False
+
+    @property
+    def approval_mode(self) -> ApprovalMode:
+        return self._approval_settings.mode
+
+    def set_approval_mode(self, mode: ApprovalMode | str) -> ApprovalMode:
+        previous, current = self._approval_settings.set_mode(mode)
+        self._audit.record_sandbox(
+            "approval_mode_changed",
+            previous_mode=previous.value,
+            approval_mode=current.value,
+        )
+        return current
 
     def request(self, name: str, arguments: dict | None = None) -> dict:
         if self._closed:
@@ -35,9 +51,6 @@ class GatewaySession:
             self._audit.manual_denial(request_id, name)
             return {"type": "tool.result", "payload": {"request_id": request_id, "name": name, "level": "L3",
                     "status": "denied", "output": "Manual workflow required for this operation", "exit_code": None}}
-        if isinstance(name, str) and name in INTERACTIVE_DIAGNOSTICS and os.getenv("ANGELA_HOST_DIAGNOSTICS") != "1":
-            self._audit.record("request_rejected")
-            raise ValueError("Interactive host diagnostics are disabled")
         policy = load_policy(self._policy_path)
         try:
             command = policy.command(name, arguments)

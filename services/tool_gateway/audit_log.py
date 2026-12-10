@@ -21,6 +21,9 @@ class AuditLog:
                 event.update(task_id=request.task_id, execution_id=request.execution_id)
             event.update(request_id=request.request_id, name=command.name, level=command.level,
                          argv=command.audit_argv, sandbox=command.sandbox)
+            if command.name == "write_file":
+                event["before_revision"] = command.revision
+                event["after_revision"] = sha256(command.argv[2].encode()).hexdigest()
             if action in {"ok", "error", "denied"}:
                 event["exit_code"] = exit_code
                 if command.name in {"read_file", "reviewed_run_test"} and output:
@@ -33,6 +36,10 @@ class AuditLog:
         self._append({"time": datetime.now(timezone.utc).isoformat(), "action": "denied",
                       "request_id": request_id, "name": name, "level": "L3", "argv": [name],
                       "exit_code": None, "output": "Manual workflow required"})
+
+    def record_sandbox(self, action: str, **fields) -> None:
+        event = {"time": datetime.now(timezone.utc).isoformat(), "action": action, **fields}
+        self._append(event)
 
     def _append(self, event):
         payload = (json.dumps(event, separators=(",", ":")) + "\n").encode("utf-8")
