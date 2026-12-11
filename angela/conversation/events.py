@@ -24,6 +24,8 @@ INTERRUPTED = ("Not run again: this action had already started when Angela resta
 # Every tool call in a transcript gets exactly one result; these stand in for calls that never ran.
 NOT_RUN_BUDGET = "Not run: the tool budget for this turn was used up."
 NOT_RUN_STOPPED = "Not run: the turn was stopped before this call ran."
+# Message key holding the id of the event with a tool result's full text. Keys starting with "_" stay local.
+RESULT_ID = "_result_id"
 NOT_RUN_MISSING = "Not run: no result was recorded for this call."
 
 
@@ -90,8 +92,6 @@ class Replay:
     open_calls: dict[str, tuple[str, dict[str, Any], bool]] = field(default_factory=dict)
     steps: int = 0
     final: dict[str, Any] | None = None
-    # call id -> id of the event that holds its full result
-    result_ids: dict[str, int] = field(default_factory=dict)
 
 
 def _turn(row) -> Turn:
@@ -156,11 +156,12 @@ class EventStore:
         return closed + [name for name, _, started in replay.open_calls.values() if started]
 
     # ---- events -----------------------------------------------------------
-    def add(self, turn_id: str, kind: str, payload: Any, *, call_id: str = "", name: str = "") -> None:
+    def add(self, turn_id: str, kind: str, payload: Any, *, call_id: str = "", name: str = "") -> int:
         now = clock.iso(clock.utcnow())
-        self.db.execute("INSERT INTO events (turn_id, type, call_id, name, payload, at) VALUES (?, ?, ?, ?, ?, ?)",
+        cursor = self.db.execute("INSERT INTO events (turn_id, type, call_id, name, payload, at) VALUES (?, ?, ?, ?, ?, ?)",
                         (turn_id, kind, call_id, name, json.dumps(payload, ensure_ascii=False), now))
         self.db.execute("UPDATE turns SET updated_at = ? WHERE id = ?", (now, turn_id))
+        return int(cursor.lastrowid)
 
     def replay(self, turn_id: str) -> Replay:
         state = Replay()
@@ -176,9 +177,11 @@ class EventStore:
                 name, arguments, _ = state.open_calls[row["call_id"]]
                 state.open_calls[row["call_id"]] = (name, arguments, True)
             elif row["type"] == "tool_result":
-                state.messages.append({"role": "tool", "tool_call_id": row["call_id"], "content": payload})
+                # The event's own id travels with the message ("_" keys are never sent), because call ids
+                # repeat across steps and turns on some servers and cannot find the right result.
+                state.messages.append({"role": "tool", "tool_call_id": row["call_id"], "content": payload,
+                                       RESULT_ID: int(row["id"])})
                 state.open_calls.pop(row["call_id"], None)
-                state.result_ids[row["call_id"]] = int(row["id"])
             elif row["type"] == "final":
                 state.final = payload
         return state
@@ -201,18 +204,13 @@ class EventStore:
             elif message["tool_call_id"] not in dropped:
                 content = str(message["content"])
                 if len(content) > TRACE_RESULT_CHARS:
-                    hint = read_hint(replay.result_ids.get(message["tool_call_id"]))
+                    hint = read_hint(message.get(RESULT_ID))
                     content = (content[:TRACE_RESULT_CHARS]
                                + f"\n[... {len(content) - TRACE_RESULT_CHARS} more characters{hint}]")
                 messages.append({**message, "content": content})
         return pair_tool_calls(messages)
 
     # ---- looking up old results ----------------------------------------------------
-    def result_id(self, call_id: str) -> int | None:
-        row = self.db.one("SELECT id FROM events WHERE type = 'tool_result' AND call_id = ? ORDER BY id DESC LIMIT 1",
-                          (call_id,))
-        return int(row["id"]) if row else None
-
     def result(self, event_id: int) -> tuple[str, str, str] | None:
         """(tool name, time, full text) of one recorded tool result."""
         row = self.db.one("SELECT name, at, payload FROM events WHERE id = ? AND type = 'tool_result'", (event_id,))
@@ -259,8 +257,8 @@ class Journal:
     def tool_started(self, call_id: str, name: str) -> None:
         self.store.add(self.turn_id, "tool_start", None, call_id=call_id, name=name)
 
-    def tool_finished(self, call_id: str, name: str, content: str) -> None:
-        self.store.add(self.turn_id, "tool_result", content, call_id=call_id, name=name)
+    def tool_finished(self, call_id: str, name: str, content: str) -> int:
+        return self.store.add(self.turn_id, "tool_result", content, call_id=call_id, name=name)
 
     def final(self, arguments: dict[str, Any]) -> None:
         self.store.add(self.turn_id, "final", arguments)

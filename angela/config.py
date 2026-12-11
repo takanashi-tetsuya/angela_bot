@@ -61,10 +61,21 @@ class RouteConfig(_Model):
     # Optional exact token counting, e.g. llama-server's http://127.0.0.1:8080/tokenize.
     # Without it Angela estimates with a margin and calibrates from the usage the server reports.
     tokenize_url: str = ""
-    # Room kept free in the window for the model's answer; also sent as max_tokens when a request names none.
+    # The answer's limit: kept free in the window and sent with every request, so the two always agree.
     max_output_tokens: int = Field(default=4096, ge=256, le=200_000)
+    # The request field that carries that limit. OpenAI's reasoning models only take max_completion_tokens.
+    output_tokens_param: Literal["max_tokens", "max_completion_tokens"] = "max_tokens"
     # Extra request fields passed through unchanged (reasoning_effort, chat_template_kwargs, ...).
     params: dict[str, object] = Field(default_factory=dict)
+
+    @field_validator("params")
+    @classmethod
+    def _no_token_limit(cls, value: dict[str, object]) -> dict[str, object]:
+        clash = sorted({"max_tokens", "max_completion_tokens"} & value.keys())
+        if clash:
+            raise ValueError(f"set the answer limit with max_output_tokens, not params.{clash[0]}, so the context "
+                             "check and the request use the same number")
+        return value
 
     @property
     def api_key(self) -> str:

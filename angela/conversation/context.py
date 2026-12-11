@@ -19,7 +19,7 @@ from angela.infra.db import Database
 from angela.llm import LLM, ContextTooLarge, LLMError
 from angela.llm.tokens import estimate_messages, estimate_text
 
-from .events import EventStore, pair_tool_calls, read_hint
+from .events import RESULT_ID, EventStore, pair_tool_calls, read_hint
 from .history import History, Row
 
 log = logging.getLogger(__name__)
@@ -147,7 +147,7 @@ class ContextManager:
         content = str(message.get("content") or "")
         if len(content) <= RESULT_HEAD + RESULT_TAIL + 200:
             return message
-        hint = read_hint(self.events.result_id(str(message.get("tool_call_id"))))
+        hint = read_hint(message.get(RESULT_ID))
         cut = len(content) - RESULT_HEAD - RESULT_TAIL
         return {**message, "content": (f"{content[:RESULT_HEAD]}\n[... {cut} characters cut to fit the context "
                                        f"window{hint}]\n{content[-RESULT_TAIL:]}")}

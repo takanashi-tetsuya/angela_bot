@@ -98,7 +98,10 @@ class LLM:
         return min(route.context_window for route in self.config.chain(task) or self.config.chain("chat"))
 
     def reply_reserve(self, task: Task = "chat", max_tokens: int | None = None) -> int:
-        """Tokens kept free for the answer. Never more than a quarter of the window."""
+        """The answer's limit: kept free in the window and sent as the request's output limit.
+
+        A requested max_tokens is honoured up to a quarter of the window, so the prompt keeps the rest.
+        """
         route = (self.config.chain(task) or self.config.chain("chat"))[0]
         return min(max_tokens or route.max_output_tokens, self.context_window(task) // 4)
 
@@ -143,18 +146,18 @@ class LLM:
         temperature: float | None = None,
     ) -> Completion:
         # The last check before anything is sent: a request over the window is never sent.
-        budget = self.input_budget(task, max_tokens)
+        # One output limit for both: the room the check keeps is exactly what the request asks for.
+        cap = self.reply_reserve(task, max_tokens)
+        budget = self.context_window(task) - cap
         size = await self.count_tokens(task, messages, tools)
         if size > budget:
             raise ContextTooLarge(f"the {task} request needs about {size} tokens but only {budget} fit "
-                                  f"(window {self.context_window(task)} minus {self.reply_reserve(task, max_tokens)} "
-                                  "for the answer)")
+                                  f"(window {self.context_window(task)} minus {cap} for the answer)")
         errors: list[str] = []
         for route in self.config.chain(task):
             try:
                 async with self.slot.request():
-                    completion = await self._call(route, messages, tools, json_schema,
-                                                  max_tokens or self.reply_reserve(task), temperature)
+                    completion = await self._call(route, messages, tools, json_schema, cap, temperature)
                 self._calibrate(route.model, messages, tools, completion.prompt_tokens)
                 return completion
             except (httpx.HTTPError, LLMError, ValueError) as exc:
@@ -187,8 +190,7 @@ class LLM:
                 "type": "json_schema",
                 "json_schema": {"name": "result", "schema": json_schema, "strict": False},
             }
-        if max_tokens is not None:
-            body.setdefault("max_tokens", max_tokens)
+        body[route.output_tokens_param] = max_tokens
         if temperature is not None:
             body.setdefault("temperature", temperature)
         headers = {"Authorization": f"Bearer {route.api_key}"} if route.api_key else {}

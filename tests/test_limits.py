@@ -1,7 +1,8 @@
-"""Regression tests for the second outside review: hard context limit, cancelled tasks, paired tool calls
+"""Regression tests for the outside reviews: hard context limit and output cap, cancelled tasks, paired tool calls
 and finding old tool results."""
 import asyncio
 import dataclasses
+import json
 from datetime import timedelta
 
 import httpx
@@ -246,3 +247,72 @@ async def test_long_messages_can_be_read_in_full(tmp_path, memory):
     tail = await app.assistant.s.tools.call("read_full", {"source": "message", "id": message_id, "offset": 4000},
                                             context)
     assert "終わり" in tail.content
+
+
+# ---- third review ---------------------------------------------------------------
+def capturing_llm(window=4096, **route):
+    bodies = []
+
+    def handler(request):
+        bodies.append(json.loads(request.read()))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    models = ModelsConfig(routes={"a": {"base_url": "http://a.invalid/v1", "model": "m", "context_window": window,
+                                        **route}}, tasks={"chat": ["a"]})
+    return LLM(models, httpx.AsyncClient(transport=httpx.MockTransport(handler))), bodies
+
+
+@pytest.mark.parametrize("asked", [None, 512, 4096])
+async def test_the_checked_output_cap_is_the_one_sent(asked):
+    llm, bodies = capturing_llm()
+    await llm.complete("chat", [{"role": "user", "content": "hello"}], max_tokens=asked)
+    assert bodies[0]["max_tokens"] == llm.reply_reserve("chat", asked)
+    assert bodies[0]["max_tokens"] + llm.input_budget("chat", asked) == 4096
+
+
+async def test_a_prompt_that_fits_only_without_the_cap_is_refused():
+    llm, bodies = capturing_llm()
+    prompt = [{"role": "user", "content": "word " * 2600}]  # fits 4096 - 512, not 4096 - 1024
+    assert await llm.count_tokens("chat", prompt) > llm.input_budget("chat")
+    with pytest.raises(ContextTooLarge):
+        await llm.complete("chat", prompt, max_tokens=4096)
+    assert bodies == []
+
+
+def test_token_limits_in_route_params_are_rejected():
+    with pytest.raises(ValueError, match="max_output_tokens"):
+        ModelsConfig(routes={"a": {"base_url": "http://a.invalid/v1", "model": "m",
+                                   "params": {"max_tokens": 9000}}}, tasks={"chat": ["a"]})
+
+
+async def test_openai_reasoning_routes_send_max_completion_tokens():
+    llm, bodies = capturing_llm(window=400000, output_tokens_param="max_completion_tokens")
+    await llm.complete("chat", [{"role": "user", "content": "hello"}])
+    assert bodies[0]["max_completion_tokens"] == 4096 and "max_tokens" not in bodies[0]
+
+
+async def test_shortened_results_link_to_their_own_event_even_when_call_ids_repeat(tmp_path, memory):
+    """Servers like llama.cpp reuse call ids (call_0 on every step); each result must point at its own event."""
+    pages = iter(["OLD-PAGE " + "a" * 9000, "NEW-PAGE " + "b" * 9000])
+
+    async def fetch(args, context):
+        return ToolResult(next(pages))
+
+    llm = Sized(call("read_web_page", url="https://old.example"), call("read_web_page", url="https://new.example"),
+                respond("two"), respond("three"))
+    llm.window = 9000  # both pages together do not fit, so fit cuts the first one inside the turn
+    app = build_app(make_config(tmp_path), llm, memory)
+    swap(app, "read_web_page", fetch)
+    await say(app, "read both")
+    await say(app, "and now?")
+    context = ToolContext("telegram", "")
+    inside = [m["content"] for m in llm.requests[2]["messages"] if m["role"] == "tool"]
+    later = [m["content"] for m in llm.requests[3]["messages"] if m["role"] == "tool"]
+    for results in (inside[:1], later):
+        assert results
+        for content in results:
+            expected = content[:8]
+            assert "read_full(source='tool_result', id=" in content
+            event_id = int(content.split("read_full(source='tool_result', id=")[1].split(")")[0])
+            full = await app.assistant.s.tools.call("read_full", {"source": "tool_result", "id": event_id}, context)
+            assert expected in full.content, (expected, full.content[:120])

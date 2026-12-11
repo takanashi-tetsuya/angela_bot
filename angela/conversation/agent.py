@@ -16,7 +16,7 @@ from angela.domain import Action, Emotion, Reply, ToolResult
 from angela.llm import LLM, ToolCall
 from angela.tools import ToolContext, ToolRegistry
 
-from .events import INTERRUPTED, NOT_RUN_BUDGET, Journal, pair_tool_calls
+from .events import INTERRUPTED, NOT_RUN_BUDGET, RESULT_ID, Journal, pair_tool_calls
 
 log = logging.getLogger(__name__)
 
@@ -118,9 +118,8 @@ class AgentLoop:
             for call_id, (name, arguments, started) in replay.open_calls.items():
                 if started and self.tools.has_side_effects(name):
                     content = INTERRUPTED
-                    if journal:
-                        journal.tool_finished(call_id, name, content)
-                    messages.append({"role": "tool", "tool_call_id": call_id, "content": content})
+                    messages.append(_result(call_id, content, journal.tool_finished(call_id, name, content)
+                                            if journal else None))
                 else:
                     await self._call(ToolCall(call_id, name, arguments, ""), context, final, result, messages,
                                      journal)
@@ -175,6 +174,12 @@ class AgentLoop:
             result.tool_calls.append(call.name)
             if outcome.pending_approval:
                 result.pending_approvals.append(outcome.pending_approval)
-        if journal:
-            journal.tool_finished(call.id, call.name, outcome.content)
-        messages.append({"role": "tool", "tool_call_id": call.id, "content": outcome.content})
+        event_id = journal.tool_finished(call.id, call.name, outcome.content) if journal else None
+        messages.append(_result(call.id, outcome.content, event_id))
+
+
+def _result(call_id: str, content: str, event_id: int | None) -> dict[str, Any]:
+    message: dict[str, Any] = {"role": "tool", "tool_call_id": call_id, "content": content}
+    if event_id is not None:
+        message[RESULT_ID] = event_id  # where the full text is kept; never sent to the model
+    return message

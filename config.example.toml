@@ -20,7 +20,8 @@ model = "gpt-5.1"
 api_key_env = "OPENAI_API_KEY"
 vision = true
 context_window = 400000
-max_output_tokens = 4096    # room kept for the reply; at most a quarter of context_window
+max_output_tokens = 4096    # the reply's limit: kept free in the window and sent with each request
+output_tokens_param = "max_completion_tokens"   # OpenAI's reasoning models reject max_tokens
 
 [models.routes.local]
 base_url = "http://127.0.0.1:8080/v1"

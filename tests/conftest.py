@@ -73,7 +73,9 @@ class FakeLLM:
         return item
 
     async def complete(self, task, messages, *, tools=None, json_schema=None, max_tokens=None, temperature=None):
-        self.requests.append({"task": task, "messages": messages, "tools": tools})
+        # Recorded as the real client sends it: keys starting with "_" are Angela's own bookkeeping.
+        sent = [{k: v for k, v in m.items() if not k.startswith("_")} for m in messages]
+        self.requests.append({"task": task, "messages": sent, "tools": tools})
         item = self._next()
         return item if isinstance(item, Completion) else Completion(json.dumps(item))
 
