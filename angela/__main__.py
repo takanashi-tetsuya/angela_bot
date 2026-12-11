@@ -1,4 +1,4 @@
-"""angela run | console | desktop | check | setup"""
+"""angela run | console | desktop | check | setup | migrate"""
 from __future__ import annotations
 
 import argparse
@@ -28,6 +28,9 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("desktop", help="open the desktop body (platforms keep running)")
     commands.add_parser("check", help="check the configuration and what is installed")
     commands.add_parser("setup", help="create config files and the data folder; pull the sandbox image")
+    migrate = commands.add_parser("migrate", help="import the conversation and scheduled work of the old bot (stop Angela first)")
+    migrate.add_argument("old_home", type=Path, help="folder of the old bot (the one with data/recent_context.sqlite)")
+    migrate.add_argument("--dry-run", action="store_true", help="only count what would be imported")
     options = parser.parse_args(argv)
     setup_logging("DEBUG" if options.verbose else "INFO")
     home = (options.home or default_home()).resolve()
@@ -36,6 +39,12 @@ def main(argv: list[str] | None = None) -> int:
     config = load_config(home)
     if options.command == "check":
         return check(config)
+    if options.command == "migrate":
+        from angela.migrate import migrate as run_migration
+
+        report = run_migration(config, options.old_home, dry_run=options.dry_run)
+        print("\n".join(report.lines(options.dry_run)))
+        return 1 if report.problems else 0
     from angela.app import build, serve
 
     app = build(config)

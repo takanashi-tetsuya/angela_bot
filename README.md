@@ -11,9 +11,11 @@ Angela 是只服務一位主人的個人助理與桌面角色。她在桌面（G
 桌面 (Godot) ─┼─► Assistant（單一對話）─► AgentLoop ─┤
 終端機 ───────┘        │                  ├─ 沙盒：Podman ＋ Guardian 自動複核
                        │                  └─ 看畫面（選用）
-                       ├─ History（SQLite，所有平台共用一段）
-                       ├─ Mem0 記憶（內嵌 Qdrant）
+                       ├─ History（SQLite，所有平台共用一段）＋ 事件記錄（每一步模型呼叫和工具）
+                       ├─ 上下文：以 token 計算，超過 70% 摺成摘要，原始紀錄可搜尋
+                       ├─ 工作筆記（主人說的／她推測的）＋ Mem0 記憶（只收主人的話，持久佇列寫入）
                        └─ Mind：提醒、定時研究、反思、主動訊息、瞄一眼畫面
+                              （和主人的對話共用一個推論位置，主人優先）
 
 桌面伺服器 ─┬─ 語音：Stellar 或 qwen_tts（同一介面）、麥克風（whisper-cli，選用）
             ├─ 閒時走動
@@ -21,7 +23,12 @@ Angela 是只服務一位主人的個人助理與桌面角色。她在桌面（G
 ```
 
 - **一個行程、一個設定檔、一個資料庫。** `config.toml` 放設定，`.env` 放密鑰和各平台選項，`data/angela.sqlite` 放所有狀態，遷移以編號 SQL 檔管理。
-- **一個對話迴圈。** 所有模型走 OpenAI 相容協定與 tool calling；模型最後呼叫 `respond`，一次給出文字、表情和動作。每個任務（chat／fast／memory／guardian）可設多條路線依序備援。
+- **一個對話迴圈。** 所有模型走 OpenAI 相容協定與 tool calling；模型最後呼叫 `respond`，一次給出文字、表情和動作。`respond` 若和其他工具混在同一次呼叫，這次不送出，讓模型先看完工具結果。每個任務（chat／fast／memory／guardian）可設多條路線依序備援。
+- **可以續跑的回合。** 每次模型呼叫、工具開始和結果都寫進事件記錄。程式中斷後，30 分鐘內的主人回合會從記錄接著跑；已經開始的有副作用的動作（執行命令、寫檔、排程、記憶）不會重做，只標成「中斷」讓模型自己確認。
+- **上下文以 token 計。** 每條路線設 `context_window`（本機 128k）；可設 `tokenize_url` 用伺服器的 tokenizer，否則用估算並依回報的用量校正。超過 `compact_at`（70%）時把較舊的對話摺成摘要存起來，原始訊息仍在資料庫，`search_history` 可以搜。最近幾輪的工具呼叫和結果會再放進下一輪。
+- **記憶。** 回覆前由 fast 模型依最近的對話規劃最多三個查詢去找 Mem0。Mem0 只收主人自己說的話和明確的事實，經持久佇列批次寫入，失敗會重試，重啟也不會掉。她另有一份工作筆記，每條標明「主人說的」或「推測」，修改留有版本；刪除由主人用 `/notes delete` 決定。
+- **任務。** 狀態有 pending、running、waiting、completed、failed、cancelled。訊息送到才算完成；送不出去就保留草稿，1、5、15、60 分鐘後重試，之後每小時一次，滿 24 小時才算失敗，並在主人下次說話時告訴主人。
+- **一個推論位置。** 本機 3090 一次只跑一個請求；主人的回合優先，背景工作（反思、研究、記憶寫入）會被中斷，之後從事件記錄接續。
 - **一位主人。** 每個平台只接受 `[owner.ids]` 裡的帳號，其他人一律忽略。
 - **人設保持日語，其餘提示詞用英語。** 人設在 `angela/persona/angela.toml`，回覆給主人用日語。
 - **敏感話題過濾。** `qq`、`wecom`、`dingtalk`、`lark` 的訊息先經話題過濾；QQ 的回覆再經模型審核，不明確放行就不送出。
@@ -34,12 +41,12 @@ Angela 是只服務一位主人的個人助理與桌面角色。她在桌面（G
 
 ```
 angela/
-  config.py  domain.py  app.py  __main__.py
-  infra/          資料庫、遷移、時間、日誌
+  config.py  domain.py  app.py  __main__.py  migrate.py
+  infra/          資料庫、遷移、時間、日誌、推論位置
   llm/            OpenAI 相容客戶端與路線備援
-  memory/         Mem0
+  memory/         Mem0、工作筆記、記憶寫入佇列
   persona/        人設資料檔
-  conversation/   Assistant、AgentLoop、提示詞、指令、安全過濾、主動訊息投遞
+  conversation/   Assistant、AgentLoop、事件記錄、上下文、記憶檢索規劃、提示詞、指令、安全過濾、投遞
   tools/          搜尋、網頁、天氣、記憶、排程
   sandbox/        Podman、Guardian、待確認操作
   mind/           排程器與反思
@@ -72,7 +79,18 @@ uv pip install -e ".[telegram]"      # 依需要加 qq、discord、slack…
 
 ## 指令
 
-在任何平台輸入：`/help`、`/clear`、`/memory [關鍵字]`、`/forget <ID>`、`/tasks`、`/cancel <ID>`、`/approvals`、`/approve <ID>`、`/deny <ID>`、`/mind on|off`、`/screen on|off`、`/status`。
+在任何平台輸入：`/help`、`/clear`、`/memory [關鍵字]`、`/forget <ID>`、`/notes`、`/notes delete <ID>`、`/tasks`、`/cancel <ID>`、`/approvals`、`/approve <ID>`、`/deny <ID>`、`/mind on|off`、`/screen on|off`、`/status`。
+
+## 從舊版搬資料
+
+先停掉 Angela，再指向舊版的資料夾（裡面有 `data/recent_context.sqlite`）：
+
+```bash
+.venv/bin/angela migrate /path/to/old/angela_bot --dry-run   # 只數會搬多少
+.venv/bin/angela migrate /path/to/old/angela_bot
+```
+
+會搬：主人的對話（保留原本時間）、還有效的排程（未到時間的提醒、定時研究），並把主人說過的每句話排進 Mem0 佇列，讓記憶從主人自己的話重建。不搬：舊版清掉或要求忘記的對話、已過時間的提醒（會列出來）、暫停的排程、舊的記憶庫和她的內部筆記。開始前先把資料庫備份到 `data/backups/`；重跑不會重複匯入。新資料庫已經有較新的對話時，對話不搬，只搬排程。
 
 ## 開發
 
@@ -82,6 +100,12 @@ uv pip install -e ".[dev,telegram]"
 .venv/bin/python -m pytest -q
 ```
 
-## 之後
+CI 跑兩組：只裝核心，和裝上 telegram、desktop、perception。
 
-- 舊資料遷移（之後再處理，必要時手動）。
+對真實模型的端到端測試平常會跳過，要跑時指定伺服器：
+
+```bash
+ANGELA_E2E_BASE_URL=http://127.0.0.1:8080/v1 ANGELA_E2E_CONTEXT=131072 \
+ANGELA_E2E_TOKENIZE_URL=http://127.0.0.1:8080/tokenize \
+.venv/bin/python -m pytest -m e2e tests/e2e
+```
