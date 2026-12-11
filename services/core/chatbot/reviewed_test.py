@@ -23,6 +23,29 @@ from services.tool_gateway.policy_engine import load_policy
 _NAME = "reviewed_run_test"
 _ID = re.compile(r"[0-9a-f]{32}\Z")
 _NATURAL = re.compile(r"(?:請|请)?(?:幫我|帮我)?(?:執行|执行|運行|运行)(?:已(?:登記|登记|註冊|注册|核准|審核|审核)的?)?(?:單元測試|单元测试|測試|测试)|(?:登録済み|承認済み)の(?:単体)?テストを実行して|(?:please )?run the registered (?:unit )?test", re.I)
+_TEST_REFERENCE = re.compile(
+    r"/test_review|(?:registered (?:unit )?test|unit test)|"
+    r"(?:登記|登记|註冊|注册|核准|審核|审核)(?:過|过|的)?(?:單元測試|单元测试|測試|测试)|"
+    r"單元測試|单元测试|登録済み(?:の)?(?:単体)?テスト|単体テスト", re.I,
+)
+
+
+def _enabled_for(identity, conversation_key) -> bool:
+    try:
+        return os.getenv("ANGELA_REVIEWED_TESTS") == "1" and _authorized(identity, conversation_key)
+    except ValueError:
+        return False
+
+
+def reviewed_test_capability_context(identity, conversation_key, text: str) -> str:
+    """Report configuration, without selecting or executing a test."""
+    if not _TEST_REFERENCE.search(text):
+        return ""
+    if not _enabled_for(identity, conversation_key):
+        return "The registered-test feature is not enabled for this conversation."
+    return ("The registered-test feature is enabled for this private conversation. "
+            "The application handles an explicit /test_review request, checks the locally registered test "
+            "and digest, and requires human approval before execution.")
 
 
 class TestChoice(BaseModel):
@@ -93,11 +116,7 @@ class ReviewedTestFlow:
         natural = bool(_NATURAL.fullmatch(clean))
         if not (direct or decision or natural):
             return None
-        try:
-            enabled = os.getenv("ANGELA_REVIEWED_TESTS") == "1" and _authorized(identity, conversation_key)
-        except ValueError:
-            enabled = False
-        if not enabled:
+        if not _enabled_for(identity, conversation_key):
             return "この会話では登録済みテストの実行が許可されていないわ。"
         owner = (identity.key, conversation_key)
         async with self._lock:

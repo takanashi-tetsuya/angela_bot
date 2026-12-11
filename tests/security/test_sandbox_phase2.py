@@ -1,7 +1,6 @@
 """Phase 2 security & acceptance tests: managed proxy, approval modes, Guardian fail-closed review, receipts, and /test_review compatibility."""
 from __future__ import annotations
 
-from contextlib import contextmanager
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
@@ -313,52 +312,33 @@ class TestApprovalModesAndPermanentBoundaries(unittest.TestCase):
 
 class TestGuardianReviewFailClosed(unittest.TestCase):
     def test_review_sandbox_request_isolates_payload_and_fails_closed(self) -> None:
-        # 1. Unconfigured local reviewer -> fail_closed_allowed is False.
-        @contextmanager
-        def _unconfigured():
-            yield None
+        from services.tool_gateway.local_reviewer import ReviewModel
 
-        with mock.patch("services.tool_gateway.local_reviewer.review_endpoint", _unconfigured):
+        resolver = "services.tool_gateway.codex_guard.review_model"
+        with mock.patch(resolver, return_value=None):
             verdict = review_sandbox_request({"tool": "sandbox_exec", "argv": ["echo", "hi"]})
         self.assertEqual(verdict.outcome, "unconfigured")
         self.assertFalse(verdict.fail_closed_allowed)
 
-        # 2. Foreground busy -> fail_closed_allowed is False without launching Guardian.
-        launched = False
-
-        @contextmanager
-        def _should_not_launch():
-            nonlocal launched
-            launched = True
-            yield 18080
-
-        with mock.patch("services.tool_gateway.local_reviewer.review_endpoint", _should_not_launch):
+        with mock.patch(resolver) as lookup:
             verdict = review_sandbox_request(
                 {"tool": "sandbox_exec", "argv": ["echo", "hi"]},
                 wait_for_foreground=lambda _budget: False,
             )
         self.assertEqual(verdict.outcome, "unavailable")
         self.assertFalse(verdict.fail_closed_allowed)
-        self.assertFalse(launched)
+        lookup.assert_not_called()
 
-        # 3. Conversation history keys are stripped; on-demand endpoint is entered and exited.
-        events: list[str] = []
         captured_payload: dict[str, object] = {}
+        configured_model = ReviewModel("http://127.0.0.1:18080/v1/chat/completions", "local-test")
 
-        @contextmanager
-        def _mock_endpoint():
-            events.append("enter")
-            try:
-                yield 18080
-            finally:
-                events.append("exit")
-
-        def _fake_assess(port, action_payload, *, prompt_prefix, timeout_seconds):
+        def _fake_assess(model, action_payload, *, prompt_prefix, timeout_seconds):
+            self.assertEqual(model, configured_model)
             captured_payload.update(action_payload)
             return ReviewVerdict("allowed", risk_level="low")
 
         with (
-            mock.patch("services.tool_gateway.local_reviewer.review_endpoint", _mock_endpoint),
+            mock.patch(resolver, return_value=configured_model),
             mock.patch("services.tool_gateway.codex_guard._assess_payload", _fake_assess),
         ):
             verdict = review_sandbox_request(
@@ -373,7 +353,6 @@ class TestGuardianReviewFailClosed(unittest.TestCase):
                 wait_for_foreground=lambda _budget: True,
             )
         self.assertTrue(verdict.fail_closed_allowed)
-        self.assertEqual(events, ["enter", "exit"])
         self.assertNotIn("conversation_history", captured_payload)
         self.assertNotIn("secret_prompt", captured_payload)
         self.assertEqual(captured_payload["argv"], ["echo", "ok"])
@@ -383,7 +362,7 @@ class TestGuardianReviewFailClosed(unittest.TestCase):
             raise RuntimeError("guardian crashed")
 
         with (
-            mock.patch("services.tool_gateway.local_reviewer.review_endpoint", _mock_endpoint),
+            mock.patch(resolver, return_value=configured_model),
             mock.patch("services.tool_gateway.codex_guard._assess_payload", _boom),
         ):
             verdict = review_sandbox_request({"tool": "sandbox_exec", "argv": ["echo", "ok"]})

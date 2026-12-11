@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+from hashlib import sha256
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from services.core.chatbot.messages import split_reply_paragraphs
+from services.core.chatbot.final_answer_gate import FinalAnswerGate
+from services.core.chatbot.llm.engine import GenerationText
+from services.core.chatbot.messages import split_reply_paragraphs, strip_prompt_timestamp_prefix
 from services.core.chatbot.runtime import send_final_reply
 
 
@@ -13,6 +17,27 @@ def test_reply_newlines_create_at_most_three_messages_without_dropping_text() ->
     ]
     assert split_reply_paragraphs("單段") == ["單段"]
     assert split_reply_paragraphs("\n \n") == []
+
+
+def test_timestamp_cleanup_only_removes_bare_leading_metadata() -> None:
+    label = "[Message recorded at: 2026-12-11T01:30:16+00:00]"
+    history = "[History recorded at: 2026-12-10T01:30:16Z]"
+    assert strip_prompt_timestamp_prefix(label + "\r\n" + history + "\n\n  本文") == "  本文"
+    assert strip_prompt_timestamp_prefix(label) == ""
+    example = "```text\n" + label + "\n```"
+    assert strip_prompt_timestamp_prefix(example) == example
+
+
+def test_final_gate_audits_rewritten_prose_after_removing_timestamp() -> None:
+    expected = "確認できたわ。"
+    rewrite = GenerationText("[History recorded at: 2026-12-11T01:30:16+00:00]\n" + expected, finish_reason="stop")
+    gate = FinalAnswerGate(audit_engine=None,
+                          rewrite_engine=SimpleNamespace(generate_response=AsyncMock(return_value=rewrite)))
+    gate._check_natural = AsyncMock(side_effect=[("rejected", [], "try again"), ("approved", [], "")])
+    result = asyncio.run(gate.enforce(question="どう？", draft="最初の草稿", memory=None, route=None, task_context="test"))
+    assert gate._check_natural.await_args.kwargs["draft"] == expected
+    assert result.text == expected
+    assert result.approved_text_sha256 == sha256(expected.encode()).hexdigest()
 
 
 def test_final_reply_sends_three_parts_with_two_random_intervals() -> None:

@@ -43,12 +43,15 @@ async def commit_turn(host: ConversationCoordinator, turn: RecalledTurn, chat_re
             pending.acknowledge(host, identity, session_key, delivery_id)
         host.sessions.add_delivered_exchange(
             identity, session_key, clean_text, reply, user_id=source_id,
-            reply_id=reply_id, source_user_text=memory_user_text)
+            reply_id=reply_id, source_user_text=memory_user_text,
+            user_recorded_at=chat_reply.user_recorded_at or memory_recorded_at)
     else:
         # Calling the coordinator directly (without defer_commit) has no
         # transport acknowledgement. Preserve legacy ephemeral behavior only.
+        source = turn.messages[-1]
         host.sessions.add(session_key, "user", clean_text, message_id=source_id,
-                          source_user_text=memory_user_text)
+                          source_user_text=memory_user_text, added_at=source.added_at,
+                          recorded_at=source.recorded_at)
         host.sessions.add(session_key, "assistant", reply, message_id=reply_id, reply_to=source_id)
     if chat_reply.role_state_proposal is not None:
         # Independent character state: never pass it to the journal,
@@ -67,9 +70,14 @@ async def commit_turn(host: ConversationCoordinator, turn: RecalledTurn, chat_re
         life = turn.request.character_life
         if (life and life.mode in {"active", "shadow"} and not turn.request.public_group_context
                 and getattr(host.memory_system, "delivered_source_text", None)):
-            life.project(host.memory_system, identity, session_key, delivery_id, host.memory_system.storage_identity)
+            life.project(host.memory_system, identity, session_key, delivery_id, host.memory_system.storage_identity,
+                         reply_text=reply)
+            if chat_reply.generation_metadata.get("explicit_end"):
+                store = getattr(getattr(life, "runtime", None), "store", None)
+                if store is not None:
+                    store.pause_after_input(source_id)
     record_answer = getattr(host.memory_system, 'record_answer', None)
-    if record_answer is not None:
+    if record_answer is not None and reply:
         try:
             # The approved text and the plugin’s capture handle belong to this delivery.
             captured = await record_answer(identity, memory, reply)

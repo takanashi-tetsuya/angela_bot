@@ -12,6 +12,7 @@ from services.core.chatbot.prompts import (
 )
 from services.core.chatbot.prompts.system_prompt_config import system_prompt_value
 from services.core.chatbot.final_answer_gate import FinalAnswerGate
+from services.core.chatbot.messages import strip_prompt_timestamp_prefix
 from services.core.chatbot.reply_notices import PRIVATE_GUARD_CONFLICT, PRIVATE_GUARD_UNVERIFIED
 from packages.protocol.contracts.memory import MemoryRoute, RetrievedMemory
 
@@ -431,11 +432,14 @@ class PrivateMemoryResponseGuard:
                 rewrite_finished - rewrite_started, 6
             )
             rewrite_generation = _generation_metadata(rewritten, "private_rewrite")
+            rewritten = strip_prompt_timestamp_prefix(str(rewritten))
+            rewrite_generation["text_sha256"] = sha256(rewritten.encode("utf-8")).hexdigest()
             attempts.append(rewrite_generation)
-            if _incomplete_generation(rewrite_generation):
+            if _incomplete_generation(rewrite_generation) or not rewritten.strip():
                 second = {
                     "passed": False,
-                    "violations": [f"重写生成未正常结束：{rewrite_generation['finish_reason']}"],
+                    "violations": ["重写没有可用文字" if not rewritten.strip()
+                                   else f"重写生成未正常结束：{rewrite_generation['finish_reason']}"],
                     "draft_sha256": rewrite_generation["text_sha256"],
                 }
                 second_audit_finished = rewrite_finished

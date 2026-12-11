@@ -11,6 +11,7 @@ from services.core.chatbot import evidence
 from services.core.chatbot.answer_consolidator import (ConsolidationDecision, derive_evidence_bridge_candidate,
     derive_contextual_recall_candidates, derive_contextual_utility_observations, split_inline_memory_response)
 from services.core.chatbot.final_answer_gate import FinalGateResult, SAFE_REPLY
+from services.core.chatbot.conversation import render_history_messages
 from services.core.chatbot.memory_guard import GuardResult
 from services.core.chatbot.persona import get_reply_language
 from services.core.chatbot.prompts import knowledge_consolidation_query
@@ -154,7 +155,8 @@ async def check_private_memory(host: ConversationCoordinator, turn: RecalledTurn
                 draft=reply,
                 memory=memory,
                 route=route,
-                messages=messages,
+                messages=[*render_history_messages(messages[:-1], messages[:-1]),
+                          messages[-1].as_current_message()],
                 system_prompt=prompt,
                 task_context=f"{identity.key}:chat",
                 attempt_sink=guard_attempts,
@@ -233,7 +235,8 @@ async def check_final_answer(host: ConversationCoordinator, turn: RecalledTurn, 
     emit("route", "最終答案審核", status="started", data={"draft": reply})
     final_attempts: list[dict[str, Any]] = []
     try:
-        language_options = {"output_language": "ja"} if get_reply_language() == "ja" else {}
+        language = get_reply_language()
+        language_options = {"output_language": language} if language else {}
         final_result = await host.final_answer_gate.enforce(
             question=clean_text,
             draft=reply,
@@ -243,7 +246,7 @@ async def check_final_answer(host: ConversationCoordinator, turn: RecalledTurn, 
             resolved_question=query,
             history_turns=[
                 {"id": index + 1, "role": turn.role,
-                 "content": turn.content, "timestamp": "unknown"}
+                 "content": turn.content, "timestamp": turn.history_timestamp}
                 for index, turn in enumerate(messages[:-1])
             ],
             persona_identity=(
@@ -346,22 +349,26 @@ def add_reviewed_candidates(turn: RecalledTurn, result: ReviewedReply) -> None:
 
 async def review_reply(host: ConversationCoordinator, turn: RecalledTurn, writer: WriterRequest,
                        raw_reply: str, generation_metadata: dict[str, Any]) -> ReviewedReply:
-    result, sourced_draft = ground_draft(host, turn, writer, raw_reply, generation_metadata)
     guard_started = perf_counter()
-    emit("route", "回答審核路徑",
-         data={"private_guard_enabled": host.private_memory_guard is not None,
-               "final_gate_enabled": host.final_answer_gate is not None})
-    if host.private_memory_guard is not None:
-        await check_private_memory(host, turn, writer.options["system_prompt"], result, generation_metadata)
-    if host.final_answer_gate is not None:
-        await check_final_answer(host, turn, result, generation_metadata)
-    approval_block = generation_metadata.get("sandbox_approval_block")
-    if isinstance(approval_block, str) and approval_block.strip():
-        result.text = result.text.rstrip() + "\n\n" + approval_block.strip()
+    if generation_metadata.get("silent_end"):
+        result, sourced_draft = ReviewedReply("", ConsolidationDecision().as_dict(), {}, False), None
+    else:
+        result, sourced_draft = ground_draft(host, turn, writer, raw_reply, generation_metadata)
+        emit("route", "回答審核路徑",
+             data={"private_guard_enabled": host.private_memory_guard is not None,
+                   "final_gate_enabled": host.final_answer_gate is not None})
+        if host.private_memory_guard is not None:
+            await check_private_memory(host, turn, writer.options["system_prompt"], result, generation_metadata)
+        if host.final_answer_gate is not None:
+            await check_final_answer(host, turn, result, generation_metadata)
     web = turn.request.web or writer.mentioned
     if web is not None and result.text != sourced_draft:
         web.check_reviewed_links(result.text)
-    add_reviewed_candidates(turn, result)
+    if not generation_metadata.get("silent_end"):
+        add_reviewed_candidates(turn, result)
+    approval_block = generation_metadata.get("sandbox_approval_block")
+    if isinstance(approval_block, str) and approval_block.strip():
+        result.text = (result.text.rstrip() + "\n\n" if result.text.strip() else "") + approval_block.strip()
     generation_metadata["final_text_sha256"] = hashlib.sha256(result.text.encode("utf-8")).hexdigest()
     emit("generation", "待送出的最終文字", status="completed",
          data={"text": result.text, "producer_stage": generation_metadata["producer_stage"],

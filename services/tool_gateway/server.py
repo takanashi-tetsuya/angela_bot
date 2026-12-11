@@ -8,6 +8,7 @@ from time import monotonic
 from uuid import uuid4
 
 from packages.protocol.contracts.paths import application_home
+from packages.protocol.contracts.tool_limits import TOOL_FRAME_BYTES as MAX_FRAME
 
 from .approval_manager import ApprovalManager, ApprovalRequest
 from .approval_policy import ApprovalMode, OperatorApprovalSettings
@@ -15,9 +16,6 @@ from .audit_log import AuditLog
 from .command_executor import execute
 from .policy_engine import MANUAL_ONLY, load_policy
 from .workspace import Workspace, WorkspaceConflict
-
-MAX_FRAME = 64 * 1024
-
 
 class GatewaySession:
     def __init__(self, *, policy_path=None, audit_path=None, workspace=None, clock=monotonic, reviewer=None,

@@ -1,8 +1,10 @@
 import asyncio
+import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from services.mind.runtime import MindRuntime
 from services.mind.scheduled_work import ScheduledWork, WorkResult
@@ -34,6 +36,41 @@ class ScheduledWorkTests(unittest.IsolatedAsyncioTestCase):
 
     async def quiet(self):
         return {"note": None, "revisit_after": 900}
+
+    async def test_due_self_wake_resumes_angela_with_her_saved_checkpoint(self):
+        from services.mind.deliberation import LocalThoughtModel
+
+        inputs = []
+
+        async def think(messages, schema, max_tokens):
+            data = json.loads(messages[1]["content"])
+            source = next(source for source in data["sources"] if source["evidence_type"] == "self_scheduled_wake"
+                          and source["id"] in data["recent_inputs"])
+            inputs.append(json.loads(source["text"]))
+            text = "私が最初の三つの式を書いた。" if len(inputs) == 1 else "私が四つ目の式を書いた。"
+            return {"note": {"text": text, "utterance": None, "links": [source["id"]]}, "revisit_after": 300}
+
+        model = SimpleNamespace(complete_local_text=AsyncMock(side_effect=think))
+        runtime = await self.start()
+        key, _ = runtime.work.add_dialogue_task("数論を復習する", 300, delay=60, kind="text")
+        await runtime.step()  # consume the startup profile event
+        self.assertFalse(await runtime.step())
+        runtime.provider = LocalThoughtModel(model)
+        model.complete_local_text.assert_not_awaited()
+        self.now += 60
+        self.assertTrue(await runtime.step())
+        self.now += 300
+        self.assertTrue(await runtime.step())
+
+        first, second = [call.args[0] for call in model.complete_local_text.await_args_list]
+        self.assertIn("self-scheduled wake", first[0]["content"])
+        self.assertIn("self-scheduled wake", second[0]["content"])
+        first_input, second_input = inputs
+        self.assertEqual(first_input["task_id"], key)
+        self.assertEqual(second_input["task_id"], key)
+        self.assertEqual(first_input["prior_notes"], "")
+        self.assertEqual(second_input["prior_notes"], "私が最初の三つの式を書いた。")
+        self.assertEqual(runtime.work.list(origin="self")[0]["runs"], 2)
 
     async def test_schedule_restart_missed_wakes_are_coalesced(self):
         runtime = await self.start()

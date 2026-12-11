@@ -111,6 +111,7 @@ class PersonalConversationAgent:
             memory_guard=reviewed.guard, memory_consolidation=reviewed.consolidation,
             generation_metadata=metadata, role_state_proposal=proposal,
             delivery_id=turn.delivery_id, memory_recorded_at=turn.recorded_at,
+            user_recorded_at=turn.messages[-1].history_timestamp,
             dialog_clarification_of=turn.clarification_of, timings=timings,
         )
         result.pending_memory_receipt = prepare_receipt(host, turn, result, memory_context)

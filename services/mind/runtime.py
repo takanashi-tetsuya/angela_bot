@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from hashlib import sha256
+import json
 import logging
 import math
 import os
@@ -18,9 +19,11 @@ from services.core.chatbot.utils.logger import setup_logger
 
 from .capabilities import general_conditions, inventory
 from .deliberation import LocalThoughtModel, build_context, read_proposal, role_background
-from .proactive_policy import ProactiveNotebook
+from .model import ResearchRequest
+from .proactive_policy import ProactiveCandidate, ProactiveNotebook
+from .research import MAX_RESEARCH_STEPS, research_step, research_tools
 from .store import MindStore
-from .scheduled_work import ScheduledWork, ScheduledText, WorkResult
+from .scheduled_work import ScheduledWork, ScheduledText, WorkResult, DIALOGUE_TASK_KINDS, SELF_WAKE_KINDS
 from .work_evidence import WorkEvidence
 
 LOG = setup_logger(__name__)
@@ -42,7 +45,7 @@ def _default_min_interval() -> float:
 class MindRuntime:
     def __init__(self, home, *, mode="active", owner="desktop:local", provider=None, clock=time.time,
                  timeout=45., min_interval=None, retry_delay=30., work_provider=None,
-                 sandbox_gateway=None, on_sandbox_approval=None):
+                 sandbox_gateway=None, on_sandbox_approval=None, memory_notes=None):
         if min_interval is None:
             min_interval = _default_min_interval()
         if mode not in {"legacy", "shadow", "active"}:
@@ -58,6 +61,8 @@ class MindRuntime:
         self.work_provider = work_provider if work_provider is not None else ScheduledText()
         self.sandbox_gateway = sandbox_gateway
         self.on_sandbox_approval = on_sandbox_approval
+        self.memory_notes = memory_notes
+        self._character_background = ""
         self._writer = self._closed = self._stepping = False
         self.renderer = None
         self._step_finished = asyncio.Event()
@@ -97,6 +102,7 @@ class MindRuntime:
             self.budget = AutonomyStore(self.home / "state.sqlite", clock=self.clock)
             if self.active:
                 self.work = ScheduledWork(self.home / "scheduled-work.sqlite", clock=self.clock)
+                self.work.recover_self_wakes()
                 self.proactive = ProactiveNotebook(self.home / "proactive-notes.sqlite", clock=self.clock)
             if self.active:
                 try:
@@ -104,6 +110,7 @@ class MindRuntime:
                 except sqlite3.OperationalError as exc:
                     LOG.warning("Character history import deferred (%s)", type(exc).__name__)
             revision, background_text = role_background()
+            self._character_background = background_text
             self.store.append_event("character.profile", revision, "identity.profile", background_text,
                                     audience="shareable")
             self.last_outcome = "ready"
@@ -172,6 +179,8 @@ class MindRuntime:
         """Honor forgetting in every previously used mode, including a currently inactive journal."""
         for store in self._journals():
             store.revoke("desktop.dialogue", source_id)
+            if not source_id.endswith(":reply"):
+                store.revoke("desktop.dialogue", f"{source_id}:reply")
         self._interrupt_inference()
         self._notify_commit()
         self.wake()
@@ -313,6 +322,50 @@ class MindRuntime:
         )
         self.wake()
 
+    def _stage_proactive_thought(self, prev_snapshot, note) -> None:
+        if self.proactive is None or self.store is None or not note.utterance:
+            return
+        try:
+            current_focus = self.store.snapshot().focus
+            topic = (note.text.splitlines()[0] if note.text else "thought").strip()[:80] or "thought"
+            trigger = "open_followup" if prev_snapshot.revisit else "context_shift"
+            sources = ((current_focus,) if current_focus else ()) + tuple(note.links)
+            self.proactive.stage_private_note(
+                ProactiveCandidate(
+                    topic=topic,
+                    note=note.text[:1000],
+                    offer_text=note.utterance.strip()[:240],
+                    trigger=trigger,
+                    confidence=0.85,
+                    source_ids=sources[:8],
+                )
+            )
+        except Exception as exc:
+            LOG.warning("Could not stage proactive private note (%s)", type(exc).__name__)
+
+    def _apply_scheduled_task(self, task) -> None:
+        if self.work is None:
+            return
+        try:
+            if task.action == "add" and task.goal:
+                active_self = self.work.list(origin="self", status="active")
+                if len(active_self) >= 8:
+                    return
+                self.work.add(
+                    task.goal.strip(),
+                    int(task.interval_seconds),
+                    delay=float(task.delay_seconds),
+                    kind="todo",
+                    origin="self",
+                )
+                self.wake()
+            elif task.action == "complete" and task.task_id:
+                active_ids = {r["id"] for r in self.work.list(origin="self", status="active") if r["kind"] == "todo"}
+                if task.task_id in active_ids:
+                    self.work.complete(task.task_id)
+        except Exception as exc:
+            LOG.warning("Could not apply self-scheduled task (%s)", type(exc).__name__)
+
     def _dispatch_if_authorized(self):
         if self.active and self._may_run() and self._permitted():
             return self.store.apply_board_effects()
@@ -333,11 +386,49 @@ class MindRuntime:
             self._stepping = False
             self._step_finished.set()
 
+    async def _deliberate(self, context, tools, epoch):
+        if tools:
+            context.request["research_tools"] = tools
+        pages = {}
+        for step in range(MAX_RESEARCH_STEPS + 1):
+            if tools and step == MAX_RESEARCH_STEPS:
+                context.request["research_final"] = True
+            raw = await asyncio.wait_for(self.provider(context.request), timeout=self.timeout)
+            if not isinstance(raw, ResearchRequest):
+                return raw
+            if not tools or step == MAX_RESEARCH_STEPS:
+                raise ValueError("Research is unavailable for this decision")
+            if not self._may_run() or self._epoch != epoch or not self._permitted():
+                raise asyncio.CancelledError
+            await asyncio.wait_for(research_step(self.store, context, raw, pages), timeout=min(self.timeout, 20.))
+
+    def _stage_self_wake(self, work):
+        source = f"{work['id']}:{work['revision']}"
+        evidence = WorkEvidence(self.work.path, clock=self.clock).context(work["id"])
+        packet = {"task_id": work["id"], "goal": work["goal"], "prior_notes": work["checkpoint"][:1300]}
+        if evidence:
+            packet["owner_evidence"] = [{"id": item["id"], "text": item["content"][:350]} for item in evidence[:3]]
+        return self.store.append_event("schedule.self", source, "wake.self", json.dumps(packet, ensure_ascii=False),
+                                       audience="local" if evidence else "shareable")
+
+    def _discard_stale_self_wakes(self, snapshot):
+        valid = True
+        if self.work is not None:
+            for event in snapshot.events:
+                if (event.producer, event.kind) != ("schedule.self", "wake.self") or event.id not in snapshot.pending_events:
+                    continue
+                task_id, revision = event.source_id.rsplit(":", 1)
+                if not self.work.self_wake_current(task_id, int(revision)):
+                    self.store.revoke("schedule.self", event.source_id)
+                    valid = False
+        return not valid
+
     async def _step(self, feature_question=None):
         settings = self.budget.get_settings(self.owner)
         # Owner-created reminders are deterministic and do not need an inference budget.
         if (not feature_question and self.work is not None and settings["enabled"]
-                and not settings["busy"] and (reminder := self.work.due(kind="reminder")) is not None):
+                and not settings["busy"] and (reminder := (self.work.due(kind="reminder")
+                    or self.work.due(kind="dialogue_reminder"))) is not None):
             return await self._step_work(reminder, settings)
         if not self._permitted(settings):
             self.last_outcome = "busy" if settings["busy"] else "disabled"
@@ -347,18 +438,35 @@ class MindRuntime:
             self._notify_commit()
         now = self.clock()
         snapshot = self.store.snapshot()
+        if self._discard_stale_self_wakes(snapshot):
+            snapshot = self.store.snapshot()
         # Newly delivered user events take priority over scheduled work.
-        work = (self.work.due() if self.work is not None and not feature_question
-                and snapshot.cursor <= snapshot.consumed_cursor else None)
-        if work is not None:
+        work = self.work.due() if self.work is not None and not feature_question else None
+        wake_ref = None
+        if work is not None and work["origin"] == "self" and work["kind"] in SELF_WAKE_KINDS:
+            wake_ref = self._stage_self_wake(work)
+            if self.store.reviewed_event(wake_ref):
+                self.work.consume_self_wake(work)
+                self.last_outcome = "quiet"
+                return True
+            snapshot = self.store.snapshot()
+        elif work is not None and (snapshot.wake_paused or snapshot.cursor <= snapshot.consumed_cursor):
             return await self._step_work(work, settings)
-        if not feature_question and snapshot.next_wake > now and snapshot.cursor <= snapshot.consumed_cursor:
+        if not feature_question and wake_ref is None and snapshot.wake_paused and not any(
+                event.id in snapshot.pending_events and (event.kind == "dialogue.delivered" or
+                (event.producer == "research.public" and event.source_id.startswith("scheduled:")))
+                for event in snapshot.events):
+            self.last_outcome = "waiting"
+            return False
+        if not feature_question and wake_ref is None and snapshot.next_wake > now and snapshot.cursor <= snapshot.consumed_cursor:
             self.last_outcome = "waiting"
             return False
         capabilities = self.self_capabilities()
         interval = 0 if feature_question else self.min_interval
+        tools = research_tools() if self.active and not feature_question else ()
+        wake_timeout = self.timeout * (MAX_RESEARCH_STEPS + 1 if tools else 1)
         batch = self.budget.reserve(self.owner, settings["daily_llm_budget"], interval,
-                                    lease_seconds=self.timeout + 5., require_signals=False)
+                                    lease_seconds=wake_timeout + 5., require_signals=False)
         if batch is None:
             self.last_outcome = "budget_or_backoff"
             return False
@@ -368,9 +476,28 @@ class MindRuntime:
             context = build_context(snapshot, now, self.budget.presentation_context(self.owner), feature_question=feature_question)
             context.request["self_capabilities"] = capabilities if feature_question else general_conditions(capabilities)
             if not feature_question:
-                sbx_ctx = self._sandbox_workspace_context()
+                sbx_ctx = self._sandbox_workspace_context() if wake_ref is None else None
                 if sbx_ctx is not None:
                     context.request["sandbox_workspace"] = sbx_ctx
+                if self.memory_notes is not None:
+                    try:
+                        notes_summary = self.memory_notes.snapshot_notes()
+                    except Exception:
+                        notes_summary = []
+                    if notes_summary:
+                        context.request["consolidated_memory_notes"] = notes_summary
+                if self.work is not None:
+                    context.request["self_todos"] = [
+                        {
+                            "id": row["id"],
+                            "kind": row["kind"],
+                            "goal": str(row["goal"])[:200],
+                            "next_at": row["next_at"],
+                            "runs": row["runs"],
+                            "checkpoint": str(row["checkpoint"])[:200],
+                        }
+                        for row in self.work.list(origin="self", status="active")[:8]
+                    ]
             # A non-remembered inspection may inform one local utterance. Never commit a thought,
             # effect or transcript inferred from that view. Pending journal input gets serviced first.
             renderer = self.renderer
@@ -385,8 +512,8 @@ class MindRuntime:
                 context.request["sources"].append({"id": "live", "speaker": "perception",
                     "evidence_type": "live_observation", "kind": kind, "appearance": appearance,
                     "text": "今の共有範囲で確認した分類。内容や相手の意図は不明。"})
-            self._provider_job = asyncio.create_task(self.provider(context.request))
-            async with asyncio.timeout(self.timeout) as deadline:
+            self._provider_job = asyncio.create_task(self._deliberate(context, () if view else tools, epoch))
+            async with asyncio.timeout(wake_timeout) as deadline:
                 raw = await self._provider_job
             if deadline.expired():
                 raise TimeoutError
@@ -394,6 +521,9 @@ class MindRuntime:
             if not authorized or self._epoch != epoch or not self._permitted():
                 success = None
                 self.last_outcome = "interrupted"
+                return False
+            if self._discard_stale_self_wakes(context.snapshot):
+                self.last_outcome = "stale"
                 return False
             heard = {ref for event in snapshot.events if event.producer == "mind.renderer"
                      and event.kind == "speech.result" and event.text == "speak: completed"
@@ -422,9 +552,16 @@ class MindRuntime:
             if not committed:
                 self.last_outcome = "stale"
                 return False
+            if wake_ref is not None and self.store.reviewed_event(wake_ref):
+                checkpoint = proposal.note.text if proposal.note and wake_ref in proposal.note.links else None
+                self.work.consume_self_wake(work, checkpoint)
             if not feature_question:
                 self._dispatch_if_authorized()
-                if proposal.sandbox_command is not None:
+                if self.proactive is not None and proposal.note is not None and proposal.note.utterance:
+                    self._stage_proactive_thought(context.snapshot, proposal.note)
+                if proposal.scheduled_task is not None and self.work is not None:
+                    self._apply_scheduled_task(proposal.scheduled_task)
+                if proposal.sandbox_command is not None and "sandbox_workspace" in context.request:
                     await self._execute_background_sandbox(proposal.sandbox_command)
             self._notify_commit()
             self.last_outcome = (
@@ -450,13 +587,16 @@ class MindRuntime:
             self.budget.settle(self.owner, batch, success=success, retry_delay=self.retry_delay)
 
     async def _step_work(self, work, settings):
-        if work.get("kind") == "reminder":
+        kind = work.get("kind")
+        if kind in {"reminder", "dialogue_reminder"}:
             committed = self.work.commit(work, WorkResult(
                 checkpoint=work["goal"], disposition="review"))
             self.last_outcome = "scheduled_work" if committed else "stale"
             if committed:
                 self._notify_commit()
             return committed
+        if kind in {"dialogue_web", "dialogue_weather"}:
+            return await self._step_public_work(work)
         batch = self.budget.reserve(self.owner, settings["daily_llm_budget"], self.min_interval,
                                     lease_seconds=self.timeout + 5., require_signals=False)
         if batch is None:
@@ -465,7 +605,13 @@ class MindRuntime:
         epoch, success = self._epoch, False
         try:
             evidence = WorkEvidence(self.work.path, clock=self.clock).context(work["id"])
-            work = dict(work, evidence=evidence)
+            # Model-maintained scheduled text tasks have no command or tool
+            # dispatch authority; legacy owner work retains its existing path.
+            sbx_ctx = (None if kind in DIALOGUE_TASK_KINDS.values()
+                       else self._sandbox_workspace_context())
+            work = dict(work, evidence=evidence, **({"sandbox_workspace": sbx_ctx} if sbx_ctx is not None else {}))
+            if work.get("origin") == "self":
+                work["character_background"] = self._character_background
             self._provider_job = asyncio.create_task(self.work_provider(work))
             async with asyncio.timeout(self.timeout) as deadline:
                 result = await self._provider_job
@@ -475,10 +621,14 @@ class MindRuntime:
                 success = None
                 self.last_outcome = "interrupted"
                 return False
+            if kind in DIALOGUE_TASK_KINDS.values():
+                result = WorkResult.model_validate(result).model_copy(update={"sandbox_command": None})
             committed = self.work.commit(work, result)
             success = True
             self.last_outcome = "scheduled_work" if committed else "stale"
             if committed:
+                if getattr(result, "sandbox_command", None) is not None:
+                    await self._execute_background_sandbox(result.sandbox_command)
                 self._notify_commit()
             return committed
         except asyncio.CancelledError:
@@ -495,6 +645,48 @@ class MindRuntime:
             self._provider_job = None
             self.budget.settle(self.owner, batch, success=success, retry_delay=self.retry_delay)
 
+    async def _step_public_work(self, work):
+        """Execute one fixed, read-only public lookup, without a model tool loop."""
+        epoch = self._epoch
+
+        async def lookup():
+            if work["kind"] == "dialogue_weather":
+                from services.core.chatbot.environment_status import weather
+                if os.getenv("ANGELA_WEATHER_ENABLED") != "1":
+                    return "Weather lookup is disabled."
+                return await weather(work["goal"])
+            from services.core.chatbot.web_search import search_web
+            rows = await search_web(work["goal"])
+            if not rows:
+                return "No public search results were available."
+            return "Public search excerpts (unverified):\n" + "\n\n".join(
+                f"{row.title}\n{row.excerpt}\nSource: {row.url}" for row in rows[:5])
+
+        try:
+            self._provider_job = asyncio.create_task(lookup())
+            async with asyncio.timeout(self.timeout):
+                result = await self._provider_job
+        except asyncio.CancelledError:
+            self.last_outcome = "interrupted"
+            if asyncio.current_task().cancelling():
+                raise
+            return False
+        except Exception:
+            result = "Public lookup unavailable during this scheduled run."
+        finally:
+            self._provider_job = None
+        if not self._may_run() or not self._permitted() or self._epoch != epoch:
+            self.last_outcome = "interrupted"
+            return False
+        committed = self.work.commit(work, WorkResult(checkpoint=result[:4000], disposition="review"))
+        self.last_outcome = "scheduled_work" if committed else "stale"
+        if committed:
+            if work.get("origin") == "self":
+                self.store.append_event("research.public", f"scheduled:{work['id']}:{work['runs'] + 1}",
+                                        "research.receipt", result[:4000], audience="shareable")
+            self._notify_commit()
+        return committed
+
     async def _run(self):
         # Bounded polling also sees settings and handoffs written by another local process. Foreground
         # speech and board edits notify immediately. Missed offline time causes only a single wake.
@@ -504,7 +696,9 @@ class MindRuntime:
                 await self.step()
                 delay = 60.
                 if self.last_outcome in {"note", "quiet", "waiting", "scheduled_work"}:
-                    delay = max(1., min(delay, self.store.snapshot().next_wake - self.clock()))
+                    snapshot = self.store.snapshot()
+                    if not snapshot.wake_paused:
+                        delay = max(1., min(delay, snapshot.next_wake - self.clock()))
                     due_at = self.work.next_at() if self.work is not None else None
                     if due_at is not None:
                         delay = max(1., min(delay, due_at - self.clock()))

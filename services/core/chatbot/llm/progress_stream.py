@@ -237,7 +237,7 @@ class ProgressStreamingEngine:
             async with asyncio.timeout_at(started + self.first_output_timeout) as deadline:
                 async with httpx.AsyncClient(timeout=None, follow_redirects=False) as client:
                     async with client.stream("POST", endpoint,
-                            headers={"Authorization": "Bearer " + config.api_key, "Content-Type": "application/json"},
+                            headers=config.chat_headers(),
                             json=payload) as response:
                         state["headers_received_seconds"] = loop.time() - started
                         if response.status_code >= 300:

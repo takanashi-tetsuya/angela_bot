@@ -6,6 +6,7 @@ import json
 import re
 
 from packages.protocol.contracts.memory import uses_source_ledger
+from services.core.personal_dialogue_turn import DialogueRead
 
 _INSPECTION = re.compile(
     r"記憶|记忆|記録|記憶の根拠|根拠|依據|依据|採信|採用|哪條|哪条|工具|ツール|tool|memory|memories|evidence|source",
@@ -86,7 +87,8 @@ def prepare_receipt(host, turn, reply, context):
         (row["name"], row["status"])
         for row in reply.generation_metadata.get("native_tool_observations", ())
         if isinstance(row, dict)
-        and row.get("name") in ("search_public_name", "recall_personal_memory")
+        and row.get("name") in (DialogueRead.PUBLIC_NAME.value, DialogueRead.MEMORY.value,
+                               DialogueRead.WEB_PAGE.value, DialogueRead.KNOWLEDGE.value)
         and row.get("status") in ("ok", "empty", "unavailable", "denied")
     )[:2]
     receipt = MemoryReceipt(reply.delivery_id, turn.recorded_at,

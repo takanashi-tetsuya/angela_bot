@@ -1,6 +1,7 @@
 """Character records and the limited authority granted to a model proposal."""
 from __future__ import annotations
 
+import re
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -12,6 +13,10 @@ Audience = Literal["local", "shareable"]
 NoteKind = Literal["hypothesis", "imagination", "question", "preference", "commitment"]
 Identifier = Annotated[str, Field(min_length=1, max_length=192)]
 NoteText = Annotated[str, Field(min_length=1, max_length=480)]
+BACKGROUND_COMMAND_ARGUMENTS = 16
+BACKGROUND_COMMAND_ARGUMENT_CHARACTERS = 256
+BACKGROUND_COMMAND_DEFAULT_SECONDS = 15.0
+BACKGROUND_COMMAND_MAX_SECONDS = 60.0
 
 
 class Record(BaseModel):
@@ -79,15 +84,17 @@ class NoteDraft(Reflection):
     speak: bool = False
     utterance: NoteText | None = None
 
-    @field_validator("utterance")
+    @field_validator("utterance", mode="before")
     @classmethod
     def spoken_japanese(cls, value):
-        if value is None:
+        if not isinstance(value, str):
+            return value
+        value = re.sub(r"[ \t]*[\r\n\t]+[ \t]*", " ", value).strip(" ")
+        if not value:
             return None
-        from services.core.chatbot.reply_language import looks_like_japanese
-        if not value.strip() or not value.isprintable() or not looks_like_japanese(value):
-            raise ValueError("Expected a Japanese line addressed to the desktop owner")
-        return value.strip()
+        if not value.isprintable():
+            raise ValueError("Expected a printable line addressed to the owner")
+        return value
 
 
 class MindNote(NoteDraft):
@@ -115,6 +122,7 @@ class MindSnapshot(Record):
     consumed_cursor: int
     cursor: int
     next_wake: float
+    wake_paused: bool = False
     focus: str | None
     events: list[MindEvent]
     notes: list[MindNote]
@@ -132,23 +140,53 @@ class ActionIntent(Record):
 
 class SandboxCommandDraft(Record):
     """Optional bounded workspace command proposed during background deliberation."""
-    argv: list[Annotated[str, Field(min_length=1, max_length=256)]] = Field(min_length=1, max_length=16)
+    argv: list[Annotated[str, Field(min_length=1, max_length=BACKGROUND_COMMAND_ARGUMENT_CHARACTERS)]] = Field(
+        min_length=1, max_length=BACKGROUND_COMMAND_ARGUMENTS,
+    )
     reason: NoteText
-    timeout_seconds: float = Field(default=15.0, ge=1.0, le=60.0)
+    timeout_seconds: float = Field(default=BACKGROUND_COMMAND_DEFAULT_SECONDS, ge=1.0, le=BACKGROUND_COMMAND_MAX_SECONDS)
+
+
+class ScheduledTaskDraft(Record):
+    """Optional self-authored todo creation or completion for ScheduledWork."""
+    action: Literal["add", "complete"]
+    goal: Annotated[str, Field(min_length=1, max_length=400)] | None = None
+    interval_seconds: int = Field(default=3600, ge=300, le=604800)
+    delay_seconds: int = Field(default=600, ge=0, le=604800)
+    task_id: Identifier | None = None
+
+    @model_validator(mode="after")
+    def valid_task_action(self):
+        if self.action == "add":
+            if not self.goal or not self.goal.strip():
+                raise ValueError("Adding a self-todo requires a non-empty goal")
+        elif self.action == "complete":
+            if not self.task_id or not self.task_id.strip():
+                raise ValueError("Completing a self-todo requires a task_id")
+        return self
+
+
+class ResearchRequest(Record):
+    action: Literal["search_web", "read_webpage", "recall_notes"]
+    target: Annotated[str, Field(min_length=1, max_length=160)]
 
 
 class ThoughtDraft(Record):
     note: NoteDraft | None = None
     intent: ActionIntent | None = None
     sandbox_command: SandboxCommandDraft | None = None
+    scheduled_task: ScheduledTaskDraft | None = None
     board_receipt: Identifier | None = None
     revisit_after: float = Field(default=600, ge=1, le=604800)
+    end_wake: bool = False
     # Revisit is a review, not a receipt of completed work. Only the currently
     # due open question/commitment may be retained for another review.
     revisit_action: Literal["close", "keep"] = "close"
 
     @model_validator(mode="after")
     def effect_has_origin(self):
-        if (self.intent is not None or self.sandbox_command is not None) and self.note is None:
+        if (self.intent is not None or self.sandbox_command is not None or self.scheduled_task is not None) and self.note is None:
             raise ValueError("An effect requires an originating note")
+        if self.end_wake and (self.intent or self.sandbox_command or self.scheduled_task or self.revisit_action == "keep"):
+            raise ValueError("End the wake after any further work has been recorded")
         return self

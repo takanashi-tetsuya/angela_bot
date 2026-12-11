@@ -45,10 +45,10 @@ def test_chat_and_tools_share_transport_and_have_separate_authority(tmp_path, mo
         runtimes = []
 
         class Runtime:
-            async def process_message(self, *, identity, conversation_key, text, send_text):
-                turns.append((identity.key, conversation_key, text))
+            async def handle_message(self, message, delivery):
+                turns.append((message.identity.key, message.session_key, message.text))
                 await proceed.wait()
-                await send_text("一起去散步吧。")
+                await delivery.send_text("一起去散步吧。")
                 return True
 
             async def close(self):
@@ -138,7 +138,7 @@ def test_shutdown_disconnects_idle_client_and_releases_pending_turn():
         started, cancelled = asyncio.Event(), asyncio.Event()
 
         class Runtime:
-            async def process_message(self, **kwargs):
+            async def handle_message(self, message, delivery):
                 started.set()
                 try:
                     await asyncio.Event().wait()

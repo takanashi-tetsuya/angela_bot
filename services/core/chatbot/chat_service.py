@@ -17,6 +17,8 @@ from services.core.chatbot.web_terms import TurnNeeds
 from packages.protocol.contracts.identity import PlatformIdentity
 from packages.protocol.contracts.memory import MemoryPlugin, MemoryRoute, RetrievedMemory, route_memory_query
 
+_DEFAULT_CONTEXT_ENGINE = object()
+
 
 class ConversationCoordinator:
     """One message lifecycle independent of Telegram and storage internals."""
@@ -27,6 +29,7 @@ class ConversationCoordinator:
         chat_engine: Any,
         fast_chat_engine: Any | None = None,
         voice_chat_engine: Any | None = None,
+        context_engine: Any = _DEFAULT_CONTEXT_ENGINE,
         memory_system: MemoryPlugin,
         system_prompt_factory: Callable[[str], str],
         persona_prompt_factory: Callable[[], str] | None = None,
@@ -47,6 +50,7 @@ class ConversationCoordinator:
         self.chat_engine = chat_engine
         self.fast_chat_engine = fast_chat_engine
         self.voice_chat_engine = voice_chat_engine
+        self.context_engine = chat_engine if context_engine is _DEFAULT_CONTEXT_ENGINE else context_engine
         self.memory_system = memory_system
         self.system_prompt_factory = system_prompt_factory
         self.persona_prompt_factory = persona_prompt_factory
@@ -143,6 +147,7 @@ class ConversationCoordinator:
         voice_turn: bool = False,
         character_life=None,
         native_public_tool: bool = False,
+        send_interim: Callable[[str, int], Awaitable[str]] | None = None,
     ) -> ChatReply:
         started = perf_counter()
         request = IncomingTurn(
@@ -153,6 +158,7 @@ class ConversationCoordinator:
             public_group_context=public_group_context, web=web_evidence,
             mentioned_web=mentioned_web_lookup, needs=turn_needs, voice_turn=voice_turn, character_life=character_life,
             native_public_tool=native_public_tool,
+            send_interim=send_interim,
         )
         return await self.agent.run(self, request, defer_commit=defer_commit, started=started)
 

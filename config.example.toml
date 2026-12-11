@@ -2,9 +2,11 @@ schema_version = 1
 
 [models]
 mode = "auto"
-# mode = "local"
-# profile = "config/desktop_openai.toml"
-# For an existing local llama-server, use these instead of mode = "auto":
+# For GPT-5.4 → GPT-5.4 mini with OPENAI_API_KEY in .env:
+# mode = "configured"
+# profile = "config/openai.toml"
+# For desktop without cloud models, use mode = "local".
+# For an existing local llama-server, use these instead:
 # mode = "configured"
 # profile = "qwen4.local.toml"
 # Copy services/core/chatbot/config/qwen4_loopback.example.toml to that path.

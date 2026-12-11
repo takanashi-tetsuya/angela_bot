@@ -6,7 +6,7 @@ signal availability_changed(available: bool)
 signal autonomy_availability_changed(available: bool)
 
 const DEFAULT_PORT := 41321
-const MAX_MESSAGE_BYTES := 65536
+const MAX_MESSAGE_BYTES := 512 * 1024
 const RETRY_MSEC := 1000
 const HANDSHAKE_TIMEOUT_MSEC := 5000
 

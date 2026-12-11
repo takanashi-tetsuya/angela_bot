@@ -32,6 +32,7 @@ from services.tool_gateway.codex_sandbox import (
     compute_file_sha256,
 )
 from services.tool_gateway.sandbox_gateway import SandboxGateway
+from services.tool_gateway.server import GatewaySession
 from tests.mind.test_native_public_tool import config, model_response
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -61,7 +62,7 @@ def _sandbox_tool_call(argv: list[str], call_id: str = "sbx_call_1") -> dict:
         "id": call_id,
         "type": "function",
         "function": {
-            "name": "run_sandbox_command",
+            "name": "run_command",
             "arguments": json.dumps({"argv": argv}),
         },
     }
@@ -72,10 +73,73 @@ def _memory_tool_call(query: str, call_id: str = "mem_call_1") -> dict:
         "id": call_id,
         "type": "function",
         "function": {
-            "name": "recall_personal_memory",
+            "name": "recall_memory",
             "arguments": json.dumps({"query": query}),
         },
     }
+
+
+class TestWorkspaceChatWiring(unittest.IsolatedAsyncioTestCase):
+    async def test_private_telegram_write_is_registered_and_requires_exact_owner_approval(self):
+        from services.core.chatbot.web_search import SearchResult
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            owner = PlatformIdentity("telegram", "123")
+            room = "telegram:123:root:123"
+            gateway = GatewaySession(workspace=home / "tool_workspace", audit_path=home / "audit.jsonl", reviewer=lambda _: True)
+            flow = SandboxChatFlow(home=home, workspace_gateway=gateway)
+            self.addCleanup(flow.close)
+            life = SimpleNamespace(allows=lambda who, where: who == owner and where == room,
+                writer_notes=lambda *_: (), writer_previous_speech=lambda *_: None, writer_self_state=lambda *_: {})
+            engine = SimpleNamespace(configs=[config()], generate_response=AsyncMock())
+            memory = SimpleNamespace(backend_name="mem0", recall=AsyncMock(return_value=RetrievedMemory("")),
+                                     recorded_at=lambda: "2026-12-11T00:00:00+00:00")
+            host = ConversationCoordinator(chat_engine=engine, memory_system=memory,
+                                           sessions=ConversationSessionBuffer(), system_prompt_factory=lambda _: "persona",
+                                           sandbox_flow=flow)
+            text = "Research memo\nhttps://example.org/unused-in-chat\n" + "findings\n" * 1024
+            actions = (("search_web", {"term": "released film"}), ("write_file", {"path": "research.md", "content": text}), ("end_turn", {}))
+            packets = []
+
+            def respond(request):
+                packet = json.loads(request.content)
+                name, arguments = actions[len(packets)]
+                packets.append(packet)
+                return model_response(calls=[{"id": f"call{len(packets)}", "type": "function", "function": {
+                    "name": name, "arguments": json.dumps(arguments)}}])
+
+            async def run_inline(callback, *args, **kwargs):
+                return callback(*args, **kwargs)
+
+            client = httpx.AsyncClient
+            with (
+                patch.dict(os.environ, {"ANGELA_SANDBOX_SHELL": "0", "ANGELA_PROSPECTIVE_RECALL": "0",
+                                       "ANGELA_TELEGRAM_MIND_USER_ID": "123", "TELEGRAM_WHITELIST_ENABLED": "1",
+                                       "TELEGRAM_ALLOWED_USERS": "123"}),
+                patch("services.core.chatbot.sandbox_chat.asyncio.to_thread", new=run_inline),
+                patch("services.core.chatbot.public_search_agent.httpx.AsyncClient",
+                      side_effect=lambda **opts: client(**dict(opts, transport=httpx.MockTransport(respond)))),
+                patch("services.core.chatbot.public_search_agent.search_web", new=AsyncMock(return_value=[
+                    SearchResult(title="Film", excerpt="Release information", url="https://example.org/film")])),
+            ):
+                reply = await host.handle(identity=owner, conversation_key=room, text="調查並把結果寫成 memo",
+                    character_life=life, defer_commit=True, native_public_tool=True,
+                    turn_needs=TurnNeeds(memory_scope="none", social_plan=False), send_interim=AsyncMock())
+                self.assertIn("write_file", {tool["function"]["name"] for tool in packets[0]["tools"]})
+                self.assertNotIn("run_command", {tool["function"]["name"] for tool in packets[0]["tools"]})
+                self.assertEqual(json.loads(packets[2]["messages"][-1]["content"])["status"], "approval_required")
+                self.assertIn(text.rstrip("\n"), reply.text)
+                request_id = re.search(r"/sandbox_approve ([a-f0-9]{32})", reply.text).group(1)
+                target = home / "tool_workspace" / "research.md"
+                self.assertFalse(target.exists())
+                blocked = await flow.reply(owner, f"/sandbox_approve {request_id}", "telegram:123:other:123")
+                self.assertIn("only authorized", blocked)
+                self.assertFalse(target.exists())
+                receipt = await flow.reply(owner, f"/sandbox_approve {request_id}", room)
+                self.assertIn("Workspace write status: ok", receipt)
+                self.assertEqual(target.read_text(), text)
+                self.assertIn("No matching", await flow.reply(owner, f"/sandbox_approve {request_id}", room))
 
 
 class TestLiveSandboxChatWiring(unittest.IsolatedAsyncioTestCase):
@@ -153,9 +217,9 @@ class TestLiveSandboxChatWiring(unittest.IsolatedAsyncioTestCase):
                 turn_needs=TurnNeeds(memory_scope="none", social_plan=False),
             )
 
-        # Model received BOTH recall_personal_memory and run_sandbox_command!
-        self.assertIn("run_sandbox_command", seen_tools[0])
-        self.assertIn("recall_personal_memory", seen_tools[0])
+        # Model received BOTH recall_memory and run_command!
+        self.assertIn("run_command", seen_tools[0])
+        self.assertIn("recall_memory", seen_tools[0])
         self.assertEqual(reply.generation_metadata["native_sandbox_actions"], 1)
         self.assertIn("【サンドボックス実行の承認待ち】", reply.text)
         match = re.search(r"/sandbox_approve ([0-9a-f]{32})", reply.text)
@@ -213,7 +277,7 @@ class TestLiveSandboxChatWiring(unittest.IsolatedAsyncioTestCase):
         denied_ctrl = await self.sandbox_flow.reply(stranger, "/sandbox_status", "telegram:999999:root:999999")
         self.assertIn("only authorized", denied_ctrl)
 
-        # One turn: model calls recall_personal_memory AND run_sandbox_command (executes inline in full-access!).
+        # One turn: model calls recall_memory AND run_command (executes inline in full-access!).
         step = 0
 
         def _handler(request: httpx.Request) -> httpx.Response:
@@ -253,10 +317,14 @@ class TestLiveSandboxChatWiring(unittest.IsolatedAsyncioTestCase):
 
     def test_system_prompt_describes_sandbox_and_not_removed_diagnostics(self) -> None:
         from services.core.chatbot.prompts.system_prompt_config import system_prompt_value
+        from services.core.chatbot.tool_description import TOOL_OBSERVATION_GUIDANCE
+        from services.core.sandbox_dialogue_bridge import SANDBOX_EXEC_TOOL
 
         rules = system_prompt_value("chat", "rules")
-        self.assertIn("run_sandbox_command", rules)
-        self.assertIn("/sandbox_approve", rules)
+        self.assertNotIn("run_command", rules)
+        self.assertIn("/sandbox_approve", TOOL_OBSERVATION_GUIDANCE)
+        self.assertNotIn("/sandbox_approve", rules)
+        self.assertEqual(SANDBOX_EXEC_TOOL.schema()["function"]["name"], "run_command")
         self.assertNotIn("GPU memory usage", rules)
         self.assertNotIn("Registered read-only operations are OS name", rules)
         self.assertNotIn("cannot run an arbitrary command", rules)
@@ -290,6 +358,7 @@ class TestLiveSandboxChatWiring(unittest.IsolatedAsyncioTestCase):
             {
                 "ANGELA_SANDBOX_SHELL": "1",
                 "ANGELA_NATIVE_MEMORY_TOOL": "1",
+                "ANGELA_PROSPECTIVE_RECALL": "0",
                 "ANGELA_LOG_ALL_LLM": "true",
                 "LOG_FILE_PATH": str(log_file),
             },
@@ -315,7 +384,7 @@ class TestLiveSandboxChatWiring(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(transcript_files), 1)
         self.assertEqual(transcript_files[0].stat().st_mode & 0o777, 0o600)
         records = [json.loads(line) for line in transcript_files[0].read_text(encoding="utf-8").splitlines() if line.strip()]
-        self.assertTrue(any(r["source"] == "local_dialogue_provider" and "run_sandbox_command" in (r.get("tools") or []) for r in records))
+        self.assertTrue(any(r["source"] == "local_dialogue_provider" and "run_command" in (r.get("tools") or []) for r in records))
         self.assertTrue(any("現在你能夠自主執行命令了嗎？" in json.dumps(r.get("messages"), ensure_ascii=False) for r in records))
         self.assertFalse(any("test-key" in line for line in transcript_files[0].read_text(encoding="utf-8").splitlines()))
 
@@ -465,6 +534,129 @@ class TestLiveSandboxChatWiring(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("bg-mind-ok", sbx_results[-1].text)
         finally:
             await mind.close()
+
+    async def test_sse_stream_reassembles_text_and_tool_calls_and_timeout_does_not_requeue(self) -> None:
+        from services.core.chatbot.llm.sse import post_chat_completion
+
+        sse_body = (
+            'data: {"model":"qwen4-local","choices":[{"index":0,"finish_reason":null,"delta":{"role":"assistant","content":null}}]}\n\n'
+            'data: {"model":"qwen4-local","choices":[{"index":0,"finish_reason":null,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"run_sandbox_","arguments":"{\\"argv\\": [\\"/bin/echo\\","}}]}}]}\n\n'
+            'data: {"model":"qwen4-local","choices":[{"index":0,"finish_reason":null,"delta":{"tool_calls":[{"index":0,"function":{"name":"command","arguments":" \\"hi\\"]}"}}]}}]}\n\n'
+            'data: {"model":"qwen4-local","choices":[{"index":0,"finish_reason":"tool_calls","delta":{}}]}\n\n'
+            'data: {"model":"qwen4-local","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}\n\n'
+            'data: [DONE]\n\n'
+        ).encode("utf-8")
+
+        def _sse_handler(request: httpx.Request) -> httpx.Response:
+            sent_payload = json.loads(request.content.decode("utf-8"))
+            self.assertTrue(sent_payload["stream"])
+            return httpx.Response(200, content=sse_body, headers={"content-type": "text/event-stream"})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(_sse_handler)) as client:
+            collected = await post_chat_completion(
+                client,
+                "http://127.0.0.1:8080/v1/chat/completions",
+                payload={"model": "qwen4-local", "messages": [{"role": "user", "content": "hi"}]},
+                headers={},
+            )
+        choice = collected["choices"][0]
+        self.assertEqual(choice["finish_reason"], "tool_calls")
+        self.assertEqual(choice["message"]["tool_calls"][0]["id"], "call_1")
+        self.assertEqual(choice["message"]["tool_calls"][0]["function"]["name"], "run_command")
+        self.assertEqual(json.loads(choice["message"]["tool_calls"][0]["function"]["arguments"]), {"argv": ["/bin/echo", "hi"]})
+        self.assertEqual(collected["usage"]["total_tokens"], 15)
+
+        # Verify writer does NOT re-queue a duplicate chat_engine call when tool_writer times out.
+        host = self._coordinator()
+        host.chat_engine.generate_response = AsyncMock(
+            side_effect=AssertionError("must not re-queue duplicate request after TimeoutError")
+        )
+
+        def _timeout_handler(request: httpx.Request) -> httpx.Response:
+            raise httpx.ReadTimeout("simulated single-slot timeout")
+
+        real_async_client = httpx.AsyncClient
+
+        def _client_factory(*args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(_timeout_handler)
+            return real_async_client(*args, **kwargs)
+
+        with patch.dict(os.environ, {"ANGELA_SANDBOX_SHELL": "1", "ANGELA_NATIVE_MEMORY_TOOL": "0"}), patch(
+            "services.core.chatbot.public_search_agent.httpx.AsyncClient",
+            side_effect=_client_factory,
+        ):
+            reply = await host.handle(
+                identity=self.owner,
+                conversation_key=self.session,
+                text="ping",
+                defer_commit=True,
+                turn_needs=TurnNeeds(memory_scope="none", social_plan=False),
+            )
+        self.assertEqual(reply.generation_metadata["producer_stage"], "deadline_fallback")
+        host.chat_engine.generate_response.assert_not_awaited()
+
+    async def test_static_system_prompt_prefix_stays_identical_across_personal_turns(self) -> None:
+        from packages.protocol.contracts.memory import RetrievedMemory
+
+        host = self._coordinator()
+        life = SimpleNamespace(
+            allows=lambda *_: True,
+            writer_notes=lambda *_: ("思考メモ",),
+            writer_previous_speech=lambda *_: None,
+            writer_self_state=lambda *_: {},
+        )
+        seen_system_prompts: list[str] = []
+        seen_turn_contexts: list[str] = []
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            seen_system_prompts.append(body["messages"][0]["content"])
+            seen_turn_contexts.append(next(row["content"] for row in body["messages"]
+                                           if row["content"].startswith("TURN CONTEXT")))
+            return model_response("了解したわ。")
+
+        real_async_client = httpx.AsyncClient
+
+        def _client_factory(*args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(_handler)
+            return real_async_client(*args, **kwargs)
+
+        clocks = iter(["CURRENT CLOCK: 2026-12-10T12:15+09:00", "CURRENT CLOCK: 2026-12-10T12:16+09:00"])
+        memories = iter([
+            RetrievedMemory("Memory batch A", {"events": [{"id": "e1", "text": "A"}]}, domains=("user",)),
+            RetrievedMemory("Memory batch B", {"events": [{"id": "e2", "text": "B"}]}, domains=("user",)),
+        ])
+        host.memory_system.recall = AsyncMock(side_effect=lambda *a, **k: next(memories))
+
+        with patch.dict(
+            os.environ,
+            {"ANGELA_SANDBOX_SHELL": "1", "ANGELA_NATIVE_MEMORY_TOOL": "1", "ANGELA_PROSPECTIVE_RECALL": "0"},
+        ), patch(
+            "services.core.chatbot.public_search_agent.httpx.AsyncClient",
+            side_effect=_client_factory,
+        ), patch(
+            "services.core.chatbot.writer.clock_prompt",
+            side_effect=lambda *_: next(clocks),
+        ):
+            for text in ("第一輪問題", "第二輪問題"):
+                await host.handle(
+                    identity=self.owner,
+                    conversation_key=self.session,
+                    text=text,
+                    character_life=life,
+                    defer_commit=True,
+                    turn_needs=TurnNeeds(memory_scope="private", social_plan=False),
+                )
+
+        self.assertEqual(len(seen_system_prompts), 2)
+        # System prompt prefix must be byte-for-byte identical across turns for KV-cache hits!
+        self.assertEqual(seen_system_prompts[0], seen_system_prompts[1])
+        self.assertNotIn("12:15", seen_system_prompts[0])
+        self.assertNotIn("Memory batch A", seen_system_prompts[0])
+        self.assertIn("12:15", seen_turn_contexts[0])
+        self.assertIn('"id":"e1"', seen_turn_contexts[0])
+        self.assertIn("12:16", seen_turn_contexts[1])
+        self.assertIn('"id":"e2"', seen_turn_contexts[1])
 
 
 if __name__ == "__main__":

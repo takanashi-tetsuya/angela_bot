@@ -19,7 +19,8 @@ class _PublicTLS(HTTPSConnection):
     def connect(self):
         addresses = socket.getaddrinfo(self.host, 443, type=socket.SOCK_STREAM)
         for family, socktype, protocol, _, address in addresses:
-            if not ipaddress.ip_address(address[0]).is_global:
+            ip = ipaddress.ip_address(address[0])
+            if not ip.is_global or ip.is_multicast or ip.is_reserved:
                 continue
             raw = socket.socket(family, socktype, protocol)
             try:

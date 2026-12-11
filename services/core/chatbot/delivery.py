@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import asdict
 import fcntl
 import hashlib
@@ -77,7 +78,7 @@ class DeliveryLedger:
         self.db.close()
         os.close(self._owner)
 
-    def find(self, claims: list[EventClaim]) -> sqlite3.Row | None:
+    def find(self, claims: Sequence[EventClaim]) -> sqlite3.Row | None:
         ids = set()
         for claim in claims:
             row = self.db.execute(
@@ -106,7 +107,7 @@ class DeliveryLedger:
             raise KeyError(delivery_id)
         return row
 
-    def prepare(self, payload: dict, claims: list[EventClaim], *, delivery_id: str | None = None,
+    def prepare(self, payload: dict, claims: Sequence[EventClaim], *, delivery_id: str | None = None,
                 pending_answer: bool = False) -> sqlite3.Row:
         delivery_id = uuid4().hex if delivery_id is None else UUID(delivery_id).hex
         encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True)

@@ -24,7 +24,7 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 
 ## 連接對話模型
 
-桌面預設使用本機 Qwen3-VL-4B-Instruct。若要改用 OpenAI，將 `config.example.toml` 複製為 `config.toml`，把 `[models]` 的 `mode` 設為 `"configured"`、`profile` 設為 `"config/desktop_openai.toml"`，再於 `.env` 填入 `OPENAI_API_KEY`。 [集中設定與舊配置轉換](docs/deployment.md)
+未配置遠端模型時，桌面預設使用本機 Qwen3-VL-4B-Instruct。若要使用 GPT-5.4 並以 GPT-5.4 mini 備援，將 `config.example.toml` 複製為 `config.toml`，把 `[models]` 的 `mode` 設為 `"configured"`、`profile` 設為 `"config/openai.toml"`，再於 `.env` 填入 `OPENAI_API_KEY`。 [模型路由、其他供應商與舊配置轉換](docs/deployment.md)
 
 本機文字介面可用 `.venv/bin/angela-console` 啟動。
 
@@ -62,7 +62,7 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 
 使用已配置的單一本機 OpenAI-compatible Qwen4 路由時，
 在已驗證的個人桌面或 Telegram 私聊，主回答模型可選擇直接回答，
-也可自行呼叫具名 `search_public_name` 工具。Core 驗證參數、執行唯讀公開查詢，
+也可自行呼叫具名 `search_web` 工具。Core 驗證參數、執行唯讀公開查詢，
 將搜尋服務原本的結果以對應的 tool observation 回傳同一模型，讓模型自行判斷相關性，
 不再以逐字名稱匹配過濾搜尋結果。查詢仍限目前對話中可公開的名稱，以避免傳送私密資料。
 每輪最多一次查詢、不會執行任意命令或開啟任意網址，不會把記憶或整段聊天送到搜尋服務。
@@ -78,6 +78,12 @@ Wayland 的透明桌寵模式需要 C++17 編譯器和 Wayland 開發程式庫�
 在對話說「不要搜尋」禁止該輪查詢；`.env` 的 `ANGELA_AUTO_PUBLIC_LOOKUP=0`
 關閉普通聊天的聯網工具，不影響明確的 `/search`。
 搜尋結果是外部未驗證摘要，並非模型親身經歷。
+
+已授權的本機對話還可使用 `read_webpage` 讀取選中的公開 HTTPS 網頁、
+`search_knowledge` 檢索已登記且可讀的本機文件庫，以及 `get_weather`
+查詢已啟用的公開城市氣象。這些工具的觀測附有範圍限制與來源。
+`manage_scheduled_tasks` 維護持久化定時任務列表，支援單次或重複喚醒，
+可執行有界文字工作、提醒與明確請求的公開查詢。見 [個人助理 Core](docs/personal-assistant.md#angela-的定時任務列表)。
 
 ## 自主任務
 
@@ -174,3 +180,7 @@ The model can revise a topic with its current revision; stale writes, fabricated
 source IDs and arbitrary paths are rejected. Public/group, remote-model, and
 explicit no-memory requests do not receive these notes. This is separate
 from the background thought journal and does not modify shell execution.
+
+### Prospective personal memory preparation
+
+On eligible private text turns, `ANGELA_PROSPECTIVE_RECALL=1` enables a bounded, read-only planning pass through the configured local `mind` route before the reply. It selects genuine earlier human source IDs and optionally one personal-history query based on the intended conversational response. The final writer receives the same prompt structure and selected evidence independently of the chat model; local-only note and tool permissions still apply. Invalid plans and timeouts fall back to the ordinary writer. Set the flag to 0 to disable the extra model request.

@@ -28,11 +28,11 @@ def test_clear_acknowledges_after_prior_telegram_turn_is_committed(monkeypatch, 
         started, release = asyncio.Event(), asyncio.Event()
         order = []
 
-        async def process_message(*, conversation_key, text, send_text, **kwargs):
+        async def handle_message(message, delivery):
             started.set()
             await release.wait()
-            await send_text("previous reply")
-            sessions.add(conversation_key, "user", text)
+            await delivery.send_text("previous reply")
+            sessions.add(message.session_key, "user", message.text)
             order.append("committed")
             return True
 
@@ -45,7 +45,7 @@ def test_clear_acknowledges_after_prior_telegram_turn_is_committed(monkeypatch, 
         async def send_message(*, text, **kwargs):
             order.append(text)
 
-        runtime = SimpleNamespace(process_message=process_message, command_reply=command_reply,
+        runtime = SimpleNamespace(handle_message=handle_message, command_reply=command_reply,
                                   event_deduplicator=Mock())
         context = SimpleNamespace(application=SimpleNamespace(bot_data={"adapter_runtime": runtime}),
                                   bot=SimpleNamespace(id=709, send_message=send_message, send_chat_action=AsyncMock()))

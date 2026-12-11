@@ -75,7 +75,8 @@ def test_writer_uses_only_shareable_notes_on_private_desktop_and_protects_traces
             assert SHARED not in attempts and PRIVATE not in attempts
             assert "request" not in once.generation_metadata["attempts"][0]
             messages, prompt = writer_calls[-1]
-            assert len(messages) == 2 and json.loads(messages[-2])["notes"] == [SHARED]
+            assert len(messages) == 3 and json.loads(messages[-3])["notes"] == [SHARED]
+            assert messages[-2].startswith("TURN CONTEXT")
             assert SHARED not in prompt and PRIVATE not in str(writer_calls)
             assert not host.sessions.get(SESSION)
             note(mind.store, "新しい色で試してみよう。", "shareable")

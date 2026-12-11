@@ -33,6 +33,36 @@ async def hello(peer, token="本機測試"):
     return (await receive(peer))["type"]
 
 
+def test_large_workspace_file_can_be_previewed_and_approved(tmp_path, monkeypatch):
+    from packages.protocol.contracts.tool_limits import WORKSPACE_FILE_BYTES
+    from services.tool_gateway.client import GatewayClient
+
+    monkeypatch.setenv("ANGELA_HOME", str(tmp_path))
+    monkeypatch.delenv("MODEL_CONFIG_PATH", raising=False)
+    content = "\n" * WORKSPACE_FILE_BYTES
+
+    async def exercise():
+        async with running(mock=True, gateway_factory=GatewayClient) as url:
+            async with connect(url) as peer:
+                assert await hello(peer) == "session.ready"
+                request = message("tool.request", name="write_file", arguments={"path": "large.md", "content": content})
+                await peer.send(request)
+                assert await receive(peer) == {"type": "tool.request", "payload": {"name": "write_file"}}
+                preview = await receive(peer)
+                assert preview["type"] == "tool.approval_requested"
+                assert preview["payload"]["argv"][2] == content
+                target = tmp_path / "tool_workspace" / "large.md"
+                assert not target.exists()
+                await peer.send(message("tool.approval", request_id=preview["payload"]["request_id"], approved=True))
+                async with asyncio.timeout(5):
+                    while (result := await receive(peer))["type"] != "tool.result":
+                        assert result["type"] != "error", result["payload"]
+                assert result["payload"]["status"] == "ok"
+                assert target.read_text() == content
+
+    asyncio.run(exercise())
+
+
 async def turn(peer, text):
     # A fragmented WebSocket text message, reassembled by the transport before JSON validation.
     request = message("chat.send", text=text)

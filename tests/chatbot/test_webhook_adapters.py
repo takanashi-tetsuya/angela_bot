@@ -36,8 +36,8 @@ class _FakeRuntime:
     def __init__(self) -> None:
         self.closed = False
 
-    async def process_message(self, **_kwargs: object) -> None:
-        return None
+    async def handle_message(self, message, delivery) -> bool:
+        return True
 
     async def close(self) -> None:
         self.closed = True

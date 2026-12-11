@@ -44,6 +44,7 @@ def test_real_owner_surfaces_share_turn_order_and_working_context(tmp_path, monk
         memory = Mem0Backend(tmp_path / "memory", embedding="lexical")
         memory.personal_owner = owner
         await memory.initialize()
+        monkeypatch.setattr(memory, "recorded_at", lambda: "2026-12-10T21:15:00+09:00")
         life = SharedPersonalLife(mind, owner)
         started, release = asyncio.Event(), asyncio.Event()
         writer_inputs = []
@@ -52,7 +53,7 @@ def test_real_owner_surfaces_share_turn_order_and_working_context(tmp_path, monk
             started.set()
             await release.wait()
             return GenerationText(answer, finish_reason="stop")
-        sessions = ConversationSessionBuffer(recent_store=RecentContextStore(tmp_path / "recent.sqlite"),
+        sessions = ConversationSessionBuffer(recent_store=RecentContextStore(tmp_path / "recent.sqlite", archive=True),
                                              personal_owner=owner)
         model = SimpleNamespace(generate_response=AsyncMock(side_effect=respond))
         coordinator = ConversationCoordinator(chat_engine=model, memory_system=memory,
@@ -109,8 +110,11 @@ def test_real_owner_surfaces_share_turn_order_and_working_context(tmp_path, monk
             else:
                 assert order[1][1] == answer
                 assert model.generate_response.await_count == 2
-                assert ("user", request) in writer_inputs[-1]
-                assert ("assistant", answer) in writer_inputs[-1]
+                stamp = "2026-12-10T12:15:00+00:00"
+                assert writer_inputs[0][-1] == ("user", f"[Message recorded at: {stamp}]\n{request}")
+                assert ("user", f"[History recorded at: {stamp}]\n{request}") in writer_inputs[-1]
+                assert any(role == "assistant" and text.startswith("[History recorded at: ")
+                           and text.endswith("\n" + answer) for role, text in writer_inputs[-1])
                 assert [row.content for row in local_context] == [request, answer, "さっきの続き", answer]
             # Raw clear notices never become an exchange.
             entries = runtime.delivery_ledger.pending_commits()

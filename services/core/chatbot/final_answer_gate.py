@@ -19,8 +19,9 @@ from services.core.chatbot.prompts.final_answer_prompts import (
     build_natural_audit_prompt, build_natural_rewrite_prompt,
 )
 from services.core.chatbot.llm.engine import Message
+from services.core.chatbot.messages import strip_prompt_timestamp_prefix
 from services.core.chatbot.reply_notices import GENERATION_FAILURE_REPLY, SAFE_REPLY, UNSUPPORTED_REPLY, is_addressable_failure_notice, localize_notice
-from services.core.chatbot.reply_language import JAPANESE_INSTRUCTION
+from services.core.chatbot.reply_language import reply_language_instruction
 
 
 POLICY_VERSION = "final-answer-gate-f87-readable-json-v1"
@@ -367,14 +368,15 @@ class FinalAnswerGate:
             instruction = build_natural_rewrite_prompt(
                 question=question, draft=draft, reason=reason,
                 readable=readable, persona_identity=persona_identity)
-            if output_language == "ja":
-                instruction += "\n" + JAPANESE_INSTRUCTION
+            language = reply_language_instruction(output_language)
+            if language:
+                instruction += "\n" + language
             try:
                 rewritten, meta = await self._call(self.rewrite_engine, [Message(role="user", content=instruction)],
                                                    stage="final_rewrite", task_context=task_context,
                                                    attempts=attempts)
-                if meta["finish_reason"] == "stop" and str(rewritten).strip():
-                    revised = str(rewritten)
+                revised = strip_prompt_timestamp_prefix(str(rewritten))
+                if meta["finish_reason"] == "stop" and revised.strip():
                     second_state, second_audits, second_reason = await self._check_natural(
                         question=question, resolved_question=resolved_question or question,
                         draft=revised, snapshot=snapshot, task_context=task_context, attempts=attempts)

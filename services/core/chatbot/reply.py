@@ -31,6 +31,7 @@ class ChatReply:
     role_state_proposal: dict[str, Any] | None = field(default=None, repr=False)
     delivery_id: str = field(default_factory=lambda: uuid4().hex, kw_only=True)
     memory_recorded_at: str | None = field(default=None, kw_only=True)
+    user_recorded_at: str | None = field(default=None, kw_only=True)
     dialog_clarification_of: tuple[str, str] | None = field(default=None, kw_only=True)
     _bound_role_state_sha256: str = field(init=False, repr=False)
     _finalizer: Callable[[], Awaitable[None]] | None = field(

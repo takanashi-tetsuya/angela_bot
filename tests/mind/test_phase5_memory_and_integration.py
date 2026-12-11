@@ -18,9 +18,10 @@ from packages.protocol.contracts.personal_owner import DESKTOP_SESSION, Personal
 from services.core.chatbot.conversation import ConversationSessionBuffer
 from services.core.chatbot.native_memory_tool import merge_observation, recall_personal
 from services.core.chatbot.prompts.chat_prompts import CHAT_SYSTEM_TEMPLATE
-from services.core.chatbot.public_search_agent import _MEMORY_PROMPT, _TOOL_PROMPT
+from services.core.chatbot.native_memory_tool import MEMORY_RECALL_TOOL
+from services.core.chatbot.web_answer import PUBLIC_SEARCH_TOOL
 from services.core.chatbot.recent_context import DEFAULT_BATCH_SIZE, RecentContextStore
-from services.core.sandbox_dialogue_bridge import SANDBOX_EXEC_GUIDANCE
+from services.core.sandbox_dialogue_bridge import SANDBOX_EXEC_TOOL
 from services.core.surface_audit import audit_surfaces
 
 _CJK_RE = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
@@ -164,9 +165,9 @@ class TestPhase5PromptLayeringAndSurfaceAudit(unittest.TestCase):
     def test_system_and_tool_prompts_are_concise_english_and_separate_from_working_memory(self) -> None:
         for label, prompt in (
             ("CHAT_SYSTEM_TEMPLATE", CHAT_SYSTEM_TEMPLATE),
-            ("_MEMORY_PROMPT", _MEMORY_PROMPT),
-            ("_TOOL_PROMPT", _TOOL_PROMPT),
-            ("SANDBOX_EXEC_GUIDANCE", SANDBOX_EXEC_GUIDANCE),
+            ("memory_recall", MEMORY_RECALL_TOOL.prompt_guidance),
+            ("public_search", PUBLIC_SEARCH_TOOL.prompt_guidance),
+            ("sandbox", SANDBOX_EXEC_TOOL.prompt_guidance),
         ):
             with self.subTest(label=label):
                 self.assertTrue(prompt.strip())

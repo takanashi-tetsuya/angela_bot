@@ -11,6 +11,8 @@ import re
 from typing import Any
 from weakref import WeakValueDictionary
 
+from services.core.chatbot.adapter_contract import SendText
+from services.core.chatbot.call_options import accepts_keyword
 from services.core.chatbot.character_life import CharacterLife, private_desktop
 from services.core.chatbot.delivery import DeliveryLedger, write_exchange
 from services.core.chatbot.messages import split_reply_paragraphs
@@ -25,7 +27,6 @@ from packages.protocol.contracts.identity import PlatformIdentity
 from packages.protocol.contracts.memory import SOURCE_LEDGER_BACKENDS, uses_source_ledger
 
 logger = setup_logger(__name__)
-SendText = Callable[[str], Awaitable[None]]
 
 
 def _qq_static_reply(text: str) -> bool:
@@ -113,6 +114,11 @@ class DeliveryOutbox:
                       source_user_text: str, remember_user_text: bool, character_exchange: bool = False):
         """Bind a pending reply to its receipt, source text and original memory store."""
         payload["source_user_text"] = source_user_text
+        user_recorded_at = getattr(reply, "user_recorded_at", None)
+        if isinstance(user_recorded_at, str):
+            payload["user_recorded_at"] = user_recorded_at
+        if (getattr(reply, "generation_metadata", None) or {}).get("explicit_end") is True:
+            payload["explicit_end"] = True
         proposal = getattr(reply, "role_state_proposal", None)
         if proposal is not None:
             payload["role_state_proposal"] = proposal
@@ -134,7 +140,7 @@ class DeliveryOutbox:
             if getattr(reply, "dialog_clarification_of", None):
                 payload["dialog_clarification_of"] = list(reply.dialog_clarification_of)
         binder = getattr(self.memory, "bind_delivered_answer", None)
-        record = binder(identity, reply.memory, reply.text) if binder is not None else None
+        record = binder(identity, reply.memory, reply.text) if binder is not None and reply.text else None
         row = self.ledger.prepare(payload, claims, delivery_id=getattr(reply, "delivery_id", None),
                                   pending_answer=record is not None)
         if record is not None:
@@ -191,7 +197,8 @@ class DeliveryOutbox:
             PlatformIdentity(**payload["identity"]), session, payload["user_text"], payload["reply_text"],
             user_id=source, reply_id=exchange_turn_id(delivery_id, "assistant"),
             source_user_text=payload.get("source_user_text", payload.get("memory_user_text")),
-            delivered_at=delivered_at)
+            delivered_at=delivered_at,
+            user_recorded_at=payload.get("user_recorded_at") or payload.get("memory_recorded_at"))
 
     async def _commit_confirmed(self, delivery_id: str) -> None:
         row = self.ledger.get(delivery_id)
@@ -273,8 +280,13 @@ class DeliveryOutbox:
                     identity = PlatformIdentity(**payload["identity"])
                     if not life.allows(identity, payload["conversation_key"]):
                         continue
+                    project_kwargs = {"reply_text": payload.get("reply_text")} if accepts_keyword(life.project, "reply_text") else {}
                     life.project(self.memory, identity, payload["conversation_key"],
-                                 row["id"], payload.get("memory_store_identity"))
+                                 row["id"], payload.get("memory_store_identity"), **project_kwargs)
+                    if payload.get("explicit_end"):
+                        store = getattr(getattr(life, "runtime", None), "store", None)
+                        if store is not None:
+                            store.pause_after_input(exchange_turn_id(row["id"], "user"))
                 self.ledger.finish_handoff(row["id"])
             except Exception as exc:
                 logger.warning("Character handoff remains pending (%s)", type(exc).__name__)
@@ -302,7 +314,10 @@ class DeliveryOutbox:
                     self._answer_receipts.pop(row["id"], None)
             ledger.transition(row["id"], "prepared", "sending")
             try:
-                await send_final_reply(payload["reply_text"], send_text)
+                if payload.get("single_message") is True:
+                    await send_text(payload["reply_text"])
+                else:
+                    await send_final_reply(payload["reply_text"], send_text)
             except BaseException:
                 self._answer_receipts.pop(row["id"], None)
                 self._memory_receipts.pop(row["id"], None)

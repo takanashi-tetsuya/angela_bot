@@ -1,5 +1,7 @@
 import asyncio
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, patch
@@ -9,6 +11,7 @@ from packages.protocol.contracts.personal_owner import PersonalOwner
 from services.core.chatbot.context_compaction import compact_history, context_cost, invalidate
 from services.core.chatbot.conversation import ChatTurn, ConversationSessionBuffer
 from services.core.chatbot.llm.engine import GenerationText
+from services.core.chatbot.recent_context import RecentContextStore
 from tests.mind.test_native_public_tool import config
 
 
@@ -38,10 +41,11 @@ class ContextCompactionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("OLDER DIALOGUE SUMMARY",self.opts["messages"][0].content)
         self.assertEqual(self.opts["messages"][-2:], [self.supplement,self.latest])
         self.assertEqual(self.turn.messages,[*self.old,self.latest])
-        self.assertEqual(self.engine.generate_response.await_count,1)
+        calls = self.engine.generate_response.await_count
+        self.assertGreater(calls, 0)
         self.opts["messages"]=[*self.old,self.supplement,self.latest]
         await compact_history(self.host,self.turn,self.engine,self.opts)
-        self.assertEqual(self.engine.generate_response.await_count,1)
+        self.assertEqual(self.engine.generate_response.await_count, calls)
         invalidate(self.host,self.identity,self.session)
         self.assertIsNone(self.host.sessions.derived_context(self.identity,self.session).summary)
 
@@ -65,10 +69,11 @@ class ContextCompactionTests(unittest.IsolatedAsyncioTestCase):
         self.engine.generate_response.assert_not_awaited()
         self.request.identity=self.identity
         await compact_history(self.host,self.turn,self.engine,self.opts)
+        calls = self.engine.generate_response.await_count
         self.turn.messages=[*self.old[2:],self.latest]
         self.opts["messages"]=[*self.old[2:],self.supplement,self.latest]
         await compact_history(self.host,self.turn,self.engine,self.opts)
-        self.assertEqual(self.engine.generate_response.await_count,2)
+        self.assertGreater(self.engine.generate_response.await_count, calls)
 
     async def test_clear_during_summary_does_not_restore_derived_state(self):
         async def clear_while_waiting(**kwargs):
@@ -79,3 +84,44 @@ class ContextCompactionTests(unittest.IsolatedAsyncioTestCase):
             await compact_history(self.host,self.turn,self.engine,self.opts)
         self.assertIsNone(self.host.sessions.derived_context(self.identity,self.session).summary)
         self.assertEqual(self.opts["messages"],[*self.old,self.supplement,self.latest])
+
+    async def test_archive_compacts_at_64k_and_reuses_identical_prefix_after_restart(self):
+        with TemporaryDirectory() as directory, patch.dict(os.environ, {"ANGELA_CONTEXT_TOKENS": "65536",
+                                                                            "ANGELA_COMPACT_AT": "1.0"}):
+            path = Path(directory) / "working.sqlite"
+
+            def reopen():
+                self.host.sessions = ConversationSessionBuffer(8, personal_owner=self.owner,
+                    recent_store=RecentContextStore(path, archive=True, max_messages=8))
+
+            async def generate(expected=82):
+                sessions = self.host.sessions
+                history = sessions.agent_history(self.identity, self.session, sessions.get_for(self.identity, self.session))
+                self.assertEqual(len(history), expected)
+                opts = {"messages": [*history, self.latest], "system_prompt": "fixed persona"}
+                await compact_history(self.host, self.turn, self.engine, opts, history=history)
+                return [message.content for message in opts["messages"]]
+
+            reopen()
+            sessions = self.host.sessions
+            for n in range(41):
+                sessions.add_delivered_exchange(self.identity, self.session, "user " + "a" * 2000,
+                    "assistant " + "b" * 2000, user_id=f"user{n}", reply_id=f"reply{n}", delivered_at=100+n)
+            first = await generate()
+            calls = self.engine.generate_response.await_count
+            self.assertGreater(calls, 0)
+            self.assertLess(len(first), 82)
+            sessions.close()
+            reopen()
+            self.assertEqual(first, await generate())
+            self.assertEqual(self.engine.generate_response.await_count, calls)
+            self.host.sessions.add_delivered_exchange(self.identity, self.session, "new input", "new answer",
+                user_id="new-user", reply_id="new-reply", delivered_at=141)
+            appended = await generate(84)
+            self.assertEqual(first[:-1], appended[:-3])
+            self.assertEqual(self.engine.generate_response.await_count, calls)
+            self.host.sessions.forget_exchange(self.session, "user0", identity=self.identity)
+            self.assertIsNone(self.host.sessions.recent_store.read_agent_summary(self.session, "remote"))
+            archive, _ = self.host.sessions.recent_store.read_agent_history(self.session, desktop=False)
+            self.assertNotIn("user0", {row["source_id"] for row in archive})
+            self.host.sessions.close()

@@ -58,6 +58,10 @@ def _recent_turns(messages: Sequence[Turn]) -> tuple[list[dict], int]:
             parts = [{"id": source_id, "role": "user", "content": original_user},
                      {"id": source_id + ":generated-context", "role": "model_generated_context",
                       "content": generated}]
+        timestamp = getattr(turn, "history_timestamp", None)
+        if isinstance(timestamp, str):
+            for part in parts:
+                part["recorded_at"] = timestamp
         size = sum(len(part["content"]) for part in parts)
         if size > remaining:
             omitted += len(messages[-12:]) - len(recent)

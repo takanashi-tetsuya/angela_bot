@@ -7,8 +7,28 @@ import re
 import unicodedata
 from urllib.parse import urlsplit
 
+from services.core.personal_dialogue_turn import DialogueRead
 from .web_search import SearchResult
 from .web_terms import is_dotted_product
+from .tool_description import ToolDefinition, ToolDescription
+
+PUBLIC_SEARCH_TOOL = ToolDefinition(
+    name=DialogueRead.PUBLIC_NAME.value,
+    description=ToolDescription(
+        purpose="Search the public web for information relevant to the conversation.",
+        use_when="You want external information before answering, including topics, books, plot summaries, news, technical information or follow-ups from earlier turns.",
+        observation="ok: numbered public excerpts with source links; unavailable: no relevant public evidence; denied: empty query.",
+        limits="Read-only public search. Choose a query freely and refine it at most once after seeing the result.",
+    ),
+    properties={
+        "term": {"type": "string", "minLength": 1, "maxLength": 300,
+                 "description": "A public web search query."},
+    },
+    prompt_guidance=(
+        "When useful public excerpts are returned, continue the conversation naturally, "
+        "cite supported facts with [number], and do not invent links."
+    ),
+)
 
 
 # Only the first line can opt in. Debounced messages and image descriptions may follow it.
@@ -132,8 +152,9 @@ class WebEvidence:
     language: str = ""
     result_terms: tuple[str, ...] = ()
 
-    def writer_message(self) -> str:
-        return json.dumps({"query": self.query, "request_language": self.language, "results": [
+    def writer_message(self, *, recorded_at: str | None = None) -> str:
+        return json.dumps({"query": self.query, "request_language": self.language,
+                           **({"recorded_at": recorded_at} if recorded_at is not None else {}), "results": [
             {"id": idx, "host": urlsplit(result.url).hostname,
              **({"term": self.result_terms[idx - 1]} if self.result_terms else {}),
              "title": result.title, "excerpt": result.excerpt}

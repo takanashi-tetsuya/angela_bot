@@ -1,11 +1,36 @@
 """Transport-neutral message formatting helpers."""
 
+from difflib import SequenceMatcher
 import re
+from unicodedata import normalize
 
 from services.core.chatbot.trace.live import active, emit
 
 
 _SOURCE_HEADING = re.compile(r"(?:來源|来源|Sources)\n(?=\[\d+\])")
+_PROMPT_TIMESTAMP_PREFIX = re.compile(
+    r"\A(?:[ \t\r\n]*\[(?:Message|History) recorded at:[ \t]+"
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})"
+    r"\][ \t]*(?:\r\n|\n|\r|\Z))+", re.IGNORECASE | re.ASCII,
+)
+
+
+def strip_prompt_timestamp_prefix(text: str) -> str:
+    """Remove leading application timestamp labels echoed in model output."""
+    match = _PROMPT_TIMESTAMP_PREFIX.match(text)
+    return text[match.end():].lstrip("\r\n") if match else text
+
+
+def interim_message_key(text: str) -> str:
+    """Compare presentation variants without changing the outgoing text."""
+    return " ".join(normalize("NFKC", text).split())
+
+
+def similar_interim_messages(first: str, second: str) -> bool:
+    # Short updates tend to share stock phrases. Compare only longer messages.
+    left, right = first.replace(" ", ""), second.replace(" ", "")
+    return (min(len(left), len(right)) >= 96
+            and SequenceMatcher(None, left, right, autojunk=False).ratio() >= 0.88)
 
 
 def _trace_chunks(chunks: list[str], limit: int) -> list[str]:

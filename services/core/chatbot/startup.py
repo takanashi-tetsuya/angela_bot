@@ -68,7 +68,8 @@ async def create_runtime(runtime_type, *, memory_factory: Callable[[Path], Memor
             )
         )
         # Working context is independent of background character-life mode.
-        recent_store = RecentContextStore(PROJECT_ROOT / "data/recent_context.sqlite")
+        recent_store = RecentContextStore(PROJECT_ROOT / "data/recent_context.sqlite",
+                                         archive=character_life is not None, max_messages=working_memory_window)
         sessions = ConversationSessionBuffer(working_memory_window, recent_store=recent_store,
                                              personal_owner=personal_owner)
         request_planner = ChatRequestPlanner(
@@ -76,6 +77,14 @@ async def create_runtime(runtime_type, *, memory_factory: Callable[[Path], Memor
         )
         chat_engine = engine_factory("chat")
         fast_chat_engine = engine_factory("chat_fast")
+        # History preparation has its own configured route, independent of which
+        # writer (including its fallback) answers the conversation.
+        context_engine = None
+        if character_life is not None:
+            try:
+                context_engine = engine_factory("mind")
+            except (OSError, ValueError, RuntimeError):
+                logger.warning("Optional context preparation route unavailable")
         role_state_path = _project_path("AEVNEMA_ROLE_STATE_PATH", "data/role_state.sqlite")
         psychology = psychology_factory(fast_chat_engine, role_state_path)
         role_state_store = psychology.store if psychology else None
@@ -86,10 +95,14 @@ async def create_runtime(runtime_type, *, memory_factory: Callable[[Path], Memor
         memory_notes = MemoryNotes(
             _project_path("ANGELA_MEMORY_NOTES_PATH", "data/memory_notes.json"),
             personal_owner.telegram_id,
+            auto_flush=True,
         ) if personal_owner else None
+        if memory_notes is not None and character_life is not None and getattr(character_life, "runtime", None) is not None:
+            character_life.runtime.memory_notes = memory_notes
         coordinator = ConversationCoordinator(
             chat_engine=chat_engine,
             voice_chat_engine=fast_chat_engine,
+            context_engine=context_engine,
             memory_system=memory,
             system_prompt_factory=get_dynamic_system_prompt,
             persona_prompt_factory=get_dynamic_persona_prompt,

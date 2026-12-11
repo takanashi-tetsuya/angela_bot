@@ -284,11 +284,11 @@ def test_next_chat_remembers_only_the_delivered_question(tmp_path):
     async def run():
         history = ConversationSessionBuffer()
         received = []
-        async def process(*,text,conversation_key,**kw):
-            received.append((text,[m.content for m in history.get(conversation_key)]))
+        async def process(message, delivery):
+            received.append((message.text,[m.content for m in history.get(message.session_key)]))
             return True
         async def factory():
-            return SimpleNamespace(coordinator=SimpleNamespace(sessions=history),process_message=process)
+            return SimpleNamespace(coordinator=SimpleNamespace(sessions=history),handle_message=process)
         bus = EventBus()
         chat = DesktopChat(factory)
         for text in ("先月の結果よ。", "覚えておいて。"):

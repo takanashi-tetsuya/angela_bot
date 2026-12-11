@@ -47,7 +47,7 @@ async def run_console(options, *, input_function=input, output_function=print) -
 
 
 async def _run_session(options, input_function, output_function):
-    from services.core.chatbot.runtime import AdapterRuntime
+    from services.core.chatbot.adapter_support import AdapterDelivery, AdapterMessage, AdapterRuntime
     from packages.protocol.contracts.identity import PlatformIdentity
     from services.core.plugin_manager import load_memory
 
@@ -58,12 +58,17 @@ async def _run_session(options, input_function, output_function):
     async def send(text: str) -> None:
         output_function(text)
 
+    delivery = AdapterDelivery(send_text=send)
+
+    async def handle(text: str) -> bool:
+        return await runtime.handle_message(
+            AdapterMessage(identity=identity, text=text, conversation_key=session), delivery,
+        )
+
     try:
         if options.message is not None:
             for message in options.message:
-                if not await runtime.process_message(
-                    identity=identity, text=message, conversation_key=session, send_text=send,
-                ):
+                if not await handle(message):
                     return 1
             return 0
         output_function("Angela console. /quit 離開；/memory_status 查看記憶狀態。")
@@ -74,9 +79,7 @@ async def _run_session(options, input_function, output_function):
                 return 0
             if message.strip().casefold() in {"/quit", "/exit"}:
                 return 0
-            await runtime.process_message(
-                identity=identity, text=message, conversation_key=session, send_text=send,
-            )
+            await handle(message)
     finally:
         await runtime.close()
 

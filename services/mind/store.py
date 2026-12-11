@@ -24,7 +24,8 @@ _CARDS = {card.id: card for card in (
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS mind_state (
  owner TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 0, focus TEXT,
- consumed INTEGER NOT NULL DEFAULT 0, next_wake REAL NOT NULL DEFAULT 0);
+ consumed INTEGER NOT NULL DEFAULT 0, next_wake REAL NOT NULL DEFAULT 0,
+ wake_paused INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS events (
  seq INTEGER PRIMARY KEY, owner TEXT NOT NULL, id TEXT NOT NULL UNIQUE,
  producer TEXT NOT NULL, source_id TEXT NOT NULL, kind TEXT NOT NULL,
@@ -103,10 +104,12 @@ class MindStore:
             pass
         with self._connection() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 6:
+            if version > 7:
                 raise ValueError("This character journal needs a newer Core")
             with db:
                 db.executescript("BEGIN IMMEDIATE;\n" + _SCHEMA)
+                if "wake_paused" not in {r["name"] for r in db.execute("PRAGMA table_info(mind_state)")}:
+                    db.execute("ALTER TABLE mind_state ADD COLUMN wake_paused INTEGER NOT NULL DEFAULT 0")
                 if "speak" not in {r["name"] for r in db.execute("PRAGMA table_info(notes)")}:
                     db.execute("ALTER TABLE notes ADD COLUMN speak INTEGER NOT NULL DEFAULT 0")
                 if version < 2 and db.execute("SELECT 1 FROM sqlite_master WHERE name='activity_claims'").fetchone():
@@ -137,7 +140,7 @@ class MindStore:
                     db.execute("ALTER TABLE notes ADD COLUMN emotion TEXT NOT NULL DEFAULT 'neutral'")
                 if "utterance" not in {r["name"] for r in db.execute("PRAGMA table_info(notes)")}:
                     db.execute("ALTER TABLE notes ADD COLUMN utterance TEXT")
-                db.execute("PRAGMA user_version=6")
+                db.execute("PRAGMA user_version=7")
         with self._transaction() as db:
             db.execute("INSERT OR IGNORE INTO mind_state(owner) VALUES(?)", (self.owner,))
             if not db.execute("SELECT 1 FROM board WHERE owner=?", (self.owner,)).fetchone():
@@ -256,6 +259,24 @@ class MindStore:
         return MindEvent(**{k: row[k] for k in MindEvent.model_fields if k != "links"},
                          links=[origin[0]] if origin else [])
 
+    def research_event(self, event_id):
+        with self._transaction(write=False) as db:
+            row = db.execute("SELECT * FROM events WHERE owner=? AND id=? AND revoked=0",
+                             (self.owner, event_id)).fetchone()
+            return self._event_record(db, row) if row else None
+
+    def reviewed_event(self, event_id):
+        with self._transaction(write=False) as db:
+            return db.execute("SELECT 1 FROM events WHERE owner=? AND id=? AND reviewed=1 AND revoked=0",
+                              (self.owner, event_id)).fetchone() is not None
+
+    def pause_after_input(self, source_id):
+        """The foreground agent already handled this input and explicitly ended."""
+        with self._transaction() as db:
+            db.execute("""UPDATE events SET reviewed=1 WHERE owner=? AND producer='desktop.dialogue'
+                AND source_id=? AND kind='dialogue.delivered'""", (self.owner, source_id))
+            db.execute("UPDATE mind_state SET wake_paused=1,version=version+1 WHERE owner=?", (self.owner,))
+
     def _note_record(self, db, row):
         links = db.execute("""SELECT source FROM note_links WHERE owner=? AND note_id=? AND declared=1
                             ORDER BY rowid""", (self.owner, row["id"]))
@@ -305,6 +326,16 @@ class MindStore:
                            WHERE t.owner=? AND t.term IN ({slots}) AND n.valid=1
                            GROUP BY n.id ORDER BY COUNT(*) DESC,n.seq DESC LIMIT ?""",
                           (self.owner, *tokens, limit)).fetchall()
+
+    def research_notes(self, text):
+        with self._transaction(write=False) as db:
+            return [self._note_record(db, row) for row in self._matching_notes(db, text, 3)]
+
+    def research_history(self):
+        with self._transaction(write=False) as db:
+            return [self._event_record(db, row) for row in db.execute(
+                "SELECT * FROM events WHERE owner=? AND producer='research.public' AND audience='shareable' AND revoked=0 ORDER BY seq",
+                (self.owner,))]
 
     def _board(self, db):
         row = db.execute("SELECT * FROM board WHERE owner=?", (self.owner,)).fetchone()
@@ -367,6 +398,13 @@ class MindStore:
             self._write_board(db, version + 1, order, "user", eid, self.clock())
             return self._board(db)
 
+    def agent_notes(self):
+        """Read persistent, shareable reflections with their stable source IDs."""
+        with self._transaction(write=False) as db:
+            return [self._note_record(db, row) for row in db.execute(
+                "SELECT * FROM notes WHERE owner=? AND valid=1 AND audience='shareable' ORDER BY seq",
+                (self.owner,))]
+
     def snapshot(self) -> MindSnapshot:
         """Bounded evidence window, including older due and linked threads alongside new input."""
         with self._transaction(write=False) as db:
@@ -374,10 +412,10 @@ class MindStore:
             consumed = state["consumed"]
             batch = db.execute("""SELECT * FROM events WHERE owner=? AND reviewed=0 AND revoked=0
                                ORDER BY seq LIMIT 32""", (self.owner,)).fetchall()
-            # Even with a long backlog the newest human observations must be eligible this wake.
+            # Even with a long backlog the newest human observations and paired replies must be eligible this wake.
             latest = db.execute("""SELECT * FROM events WHERE owner=? AND producer='desktop.dialogue'
-                                AND kind='dialogue.delivered' AND reviewed=0 AND revoked=0
-                                ORDER BY seq DESC LIMIT 2""", (self.owner,)).fetchall()
+                                AND kind IN ('dialogue.delivered','dialogue.assistant') AND reviewed=0 AND revoked=0
+                                ORDER BY seq DESC LIMIT 4""", (self.owner,)).fetchall()
             pending = {r["id"]: r for r in [*batch, *latest]}
             batch = sorted(pending.values(), key=lambda r: r["seq"])
             watermark = batch[-1]["seq"] if batch else consumed
@@ -458,7 +496,8 @@ class MindStore:
             return MindSnapshot(owner=self.owner, version=state["version"], consumed_cursor=consumed, cursor=watermark,
                                 pending_events=list(pending), revisit=due["id"] if due else None,
                                 open_followups=[r["id"] for r in followups],
-                                next_wake=state["next_wake"], focus=state["focus"], board=board,
+                                next_wake=state["next_wake"], wake_paused=bool(state["wake_paused"]),
+                                focus=state["focus"], board=board,
                                 events=sorted(events.values(), key=lambda e: e.seq),
                                 notes=sorted(notes.values(), key=lambda n: n.at, reverse=True))
 
@@ -504,14 +543,14 @@ class MindStore:
         with self._transaction() as db:
             db.execute("UPDATE mind_state SET next_wake=? WHERE owner=?", (until, self.owner))
 
-    def _insert_note(self, db, snapshot, note, focus, now, wake):
+    def _insert_note(self, db, snapshot, note, focus, now, wake, *, revisited=False):
         evidence = [*snapshot.events, *snapshot.notes]
         audience = "local" if any(ref.audience == "local" for ref in evidence) else note.audience
-        db.execute("""INSERT INTO notes(owner,id,text,kind,activity,speak,utterance,at,revisit_at,audience,emotion)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+        db.execute("""INSERT INTO notes(owner,id,text,kind,activity,speak,utterance,at,revisit_at,audience,emotion,revisited)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
                    (self.owner, focus, note.text, note.kind, note.activity,
                     bool(note.utterance and (self.owner == "desktop:local" or self.owner.startswith("telegram:"))) or (note.speak and audience == "shareable"),
-                    note.utterance, now, wake, audience, note.emotion))
+                    note.utterance, now, wake, audience, note.emotion, int(revisited)))
         self._index_terms(db, self.owner, focus, note.text)
         # Withdrawal covers every input the model saw, even sources it did not explicitly cite.
         db.executemany("INSERT INTO note_links VALUES(?,?,?,?)",
@@ -570,7 +609,17 @@ class MindStore:
             if draft.note:
                 note = draft.note
                 focus = _stable("note", self.owner, state["version"] + 1)
-                self._insert_note(db, snapshot, note, focus, now, wake)
+                # Closing a due revisit without new input or a new open question/commitment
+                # records a concluding reflection without scheduling another revisit loop.
+                closing_reflection = (
+                    snapshot.revisit in evidence
+                    and draft.revisit_action == "close"
+                    and not snapshot.pending_events
+                    and note.kind not in {"question", "commitment"}
+                    and draft.intent is None
+                    and draft.sandbox_command is None
+                )
+                self._insert_note(db, snapshot, note, focus, now, wake, revisited=closing_reflection)
                 if draft.intent:
                     eid = _stable("effect", self.owner, focus)
                     mode = db.execute("SELECT mode FROM rollout WHERE owner=?", (self.owner,)).fetchone()
@@ -608,8 +657,8 @@ class MindStore:
                 consumed = remaining - 1
             else:
                 consumed = max(state["consumed"], snapshot.cursor)
-            db.execute("UPDATE mind_state SET version=version+1,focus=?,consumed=?,next_wake=? WHERE owner=?",
-                       (focus, consumed, wake, self.owner))
+            db.execute("UPDATE mind_state SET version=version+1,focus=?,consumed=?,next_wake=?,wake_paused=? WHERE owner=?",
+                       (focus, consumed, wake, int(draft.end_wake), self.owner))
             return True
 
     def apply_board_effects(self) -> int:
@@ -711,7 +760,8 @@ class MindStore:
                 LEFT JOIN notes n ON n.owner=? AND n.id=a.id
                 WHERE (e.id IS NULL AND n.id IS NULL) OR (n.id IS NOT NULL AND n.valid=0)
                    OR (e.id IS NOT NULL AND (e.revoked=1 OR NOT (
-                    e.producer IN ('desktop.dialogue','character.profile')
+                    e.producer IN ('desktop.dialogue','character.profile','sandbox.gateway')
+                    OR (e.producer IN ('research.public','schedule.self') AND e.audience='shareable')
                     OR (e.producer='mind.board' AND e.source_id='initial')
                     OR (e.producer='mind.renderer' AND e.kind='speech.result')
                    ))) LIMIT 1
@@ -796,3 +846,18 @@ class MindStore:
             if row and row["valid"] and row["audience"] == "shareable":
                 return {key: row[key] for key in ("id", "at", "text")}
             return None
+
+    def recent_remote_speech(self):
+        """Resolve the most recent completed speech safe to reuse on remote surfaces (no screen observations)."""
+        now = self.clock()
+        with self._transaction(write=False) as db:
+            row = db.execute("""SELECT c.execution AS id, c.note_id, e.at, COALESCE(n.utterance,n.text) AS text, n.valid
+                             FROM events e JOIN output_claims c ON c.owner=e.owner AND c.receipt=e.id
+                             JOIN notes n ON n.owner=c.owner AND n.id=c.note_id
+                             WHERE e.owner=? AND e.producer='mind.renderer' AND e.kind='speech.result'
+                             AND c.execution=e.source_id AND c.channel='speech' AND c.action='speak'
+                             AND c.status='completed' AND e.revoked=0 AND e.at BETWEEN ? AND ?
+                             ORDER BY e.seq DESC LIMIT 1""", (self.owner, now - 3600, now)).fetchone()
+        if row and row["valid"] and self.remote_text_allowed(row["note_id"]):
+            return {key: row[key] for key in ("id", "at", "text")}
+        return None
