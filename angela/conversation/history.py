@@ -43,6 +43,10 @@ class History:
         )
         return [_row(r) for r in rows]
 
+    def message(self, message_id: int) -> Row | None:
+        row = self.db.one("SELECT id, role, text, platform, at, turn_id FROM messages WHERE id = ?", (message_id,))
+        return _row(row) if row else None
+
     def rows_before(self, before: int, limit: int) -> list:
         """The last ``limit`` messages before a message id, within the current conversation."""
         rows = self.db.all(

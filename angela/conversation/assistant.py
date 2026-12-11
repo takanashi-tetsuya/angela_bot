@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -11,7 +12,7 @@ from angela.config import Config
 from angela.domain import Action, Channel, Emotion, Image, Inbound, Reply
 from angela.infra import clock
 from angela.infra.slot import InferenceSlot
-from angela.llm import LLM, LLMError
+from angela.llm import LLM, ContextTooLarge, LLMError
 from angela.memory import MemoryService
 from angela.memory.notes import NotesStore
 from angela.memory.writer import MemoryWriter
@@ -24,7 +25,7 @@ from angela.tools import ToolContext, ToolRegistry
 
 from . import commands, prompt, safety
 from .agent import RESPOND, AgentLoop, AgentResult, FinalTool
-from .context import ContextManager
+from .context import CURRENT, ContextManager
 from .events import EventStore, Journal, Turn
 from .history import History
 from .notifier import Notifier
@@ -34,6 +35,8 @@ log = logging.getLogger(__name__)
 
 EMPTY_REPLY = "ごめんね、うまく言葉にできなかった。もう一度話しかけてくれる？"
 MODEL_DOWN_REPLY = "ごめん、今ちょっと考えがまとまらないみたい。少し時間をおいて、もう一度話しかけてね。"
+TOO_LARGE_REPLY = ("ごめん、話が長すぎてモデルの枠（context_window）に収まらなかった。"
+                   "設定の context_window と max_output_tokens を確認してくれる？")
 BACKGROUND_HISTORY = 20
 
 
@@ -157,12 +160,17 @@ class Assistant:
                 screen=screen.context_line(self.s.mind, config, now), summary=summary, notes=tuple(notes),
                 hidden_notes=hidden, notices=notices.lines))
 
-        current = [prompt.user_message(line, images, vision=self.s.llm.supports_vision("chat"))]
+        current = [{**prompt.user_message(line, images, vision=self.s.llm.supports_vision("chat")), CURRENT: True}]
         schemas = self.s.tools.schemas() + [RESPOND.schema]
+        fit = functools.partial(self.s.context.fit, owner_message_id=message_id)
         try:
-            messages = await self.s.context.build(system, current, schemas, before=message_id)
+            messages = await self.s.context.build(system, current, schemas, before=message_id,
+                                                  owner_message_id=message_id)
             result = await self.agent.run(messages, ToolContext(platform=platform, owner_request=text),
-                                          journal=Journal(self.s.events, turn.id), fit=self.s.context.fit)
+                                          journal=Journal(self.s.events, turn.id), fit=fit)
+        except ContextTooLarge as exc:
+            log.error("the prompt does not fit the chat model's window: %s", exc)
+            return Reply(TOO_LARGE_REPLY, Emotion.SAD, Action.IDLE), Notices()
         except LLMError as exc:
             log.error("chat model unavailable: %s", exc)
             return Reply(MODEL_DOWN_REPLY, Emotion.SAD, Action.IDLE), Notices()
@@ -251,7 +259,7 @@ class Assistant:
         messages = [
             {"role": "system", "content": prompt.system_prompt(self.s.persona, context)},
             *prompt.history_messages(self.s.history.recent(BACKGROUND_HISTORY), config.owner.zone),
-            {"role": "user", "content": "[SYSTEM, not from the owner] " + instruction},
+            {"role": "user", "content": "[SYSTEM, not from the owner] " + instruction, CURRENT: True},
         ]
         try:
             result = await self.agent.run(messages, ToolContext("background", owner_request="", background=True),

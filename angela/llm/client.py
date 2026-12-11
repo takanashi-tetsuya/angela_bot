@@ -25,6 +25,10 @@ class LLMError(RuntimeError):
     pass
 
 
+class ContextTooLarge(LLMError):
+    """The request does not fit the model's window even after everything that can be shortened was."""
+
+
 @dataclass(frozen=True, slots=True)
 class ToolCall:
     id: str
@@ -93,6 +97,15 @@ class LLM:
         """The smallest window among the task's routes: a fallback must fit the same prompt."""
         return min(route.context_window for route in self.config.chain(task) or self.config.chain("chat"))
 
+    def reply_reserve(self, task: Task = "chat", max_tokens: int | None = None) -> int:
+        """Tokens kept free for the answer. Never more than a quarter of the window."""
+        route = (self.config.chain(task) or self.config.chain("chat"))[0]
+        return min(max_tokens or route.max_output_tokens, self.context_window(task) // 4)
+
+    def input_budget(self, task: Task = "chat", max_tokens: int | None = None) -> int:
+        """The most a prompt (messages and tool schemas) may take: the window minus the reply's room."""
+        return self.context_window(task) - self.reply_reserve(task, max_tokens)
+
     async def count_tokens(self, task: Task, messages: list[dict[str, Any]],
                            tools: list[dict[str, Any]] | None = None) -> int:
         route = (self.config.chain(task) or self.config.chain("chat"))[0]
@@ -129,11 +142,19 @@ class LLM:
         max_tokens: int | None = None,
         temperature: float | None = None,
     ) -> Completion:
+        # The last check before anything is sent: a request over the window is never sent.
+        budget = self.input_budget(task, max_tokens)
+        size = await self.count_tokens(task, messages, tools)
+        if size > budget:
+            raise ContextTooLarge(f"the {task} request needs about {size} tokens but only {budget} fit "
+                                  f"(window {self.context_window(task)} minus {self.reply_reserve(task, max_tokens)} "
+                                  "for the answer)")
         errors: list[str] = []
         for route in self.config.chain(task):
             try:
                 async with self.slot.request():
-                    completion = await self._call(route, messages, tools, json_schema, max_tokens, temperature)
+                    completion = await self._call(route, messages, tools, json_schema,
+                                                  max_tokens or self.reply_reserve(task), temperature)
                 self._calibrate(route.model, messages, tools, completion.prompt_tokens)
                 return completion
             except (httpx.HTTPError, LLMError, ValueError) as exc:
@@ -156,7 +177,9 @@ class LLM:
         return value
 
     async def _call(self, route: RouteConfig, messages, tools, json_schema, max_tokens, temperature) -> Completion:
-        body: dict[str, Any] = {"model": route.model, "messages": messages, **route.params}
+        # Keys starting with "_" are Angela's own bookkeeping and never reach the server.
+        sent = [{k: v for k, v in m.items() if not k.startswith("_")} for m in messages]
+        body: dict[str, Any] = {"model": route.model, "messages": sent, **route.params}
         if tools:
             body["tools"] = tools
         if json_schema is not None:

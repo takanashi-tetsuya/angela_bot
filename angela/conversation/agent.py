@@ -16,7 +16,7 @@ from angela.domain import Action, Emotion, Reply, ToolResult
 from angela.llm import LLM, ToolCall
 from angela.tools import ToolContext, ToolRegistry
 
-from .events import INTERRUPTED, Journal
+from .events import INTERRUPTED, NOT_RUN_BUDGET, Journal, pair_tool_calls
 
 log = logging.getLogger(__name__)
 
@@ -126,10 +126,13 @@ class AgentLoop:
                                      journal)
         while True:
             final_step = step >= self.max_steps
+            # On the last step only the final tool is offered, so the turn cannot end on an unanswered call.
+            offered = [final.schema] if final_step else schemas
             request = messages if not final_step else [*messages, {"role": "user", "content": final.nudge}]
+            request = pair_tool_calls(request)
             if fit is not None:
-                request = await fit(request, schemas)
-            completion = await self.llm.complete(task, request, tools=schemas)
+                request = await fit(request, offered)
+            completion = await self.llm.complete(task, request, tools=offered)
             step += 1
             calls = completion.tool_calls
             finals = [call for call in calls if call.name == final.name]
@@ -140,10 +143,19 @@ class AgentLoop:
                 result.final = finals[0].arguments
                 return result
             if not calls or final_step:
-                result.text = completion.content
+                message = completion.as_message()
                 if journal:
-                    journal.model(completion.as_message())
-                    journal.final({"text": completion.content.strip()})
+                    journal.model(message)
+                    # Calls the model made anyway on the last step are answered, never left open.
+                    for call in calls:
+                        if call.name != final.name:
+                            journal.tool_finished(call.id, call.name, NOT_RUN_BUDGET)
+                if finals:
+                    result.final = finals[0].arguments
+                else:
+                    result.text = completion.content
+                if journal:
+                    journal.final(result.final or {"text": completion.content.strip()})
                 return result
             message = completion.as_message()
             if journal:

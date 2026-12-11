@@ -55,6 +55,12 @@ class FakeLLM:
     def context_window(self, task: str = "chat") -> int:
         return self.window
 
+    def reply_reserve(self, task: str = "chat", max_tokens: int | None = None) -> int:
+        return min(max_tokens or 4096, self.window // 4)
+
+    def input_budget(self, task: str = "chat", max_tokens: int | None = None) -> int:
+        return self.window - self.reply_reserve(task, max_tokens)
+
     async def count_tokens(self, task, messages, tools=None) -> int:
         return estimate_messages(messages, tools)
 

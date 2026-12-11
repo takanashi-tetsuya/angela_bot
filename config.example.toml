@@ -20,12 +20,14 @@ model = "gpt-5.1"
 api_key_env = "OPENAI_API_KEY"
 vision = true
 context_window = 400000
+max_output_tokens = 4096    # room kept for the reply; at most a quarter of context_window
 
 [models.routes.local]
 base_url = "http://127.0.0.1:8080/v1"
 model = "local"
 timeout_seconds = 300
 context_window = 131072     # what llama-server was started with (-c 131072)
+max_output_tokens = 4096
 tokenize_url = "http://127.0.0.1:8080/tokenize"   # exact token counts; leave out to estimate
 
 # Each task lists routes in order; the next is tried when one fails.

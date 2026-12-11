@@ -33,6 +33,10 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+
+class TaskCancelled(Exception):
+    """The task was cancelled while Angela was working on it."""
+
 MAX_SLEEP_SECONDS = 60
 RECENT_CHAT_GRACE = timedelta(minutes=30)
 LAST_REFLECTION_KEY = "last_reflection_at"
@@ -56,7 +60,37 @@ class Mind:
         self.s = assistant.s
         self._wake = asyncio.Event()
         self._resume: list[Turn] = []
+        # Composition in progress, by task id, so cancelling the task stops it at once.
+        self._jobs: dict[int, asyncio.Future] = {}
+        self._cancelled: set[int] = set()
         assistant.turn_listeners.append(self.on_owner_turn)
+        self.s.mind.cancel_listeners.append(self.on_cancel)
+
+    def on_cancel(self, task_id: int) -> None:
+        self._cancelled.add(task_id)
+        job = self._jobs.get(task_id)
+        if job is not None:
+            job.cancel()
+
+    async def _cancellable(self, task_id: int, awaitable):
+        """Run the work on a task so that cancelling the task stops it; raises TaskCancelled then."""
+        job = asyncio.ensure_future(awaitable)
+        self._jobs[task_id] = job
+        try:
+            return await job
+        except asyncio.CancelledError:
+            if task_id in self._cancelled and job.cancelled():
+                raise TaskCancelled(task_id) from None
+            raise
+        finally:
+            self._jobs.pop(task_id, None)
+
+    def _drop(self, task: ScheduledTask) -> None:
+        """The task was cancelled while it ran: close its turn and send nothing."""
+        self._cancelled.discard(task.id)
+        if turn := self.s.events.running_for_task(task.id):
+            self.s.events.finish(turn.id, "cancelled")
+        log.info("task %s was cancelled while it ran; nothing was sent", task.id)
 
     def poke(self) -> None:
         self._wake.set()
@@ -128,7 +162,12 @@ class Mind:
 
     async def run_task(self, task: ScheduledTask) -> None:
         now = clock.utcnow()
-        task = self.s.mind.start(task, now)
+        started = self.s.mind.start(task, now)
+        if started is None:
+            log.info("task %s is no longer due (cancelled or already taken); skipped", task.id)
+            return
+        task = started
+        self._cancelled.discard(task.id)
         try:
             if task.kind in ("reminder", "research"):
                 await self._message_task(task)
@@ -145,6 +184,9 @@ class Mind:
             log.info("task %s gave way to the owner; it continues afterwards", task.id)
             self.s.mind.requeue(task, clock.utcnow())
             return
+        except TaskCancelled:
+            self._drop(task)
+            return
         except Exception as exc:  # noqa: BLE001 - one failed task must not stop the clock
             log.exception("task %s failed", task.id)
             result = f"error: {exc}"
@@ -156,9 +198,11 @@ class Mind:
         if not draft:
             instruction = (REMINDER if task.kind == "reminder" else RESEARCH).format(text=task.text)
             try:
-                async with self.s.slot.background_job():
-                    result = await self.assistant.background_turn(instruction, task_id=task.id)
+                result = await self._cancellable(task.id, self._compose(instruction, task.id))
                 draft = result.reply.text
+            except TaskCancelled:
+                self._drop(task)
+                return
             except Preempted:
                 log.info("task %s gave way to the owner; it continues afterwards", task.id)
                 self.s.mind.requeue(task, clock.utcnow())
@@ -174,7 +218,12 @@ class Mind:
             if not draft:
                 self.s.mind.retry(task, "the model wrote nothing", clock.utcnow())
                 return
-            self.s.mind.save_draft(task.id, draft)
+            if not self.s.mind.save_draft(task.id, draft):
+                self._drop(task)
+                return
+        if not self.s.mind.is_running(task.id):  # cancelled after the draft was written
+            self._drop(task)
+            return
         emotion, action = (Emotion.NEUTRAL, Action.REMIND) if task.kind == "reminder" else (Emotion.HAPPY, Action.SPEAK)
         platform = await self.assistant.deliver(Reply(draft, emotion, action))
         now = clock.utcnow()
@@ -183,6 +232,10 @@ class Mind:
         else:
             outcome = self.s.mind.retry(task, "no app could reach the owner", now)
             log.warning("task %s not delivered; now %s", task.id, outcome)
+
+    async def _compose(self, instruction: str, task_id: int):
+        async with self.s.slot.background_job():
+            return await self.assistant.background_turn(instruction, task_id=task_id)
 
     # ---- system work ------------------------------------------------------------
     async def glance(self) -> str:

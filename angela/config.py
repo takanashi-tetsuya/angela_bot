@@ -61,6 +61,8 @@ class RouteConfig(_Model):
     # Optional exact token counting, e.g. llama-server's http://127.0.0.1:8080/tokenize.
     # Without it Angela estimates with a margin and calibrates from the usage the server reports.
     tokenize_url: str = ""
+    # Room kept free in the window for the model's answer; also sent as max_tokens when a request names none.
+    max_output_tokens: int = Field(default=4096, ge=256, le=200_000)
     # Extra request fields passed through unchanged (reasoning_effort, chat_template_kwargs, ...).
     params: dict[str, object] = Field(default_factory=dict)
 

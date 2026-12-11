@@ -66,7 +66,7 @@ def build(config: Config, *, memory: MemoryService | None = None, llm: LLM | Non
     tools = ToolRegistry()
     tools.extend(memory_tools(memory, writer))
     tools.extend(note_tools(notes))
-    tools.extend(history_tools(history, zone))
+    tools.extend(history_tools(history, events, zone))
     tools.extend(schedule_tools(store, zone))
     if config.tools.web:
         tools.extend(web_tools())

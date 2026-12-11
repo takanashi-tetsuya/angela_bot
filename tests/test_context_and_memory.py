@@ -25,7 +25,8 @@ async def say(app, text):
 # ---- context window ------------------------------------------------------------
 async def test_long_conversation_is_compacted_into_a_stored_summary(tmp_path, memory):
     config = make_config(tmp_path, conversation={"keep_recent_messages": 4})
-    llm = FakeLLM(Completion("- Owner is planning a trip to Kyoto in May."), respond("いいね"))
+    llm = FakeLLM(Completion("- Owner talked about Kyoto."), Completion("- Owner is planning a trip to Kyoto in May."),
+                  respond("いいね"))
     llm.window = 8192
     app = build_app(config, llm, memory)
     history = app.assistant.s.history
@@ -33,8 +34,11 @@ async def test_long_conversation_is_compacted_into_a_stored_summary(tmp_path, me
         history.append("user", f"京都旅行の相談 その{index} " + "話" * 80, "telegram")
         history.append("assistant", f"返事 {index} " + "うん" * 40, "telegram")
     await say(app, "それで、宿はどうしよう？")
-    summarize, chat = llm.requests
-    assert summarize["task"] == "fast" and "京都旅行の相談 その0" in summarize["messages"][1]["content"]
+    # The fold is too big for one summary request, so it is summarized in two parts, the second building on the first.
+    first, second, chat = llm.requests
+    assert first["task"] == second["task"] == "fast"
+    assert "京都旅行の相談 その0" in first["messages"][1]["content"]
+    assert "EARLIER SUMMARY:\n- Owner talked about Kyoto." in second["messages"][1]["content"]
     messages = chat["messages"]
     assert "Owner is planning a trip to Kyoto in May." in messages[0]["content"]
     assert "その0 " not in "".join(str(m["content"]) for m in messages)  # folded away
@@ -77,13 +81,17 @@ async def test_fit_shortens_old_tool_results_inside_a_turn(tmp_path, memory):
     llm = FakeLLM()
     llm.window = 4096
     app = build_app(make_config(tmp_path), llm, memory)
-    messages = [{"role": "system", "content": "s"},
-                {"role": "tool", "tool_call_id": "1", "content": "data " * 3000},
-                {"role": "tool", "tool_call_id": "2", "content": "more"},
-                {"role": "user", "content": "q"}]
+    asked = {"role": "assistant", "content": "", "tool_calls": [{"id": "1", "type": "function",
+             "function": {"name": "read_web_page", "arguments": "{}"}}]}
+    again = {"role": "assistant", "content": "", "tool_calls": [{"id": "2", "type": "function",
+             "function": {"name": "read_web_page", "arguments": "{}"}}]}
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "q"},
+                asked, {"role": "tool", "tool_call_id": "1", "content": "data " * 3000},
+                again, {"role": "tool", "tool_call_id": "2", "content": "more"}]
     fitted = await app.assistant.s.context.fit(messages, [])
-    assert len(fitted[1]["content"]) < 1000 and "shortened" in fitted[1]["content"]
-    assert fitted[2:] == messages[2:]
+    assert len(fitted[3]["content"]) < 2000 and "cut to fit" in fitted[3]["content"]
+    assert fitted[4:] == messages[4:]
+    assert await llm.count_tokens("chat", fitted) <= llm.input_budget()
 
 
 # ---- token counting ------------------------------------------------------------

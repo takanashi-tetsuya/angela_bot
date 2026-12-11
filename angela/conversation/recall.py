@@ -44,7 +44,7 @@ async def plan_queries(llm: LLM, recent: list[dict[str, Any]], text: str) -> lis
     prompt = [
         {"role": "system", "content": PLAN_PROMPT.format(n=MAX_QUERIES)},
         {"role": "user", "content": "RECENT CONVERSATION:\n" + ("\n".join(lines) or "(none)")
-                                    + f"\n\nNEW MESSAGE FROM THE OWNER:\n{text}"},
+                                    + f"\n\nNEW MESSAGE FROM THE OWNER:\n{text[:2000]}"},
     ]
     data = await llm.complete_json("fast", prompt, PLAN_SCHEMA, max_tokens=200)
     queries = data.get("queries")
@@ -57,7 +57,7 @@ async def recall(llm: LLM, memory: MemoryService, recent: list[dict[str, Any]], 
                  limit: int, plan: bool) -> list[MemoryItem]:
     if not limit or not text.strip():
         return []
-    queries = [text]
+    queries = [text[:1000]]
     if plan:
         try:
             queries = await plan_queries(llm, recent, text)

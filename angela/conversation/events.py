@@ -21,6 +21,53 @@ TRACE_RESULT_CHARS = 1500
 
 INTERRUPTED = ("Not run again: this action had already started when Angela restarted, and its result is "
                "unknown. Tell the owner it may or may not have happened, and ask before trying it again.")
+# Every tool call in a transcript gets exactly one result; these stand in for calls that never ran.
+NOT_RUN_BUDGET = "Not run: the tool budget for this turn was used up."
+NOT_RUN_STOPPED = "Not run: the turn was stopped before this call ran."
+NOT_RUN_MISSING = "Not run: no result was recorded for this call."
+
+
+def read_hint(event_id: int | None) -> str:
+    if event_id is None:
+        return ""
+    return f"; the full result is saved: read_full(source='tool_result', id={event_id})"
+
+
+def pair_tool_calls(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Give every assistant tool call exactly one result right after it, in call order, and drop results
+    nobody asked for.
+
+    OpenAI-compatible servers reject a transcript where a call has no result, or a result has no call.
+    """
+    out: list[dict[str, Any]] = []
+    calls: list[str] = []  # call ids of the latest assistant message, in order
+    results: dict[str, dict[str, Any]] = {}
+
+    def close() -> None:
+        for call_id in calls:
+            out.append(results.get(call_id) or {"role": "tool", "tool_call_id": call_id, "content": NOT_RUN_MISSING})
+        calls.clear()
+        results.clear()
+
+    for message in messages:
+        role = message.get("role")
+        if role == "tool":
+            call_id = message.get("tool_call_id")
+            if call_id in calls and call_id not in results:
+                results[call_id] = message
+            continue  # an orphan or repeated result: its call is not waiting for one
+        close()
+        if role == "assistant" and message.get("tool_calls"):
+            unique = []
+            for call in message["tool_calls"]:
+                if call["id"] not in calls:
+                    calls.append(call["id"])
+                    unique.append(call)
+            if len(unique) != len(message["tool_calls"]):
+                message = {**message, "tool_calls": unique}
+        out.append(message)
+    close()
+    return out
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +90,8 @@ class Replay:
     open_calls: dict[str, tuple[str, dict[str, Any], bool]] = field(default_factory=dict)
     steps: int = 0
     final: dict[str, Any] | None = None
+    # call id -> id of the event that holds its full result
+    result_ids: dict[str, int] = field(default_factory=dict)
 
 
 def _turn(row) -> Turn:
@@ -80,6 +129,8 @@ class EventStore:
         return _turn(row) if row else None
 
     def finish(self, turn_id: str, status: str, *, reported: bool = True) -> None:
+        if status != "completed":
+            self.close_open_calls(turn_id)
         self.db.execute("UPDATE turns SET status = ?, reported = ?, updated_at = ? WHERE id = ?",
                         (status, 1 if reported else 0, clock.iso(clock.utcnow()), turn_id))
 
@@ -91,10 +142,18 @@ class EventStore:
         for turn_id in turn_ids:
             self.db.execute("UPDATE turns SET reported = 1 WHERE id = ?", (turn_id,))
 
+    def close_open_calls(self, turn_id: str) -> None:
+        """A turn that ends early still answers every call it made, so its transcript stays valid."""
+        for call_id, (name, _, started) in self.replay(turn_id).open_calls.items():
+            self.add(turn_id, "tool_result", INTERRUPTED if started else NOT_RUN_STOPPED, call_id=call_id, name=name)
+
     def interrupted_actions(self, turn_id: str) -> list[str]:
         """Names of side-effect tools that started in this turn and never finished."""
         replay = self.replay(turn_id)
-        return [name for name, _, started in replay.open_calls.values() if started]
+        closed = [row["name"] for row in self.db.all(
+            "SELECT name FROM events WHERE turn_id = ? AND type = 'tool_result' AND payload = ? ORDER BY id",
+            (turn_id, json.dumps(INTERRUPTED, ensure_ascii=False)))]
+        return closed + [name for name, _, started in replay.open_calls.values() if started]
 
     # ---- events -----------------------------------------------------------
     def add(self, turn_id: str, kind: str, payload: Any, *, call_id: str = "", name: str = "") -> None:
@@ -119,6 +178,7 @@ class EventStore:
             elif row["type"] == "tool_result":
                 state.messages.append({"role": "tool", "tool_call_id": row["call_id"], "content": payload})
                 state.open_calls.pop(row["call_id"], None)
+                state.result_ids[row["call_id"]] = int(row["id"])
             elif row["type"] == "final":
                 state.final = payload
         return state
@@ -127,7 +187,8 @@ class EventStore:
         """The tool work of a finished turn, for later prompts: no final call, long results shortened."""
         messages: list[dict[str, Any]] = []
         dropped: set[str] = set()
-        for message in self.replay(turn_id).messages:
+        replay = self.replay(turn_id)
+        for message in replay.messages:
             if message["role"] == "assistant":
                 calls = []
                 for call in message.get("tool_calls") or ():
@@ -140,9 +201,37 @@ class EventStore:
             elif message["tool_call_id"] not in dropped:
                 content = str(message["content"])
                 if len(content) > TRACE_RESULT_CHARS:
-                    content = content[:TRACE_RESULT_CHARS] + f"\n[... {len(content) - TRACE_RESULT_CHARS} more characters]"
+                    hint = read_hint(replay.result_ids.get(message["tool_call_id"]))
+                    content = (content[:TRACE_RESULT_CHARS]
+                               + f"\n[... {len(content) - TRACE_RESULT_CHARS} more characters{hint}]")
                 messages.append({**message, "content": content})
-        return messages
+        return pair_tool_calls(messages)
+
+    # ---- looking up old results ----------------------------------------------------
+    def result_id(self, call_id: str) -> int | None:
+        row = self.db.one("SELECT id FROM events WHERE type = 'tool_result' AND call_id = ? ORDER BY id DESC LIMIT 1",
+                          (call_id,))
+        return int(row["id"]) if row else None
+
+    def result(self, event_id: int) -> tuple[str, str, str] | None:
+        """(tool name, time, full text) of one recorded tool result."""
+        row = self.db.one("SELECT name, at, payload FROM events WHERE id = ? AND type = 'tool_result'", (event_id,))
+        return (row["name"], row["at"], str(json.loads(row["payload"]))) if row else None
+
+    def search_results(self, terms: list[str], limit: int = 10) -> list[tuple[int, str, str, str]]:
+        """Recorded tool results that contain every term, newest first: (event id, tool, time, full text)."""
+        terms = [term.strip() for term in terms if term.strip()][:5]
+        if not terms:
+            return []
+        where = " AND ".join("payload LIKE ? ESCAPE '\\'" for _ in terms)
+        values = [f"%{_escape(json.dumps(term, ensure_ascii=False)[1:-1])}%" for term in terms]
+        rows = self.db.all(f"SELECT id, name, at, payload FROM events WHERE type = 'tool_result' AND {where}"
+                           " ORDER BY id DESC LIMIT ?", (*values, limit))
+        return [(int(row["id"]), row["name"], row["at"], str(json.loads(row["payload"]))) for row in rows]
+
+
+def _escape(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _arguments(call: dict[str, Any]) -> dict[str, Any]:

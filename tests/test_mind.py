@@ -129,9 +129,9 @@ async def test_reflection_is_an_agent_turn_and_respects_outreach_limits(tmp_path
     store = app.assistant.s.mind
     store.ensure_system_task("reflection", 120, clock.utcnow())
     reflection = store.system_task("reflection")
-    await app.mind.run_task(store.start(reflection, clock.utcnow()))
+    await app.mind.run_task(reflection)
     assert "sent" in store.task(reflection.id).last_result
-    await app.mind.run_task(store.start(store.task(reflection.id), clock.utcnow()))
+    await app.mind.run_task(store.task(reflection.id))
     assert "held" in store.task(reflection.id).last_result
     assert [r.text for r in inbox.replies] == ["元気？"]
     assert store.recent_thoughts() == ["考え事", "また"]

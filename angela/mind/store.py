@@ -1,6 +1,7 @@
 """Persistent state for Angela's own time: scheduled tasks, thoughts and outreach."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -59,6 +60,8 @@ class MindStore:
 
     def __init__(self, db: Database) -> None:
         self.db = db
+        # Called with the id of a task the owner (or Angela) cancelled, so work in progress on it stops.
+        self.cancel_listeners: list[Callable[[int], None]] = []
 
     # tasks
     def add_task(self, kind: str, text: str, run_at: datetime, *, interval_seconds: int | None = None,
@@ -100,13 +103,21 @@ class MindStore:
                                  " WHERE status = 'running'")
         return cursor.rowcount
 
-    def start(self, task: ScheduledTask, now: datetime) -> ScheduledTask:
-        self.db.execute("UPDATE tasks SET status = 'running', due_at = COALESCE(due_at, ?), updated_at = ?"
-                        " WHERE id = ?", (clock.iso(task.next_run_at), clock.iso(now), task.id))
-        return self.task(task.id)
+    # Every change of state below is one conditional UPDATE: it applies only from the state the caller
+    # expects, so a task cancelled meanwhile (or picked up by someone else) is never started or revived.
+    def start(self, task: ScheduledTask, now: datetime) -> ScheduledTask | None:
+        """pending/waiting -> running. None when the task was cancelled, finished or taken meanwhile."""
+        cursor = self.db.execute(
+            "UPDATE tasks SET status = 'running', due_at = COALESCE(due_at, next_run_at), updated_at = ?"
+            " WHERE id = ? AND status IN ('pending', 'waiting')", (clock.iso(now), task.id))
+        return self.task(task.id) if cursor.rowcount else None
 
-    def save_draft(self, task_id: int, draft: str) -> None:
-        self.db.execute("UPDATE tasks SET draft = ? WHERE id = ?", (draft, task_id))
+    def is_running(self, task_id: int) -> bool:
+        return self.db.one("SELECT 1 FROM tasks WHERE id = ? AND status = 'running'", (task_id,)) is not None
+
+    def save_draft(self, task_id: int, draft: str) -> bool:
+        cursor = self.db.execute("UPDATE tasks SET draft = ? WHERE id = ? AND status = 'running'", (draft, task_id))
+        return cursor.rowcount > 0
 
     def requeue(self, task: ScheduledTask, now: datetime) -> None:
         """Background work gave way to the owner; it runs again once the owner is done."""
@@ -127,6 +138,8 @@ class MindStore:
     def retry(self, task: ScheduledTask, error: str, now: datetime) -> str:
         """Delivery or work failed: wait and try again, or give up a day after the task came due."""
         task = self.task(task.id)
+        if task.status != "running":
+            return task.status  # cancelled meanwhile: nothing to retry
         attempts = task.attempts + 1
         due = task.due_at or task.next_run_at
         retry_at = now + retry_delay(attempts)
@@ -136,15 +149,16 @@ class MindStore:
                 # The next occurrence replaces this one.
                 self.db.execute(
                     "UPDATE tasks SET status = 'pending', next_run_at = ?, attempts = 0, due_at = NULL, draft = '',"
-                    " last_result = ?, last_error = ?, reported = 0, updated_at = ? WHERE id = ?",
+                    " last_result = ?, last_error = ?, reported = 0, updated_at = ? WHERE id = ? AND status = 'running'",
                     (clock.iso(following), "missed", error[:300], clock.iso(now), task.id))
                 return "missed"
         elif now - due >= GIVE_UP_AFTER:
             self.db.execute("UPDATE tasks SET status = 'failed', attempts = ?, last_error = ?, reported = 0,"
-                            " updated_at = ? WHERE id = ?", (attempts, error[:300], clock.iso(now), task.id))
+                            " updated_at = ? WHERE id = ? AND status = 'running'",
+                            (attempts, error[:300], clock.iso(now), task.id))
             return "failed"
         self.db.execute("UPDATE tasks SET status = 'waiting', attempts = ?, next_run_at = ?, last_error = ?,"
-                        " updated_at = ? WHERE id = ?",
+                        " updated_at = ? WHERE id = ? AND status = 'running'",
                         (attempts, clock.iso(retry_at), error[:300], clock.iso(now), task.id))
         return "waiting"
 
@@ -164,8 +178,12 @@ class MindStore:
         return next_run
 
     def cancel_task(self, task_id: int) -> bool:
-        cursor = self.db.execute("UPDATE tasks SET status = 'cancelled' WHERE id = ? AND created_by != 'system'"
-                                 " AND status IN ('pending', 'running', 'waiting')", (task_id,))
+        cursor = self.db.execute("UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE id = ?"
+                                 " AND created_by != 'system' AND status IN ('pending', 'running', 'waiting')",
+                                 (clock.iso(clock.utcnow()), task_id))
+        if cursor.rowcount:
+            for listener in self.cancel_listeners:
+                listener(task_id)
         return cursor.rowcount > 0
 
     def system_task(self, kind: str) -> ScheduledTask | None:
