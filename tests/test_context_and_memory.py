@@ -2,6 +2,7 @@
 import asyncio
 
 import httpx
+import pytest
 
 from angela.config import ModelsConfig
 from angela.conversation import commands
@@ -246,3 +247,42 @@ def _ctx():
 
     return ToolContext("telegram", "")
 
+
+
+async def test_shutdown_releases_local_qdrant_even_if_flush_fails(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from angela.app import build
+
+    config = make_config(tmp_path, logging={"api_requests": True})
+    app = build(config)
+    monkeypatch.setattr(app.assistant.s.writer, "flush", AsyncMock(side_effect=RuntimeError("test failure")))
+    with pytest.raises(RuntimeError, match="test failure"):
+        await app.close()
+    # Keep the previous app referenced so __del__ cannot release the lock for us.
+    second = build(config)
+    await second.close()
+
+
+async def test_shutdown_does_not_submit_an_inflight_memory_batch_twice(tmp_path, monkeypatch, memory):
+    app = build_app(make_config(tmp_path, memory={"batch_size": 1}), FakeLLM(), memory)
+    started, finish = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def ingest(messages, metadata):
+        calls.append(messages)
+        started.set()
+        await finish.wait()
+
+    monkeypatch.setattr(memory, "ingest", ingest)
+    writer = app.assistant.s.writer
+    writer.owner_said("once", "telegram")
+    task = asyncio.create_task(writer.run())
+    await asyncio.wait_for(started.wait(), 3)
+    task.cancel()
+    await asyncio.sleep(0)
+    finish.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await app.close()
+    assert len(calls) == 1

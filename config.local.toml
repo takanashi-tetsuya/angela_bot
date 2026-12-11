@@ -27,7 +27,11 @@ dims = 1024
 
 [voice]
 engine = "qwen"
+qwen_resident = true
 microphone = false
+
+[logging]
+api_requests = false
 
 [tools]
 web = true

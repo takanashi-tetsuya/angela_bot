@@ -4,7 +4,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import os
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -13,8 +15,12 @@ from typing import Protocol
 
 from angela.config import Config, VoiceConfig
 from angela.infra.process import run_process
+from angela.local.media import worker_binary
+
+from .qwen import STYLES, VECTOR, QwenWorker, speaker_vector, vector
 
 MAX_TEXT = 1200
+log = logging.getLogger(__name__)
 
 
 class SpeechError(RuntimeError):
@@ -156,6 +162,7 @@ class QwenEngine:
     xvector_only: bool = False
     device: str = "cpu"
     name: str = "qwen"
+    worker: QwenWorker | None = None
 
     def problem(self) -> str | None:
         if not self.binary.is_file() or not os.access(self.binary, os.X_OK):
@@ -166,13 +173,39 @@ class QwenEngine:
                 return f"Qwen3-TTS 缺少模型檔案：{name}"
             if path.with_name(path.name + ".aria2").exists():
                 return f"Qwen3-TTS 模型尚未下載完成：{name}"
-        if self.speaker is not None and not self.speaker.is_file():
-            return f"找不到聲線檔案：{self.speaker}"
+        if self.speaker:
+            try:
+                if self.speaker.is_dir():
+                    for name in {"base", *STYLES.values()}:
+                        vector(self.speaker / f"{name}.bin")
+                elif self.speaker.suffix.lower() == ".qvoice":
+                    if not self.speaker.is_file():
+                        return f"找不到聲線檔案：{self.speaker}"
+                else:
+                    vector(self.speaker)
+            except (OSError, ValueError) as exc:
+                return f"Qwen3-TTS 聲線檔案錯誤：{exc}"
         return None
+
+    def _speaker(self, emotion: str, intensity: float) -> bytes:
+        if self.speaker:
+            if self.speaker.is_dir():
+                return speaker_vector(self.speaker, emotion, intensity)
+            return VECTOR.pack(*vector(self.speaker))
+        preset, _ = QWEN_EMOTIONS.get(emotion, (None, 0.0))
+        if not preset or not intensity:
+            return b""
+        style = "ang" if preset == "anger" else preset
+        return VECTOR.pack(*vector(self.assets / f"presets/emovoice/{QWEN_SPEAKER}_{style}.bin"))
 
     def argv(self, text: str, emotion: str, intensity: float, output: Path) -> list[str | Path]:
         preset, tempo = QWEN_EMOTIONS.get(emotion, (None, 0.0))
-        voice: list[str | Path] = ["-s", QWEN_SPEAKER] if self.speaker is None else ["--load-voice", self.speaker]
+        speaker = self.speaker
+        if speaker and speaker.is_dir():
+            speaker = output.with_name("speaker.bin")
+            speaker.write_bytes(self._speaker(emotion, intensity))
+            preset = None  # the learned vector already contains the emotion
+        voice: list[str | Path] = ["-s", QWEN_SPEAKER] if speaker is None else ["--load-voice", speaker]
         if self.xvector_only:
             voice += ["--xvector-only"]
         argv: list[str | Path] = [self.binary, "-d", self.model, *voice, "-l", "Japanese", "--backend", self.device,
@@ -191,6 +224,9 @@ class QwenEngine:
         _check_text(text)
         if problem := self.problem():
             raise SpeechError(problem)
+        if self.worker is not None:
+            _, tempo = QWEN_EMOTIONS.get(emotion, (None, 0.0))
+            return await self.worker.synthesize(text, self._speaker(emotion, intensity), 1 + tempo * intensity)
         with TemporaryDirectory(prefix="angela-qwen-") as folder:
             output = Path(folder, "speech.wav")
             # The engine finds its emotion presets relative to its working directory.
@@ -212,3 +248,26 @@ def build_engine(config: Config) -> SpeechEngine | None:
                           speaker=config.path(voice.qwen_speaker) if voice.qwen_speaker else None,
                           xvector_only=voice.qwen_xvector_only, device=voice.qwen_device)
     return None
+
+
+@asynccontextmanager
+async def desktop_engine(config: Config):
+    engine = build_engine(config)
+    if engine is None:
+        yield None
+        return
+    if problem := engine.problem():
+        log.warning("Voice unavailable: %s", problem)
+    elif isinstance(engine, QwenEngine) and config.voice.resident_qwen:
+        worker = QwenWorker(worker_binary(config.home), engine.model, _child_env(OPENBLAS_NUM_THREADS="1"))
+        try:
+            await worker.start()
+            engine.worker = worker
+        except (OSError, TimeoutError) as exc:
+            log.warning("Cannot preload Qwen3-TTS (%s), using per-clause synthesis", exc)
+    try:
+        log.info("Desktop voice: %s (%s)", engine.name, config.voice.qwen_speaker or "default")
+        yield engine
+    finally:
+        if isinstance(engine, QwenEngine) and engine.worker:
+            await engine.worker.close()

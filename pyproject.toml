@@ -44,7 +44,7 @@ angela = "angela.__main__:main"
 include = ["angela", "angela.*"]
 
 [tool.setuptools.package-data]
-"angela" = ["persona/*.toml", "sandbox/guardian_prompts/*.md", "infra/migrations/*.sql",
+"angela" = ["voice/*.c", "persona/*.toml", "sandbox/guardian_prompts/*.md", "infra/migrations/*.sql",
             "surfaces/desktop/kwin/*.js"]
 
 [tool.pytest.ini_options]

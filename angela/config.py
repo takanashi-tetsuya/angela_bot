@@ -225,22 +225,34 @@ class VoiceConfig(_Model):
 
     # "stellar" (the local emotion voice pack), "qwen" (the qwen_tts command) or "off".
     engine: Literal["off", "stellar", "qwen"] = "off"
-    stellar_dir: str = "local_assets/voice/stellar"
-    qwen_binary: str = ".cache/voice/qwen3-tts/qwen_tts"
+    stellar_dir: str = "assets/voice/stellar"
+    qwen_binary: str = "assets/voice/qwen3-tts/qwen_tts"
     # Directory of the engine's presets; empty means the binary's own directory.
     qwen_assets: str = ""
-    qwen_model: str = ".cache/voice/qwen3-tts/qwen3-tts-0.6b"
-    # Optional speaker embedding (.bin). Empty uses the built-in Japanese voice.
+    qwen_model: str = "assets/voice/qwen3-tts/qwen3-tts-0.6b"
+    # Optional speaker embedding or a directory of learned emotion vectors.
     qwen_speaker: str = ""
+    qwen_resident: bool = True
     # Set for a fine-tuned CustomVoice model that should use only the speaker embedding.
     qwen_xvector_only: bool = False
     qwen_device: Literal["cpu", "cuda"] = "cpu"
     # Microphone input on the desktop, recognized locally with whisper.cpp.
     microphone: bool = False
     whisper_binary: str = "whisper-cli"
-    whisper_model: str = "data/models/whisper/ggml-small-q5_1.bin"
+    whisper_model: str = "assets/models/whisper/ggml-small-q5_1.bin"
     # A smaller model for the live captions while you speak; empty uses whisper_model.
-    whisper_preview_model: str = "data/models/whisper/ggml-tiny-q5_1.bin"
+    whisper_preview_model: str = "assets/models/whisper/ggml-tiny-q5_1.bin"
+
+    @property
+    def resident_qwen(self) -> bool:
+        return (self.engine == "qwen" and self.qwen_resident and self.qwen_device == "cpu"
+                and self.qwen_binary == "assets/voice/qwen3-tts/qwen_tts"
+                and self.qwen_model == "assets/voice/qwen3-tts/qwen3-tts-0.6b"
+                and not self.qwen_xvector_only and not self.qwen_speaker.lower().endswith(".qvoice"))
+
+
+class LoggingConfig(_Model):
+    api_requests: bool = False
 
 
 class PerceptionConfig(_Model):
@@ -269,6 +281,7 @@ class PlatformsConfig(_Model):
 
 class Config(_Model):
     home: Path
+    logging: LoggingConfig = Field(default_factory=LoggingConfig)
     owner: OwnerConfig = Field(default_factory=OwnerConfig)
     persona: str = "angela"
     models: ModelsConfig

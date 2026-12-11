@@ -67,7 +67,13 @@ class MemoryWriter:
             self._wake.clear()
             if self._batch_ready():
                 async with self.slot.background():
-                    await self.write_due()
+                    # Finish marking this batch before the shutdown flush selects pending rows.
+                    batch = asyncio.create_task(self.write_due())
+                    try:
+                        await asyncio.shield(batch)
+                    except asyncio.CancelledError:
+                        await batch
+                        raise
 
     def _batch_ready(self) -> bool:
         now = clock.utcnow()

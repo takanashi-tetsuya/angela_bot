@@ -1,20 +1,33 @@
 # Private configuration and runtime state
 .env
+.env~
 /config.toml
+/config.toml~
 data/
 logs/
 *.sqlite*
 *.db
-
 .cache/
 
-# Model weights
+# Only public project artwork and motion data belong in Git.
+# Ignore entire local packs, including manifests, textures, clips and keys.
+/assets/*
+!/assets/animations/
+/local_assets/
+*.pmx
+*.pmd
+*.vrm
+*.glb
+*.gltf
+*.fbx
+*.qvoice
 *.gguf
 *.safetensors
 *.bin
 *.onnx
 *.pt
 *.pth
+*.ckpt
 
 # Python
 .venv/
@@ -31,10 +44,12 @@ dist/
 desktop/override.cfg
 desktop/native/build/
 
-# Private character and audio assets
+# Public fallback, never other models or textures in the same directory
+!/assets/characters/
 /assets/characters/*
 !/assets/characters/placeholder/
-/assets/audio/*
-!/assets/audio/.gitkeep
-/local_assets/*
-!/local_assets/.gitkeep
+/assets/characters/placeholder/*
+!/assets/characters/placeholder/icon.png
+!/assets/characters/placeholder/icon.png.import
+!/assets/characters/placeholder/observatory.glb
+!/assets/characters/placeholder/observatory.glb.import

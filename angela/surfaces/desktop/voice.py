@@ -69,6 +69,7 @@ class DesktopVoice:
                 self.epoch = epoch
                 await self.stop()
                 self.read_aloud = payload.get("enabled") is True
+                log.info("Desktop read-aloud %s", "enabled" if self.read_aloud else "disabled")
                 if self.read_aloud:
                     problem = "沒有設定語音引擎（config.toml 的 [voice] engine）。" if self.engine is None \
                         else self.engine.problem()
@@ -159,6 +160,7 @@ class DesktopVoice:
         seconds = 0.0
         try:
             if clauses:
+                log.info("Synthesizing %d clause(s) with %s (%s)", len(clauses), self.engine.name, emotion)
                 pending = asyncio.create_task(self.engine.synthesize(clauses[0], emotion, intensity))
             for index, clause in enumerate(clauses):
                 wav = await pending

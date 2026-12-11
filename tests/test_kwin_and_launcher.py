@@ -136,6 +136,10 @@ def test_the_pmx_model_is_preferred_and_other_formats_still_load(tmp_path):
     vrm.parent.mkdir(parents=True)
     vrm.write_bytes(b"vrm")
     assert launcher.avatar_file(config) == vrm
+    moved = tmp_path / "assets/characters/Angela-Balzac.vrm"
+    moved.parent.mkdir(parents=True)
+    moved.write_bytes(b"new")
+    assert launcher.avatar_file(config) == moved
     pmx = tmp_path / launcher.ANGELA_PMX
     pmx.parent.mkdir(parents=True)
     pmx.write_bytes(b"Pmx ")

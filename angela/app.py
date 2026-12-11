@@ -50,15 +50,17 @@ class App:
     mind: Mind
 
     async def close(self) -> None:
-        await self.assistant.close()  # flushes queued memory writes
-        await self.llm.close()
-        self.db.close()
+        async with AsyncExitStack() as stack:
+            stack.callback(self.db.close)
+            stack.push_async_callback(self.llm.close)
+            stack.push_async_callback(self.assistant.s.memory.close)
+            await self.assistant.close()  # flush queued writes before releasing the stores
 
 
 def build(config: Config, *, memory: MemoryService | None = None, llm: LLM | None = None) -> App:
     db = Database(config.data_dir / "angela.sqlite")
     slot = getattr(llm, "slot", None) or InferenceSlot()
-    llm = llm or LLM(config.models, slot=slot)
+    llm = llm or LLM(config.models, slot=slot, log_requests=config.logging.api_requests)
     memory = memory or Mem0Memory(config)
     store = MindStore(db)
     zone = config.owner.zone
@@ -124,11 +126,13 @@ async def serve(app: App, *, console: bool = False, desktop: bool = False) -> in
             if desktop:
                 from angela.surfaces.desktop.launcher import run_godot
                 from angela.surfaces.desktop.server import DesktopServer
-                from angela.voice import build_engine, build_recognizer
+                from angela.voice import build_recognizer
+                from angela.voice.engines import desktop_engine
 
+                engine = await stack.enter_async_context(desktop_engine(app.config))
                 token = secrets.token_urlsafe(32)
                 server = DesktopServer(app.assistant, token, app.config.desktop.host, app.config.desktop.port,
-                                       engine=build_engine(app.config), recognizer=build_recognizer(app.config),
+                                       engine=engine, recognizer=build_recognizer(app.config),
                                        wander_minutes=app.config.desktop.wander_minutes)
                 port = await server.start()
                 stack.push_async_callback(server.close)

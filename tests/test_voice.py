@@ -169,3 +169,47 @@ async def test_stale_epochs_are_ignored():
     await voice.handle("voice.configure", {"epoch": 3, "enabled": True})
     await voice.handle("voice.configure", {"epoch": 2, "enabled": False})
     assert voice.read_aloud and voice.epoch == 3
+
+
+def test_luna_vectors_keep_speaker_length_and_validate_pack(tmp_path):
+    from angela.voice.qwen import VECTOR, speaker_vector
+
+    base = VECTOR.pack(1, *([0] * 1023))
+    surprised = VECTOR.pack(0, 1, *([0] * 1022))
+    (tmp_path / "base.bin").write_bytes(base)
+    (tmp_path / "surprised.bin").write_bytes(surprised)
+    assert speaker_vector(tmp_path, "neutral", 0.75) == base
+    assert speaker_vector(tmp_path, "curious", 1) == surprised
+    mixed = VECTOR.unpack(speaker_vector(tmp_path, "confused", 0.5))
+    assert mixed[:2] == pytest.approx([2 ** -0.5, 2 ** -0.5])
+    (tmp_path / "surprised.bin").write_bytes(b"bad")
+    with pytest.raises(ValueError, match="1024"):
+        speaker_vector(tmp_path, "surprised", 1)
+
+
+async def test_resident_worker_reuses_model_and_closes_pipes(tmp_path):
+    from angela.voice.qwen import QwenWorker
+
+    script = tmp_path / "worker"
+    script.write_text("""#!/usr/bin/env python3
+import struct, sys
+print("ready", flush=True)
+while header := sys.stdin.buffer.read(12):
+    size, vector, speed = struct.unpack("<IIf", header)
+    text = sys.stdin.buffer.read(size)
+    sys.stdin.buffer.read(vector)
+    payload = b"WAVE" + b" " * 32 + text
+    sys.stdout.buffer.write(b"RIFF" + struct.pack("<I", len(payload)) + payload)
+    sys.stdout.buffer.flush()
+""")
+    script.chmod(0o700)
+    worker = QwenWorker(script, tmp_path, {})
+    proc = await worker.start()
+    try:
+        for text in ("こんにちは", "元気？"):
+            wav = await worker.synthesize(text, bytes(4096), 1.0)
+            assert wav.endswith(text.encode())
+            assert worker.process is proc
+    finally:
+        await worker.close()
+    assert proc.returncode == 0 and worker.process is None

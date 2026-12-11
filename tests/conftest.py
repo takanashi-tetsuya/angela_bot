@@ -91,6 +91,9 @@ class FakeLLM:
 
 
 class FakeMemory:
+    async def close(self) -> None:
+        pass
+
     def __init__(self) -> None:
         self.items: list[MemoryItem] = []
         self.ingested: list[list[dict[str, str]]] = []

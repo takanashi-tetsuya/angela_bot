@@ -53,7 +53,7 @@ def run(config: Config, *, console: bool, desktop: bool) -> int:
     from angela.local.servers import local_models
 
     binary = None
-    if config.managed_models:
+    if config.managed_models or desktop:
         from angela.local.media import prepare
         binary = prepare(config, desktop=desktop)
     try:
@@ -118,6 +118,10 @@ def check(config) -> int:
                 problem = part.problem()
                 print(f"{label}: {problem or 'ok'}")
                 problems += problem is not None
+        if config.voice.resident_qwen:
+            from angela.local.media import worker_binary
+            mode = "resident worker ready" if shutil.which(str(worker_binary(config.home))) else "build on desktop start"
+            print(f"Qwen3-TTS: {mode}")
     if config.perception.enabled:
         vision = config.models.chain("vision")
         capture = config.perception.capture[:1] or ["spectacle", "grim"]

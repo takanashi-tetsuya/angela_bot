@@ -24,6 +24,39 @@ Linux x86-64 或 ARM64 需要 Python 3.10 以上。從原始碼目錄執行
 
 缺少設定檔時，啟動器會從 `config.local.toml` 和 `.env.example` 建立 `config.toml` 和 `.env`。既有設定會保留。首次使用不需要平台帳號。舊版模型可透過 `ANGELA_MODEL_SOURCE=/path/to/old ./start` 複用，複製後會核對大小和 SHA-256。
 
+### 模型與朗讀
+
+| 目錄 | 用途 |
+| --- | --- |
+| `assets/characters/` | 自備 PMX、VRM、GLB 和貼圖。只追蹤 `placeholder/` 內指定的四份公開檔案 |
+| `assets/animations/` | 專案的動作和姿態資料 |
+| `assets/voice/` | Qwen3-TTS、聲線向量、情緒權重和選用的 Stellar 語音包 |
+| `assets/models/` | 專案管理的對話與視覺模型、記憶嵌入模型、Whisper 語音辨識模型 |
+
+在桌面開啟「朗讀」即可播放日語回覆。預設的 CPU 版 Qwen3-TTS 會隨桌面常駐，透過程序間管道接收文字，不開網路埠。第一次編譯需要 Make、GCC 和 OpenBLAS 開發檔。無法編譯時會提示原因，並改成逐句啟動。只有聊天平台的 `./start --bot` 不載入語音。
+
+若已有本機情緒包，將 `base.bin`、`happy.bin`、`angry.bin`、`sad.bin`、`surprised.bin` 放在同一目錄。每份是 1024 個小端序 float32。可在 `config.toml` 設定如下，留空 `qwen_speaker` 則使用預設聲線。
+
+```toml
+[voice]
+engine = "qwen"
+qwen_resident = true
+qwen_speaker = "assets/voice/luna-emotion-v1"
+```
+
+在啟動的終端機按一次 `Ctrl+C` 即可關閉。請等候程式寫完待處理記憶並釋放 Qdrant 資料庫鎖，再執行 `./start`。
+
+### 日誌
+
+終端機以顏色區分日誌等級和來源。用 `NO_COLOR=1 ./start` 可關閉顏色，重新導向時也會自動使用純文字。需要查閱模型收到的資料時，在本機 `config.toml` 啟用以下選項並重啟。
+
+```toml
+[logging]
+api_requests = true
+```
+
+每次呼叫模型、計算 token 或查寫 Mem0 時，會顯示實際送出的完整 JSON 請求，包含工具定義、訊息、圖片和模型參數。日誌會略過 HTTP 標頭、網址查詢參數，並遮蔽常見的憑證欄位。**對話、工作筆記和工具結果可能含有私密資訊。** 分享終端機輸出或系統日誌前請先檢查內容。新安裝預設關閉請求記錄。
+
 ### 私聊
 
 在 `[platforms].enabled` 填平台名，在 `[owner.ids]` 填你在該平台的帳號，再依 `.env.example` 填憑證。重新執行 `./start` 會安裝所需的 SDK。Webhook 平台仍需在平台端配置回呼網址。所有平台共用同一份私人對話，只接受主人的私聊。

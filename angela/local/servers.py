@@ -27,7 +27,8 @@ def server(binary: Path, model: Path, alias: str, flags: list[str]):
            if k in os.environ}
     args = [binary, "--host", "127.0.0.1", "--port", str(port), "-m", model, "--alias", alias,
             "--offline", "--no-webui", "--no-warmup", "--log-disable", "-np", "1", "-t", "4", *flags]
-    proc = subprocess.Popen(args, env={**env, "LLAMA_API_KEY": key}, stdin=subprocess.DEVNULL)
+    # Keep embedding available while Ctrl+C flushes the memory queue.
+    proc = subprocess.Popen(args, env={**env, "LLAMA_API_KEY": key}, stdin=subprocess.DEVNULL, start_new_session=True)
     try:
         deadline = time.monotonic() + 120
         with httpx.Client(trust_env=False, timeout=2) as client:
@@ -61,7 +62,7 @@ def local_models(config: Config, binary: Path | None):
     if binary is None:
         yield config
         return
-    directory = config.data_dir / "models"
+    directory = config.home / "assets/models"
     routes = dict(config.models.routes)
     memory = config.memory
     with ExitStack() as stack:

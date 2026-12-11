@@ -94,7 +94,7 @@ host = "127.0.0.1"
 port = 41321
 godot = "godot"
 avatar = ""                 # the Angela .pmx, a .glb or a .vrm file; empty tries assets/characters/.../アンジェラ.pmx,
-                            # then local_assets/Angela-Balzac.vrm
+                            # then assets/characters/Angela-Balzac.vrm
 overlay = true              # transparent overlay on a Wayland session (KDE adds keep-above, gaze and walking);
                             # falls back to a normal window elsewhere or when the native extension cannot be built
 screen_gaze = true          # follow the pointer with her eyes (KDE only)
@@ -103,15 +103,19 @@ wander_minutes = [4, 12]    # take a few steps every 4 to 12 minutes when idle; 
 # ---- voice (optional) ------------------------------------------------------
 [voice]
 engine = "off"              # "stellar", "qwen" or "off"
-stellar_dir = "local_assets/voice/stellar"
-qwen_binary = ".cache/voice/qwen3-tts/qwen_tts"
-qwen_model = ".cache/voice/qwen3-tts/qwen3-tts-0.6b"
-qwen_speaker = ""           # a saved voice file; empty uses the built-in ono_anna
+stellar_dir = "assets/voice/stellar"
+qwen_binary = "assets/voice/qwen3-tts/qwen_tts"
+qwen_model = "assets/voice/qwen3-tts/qwen3-tts-0.6b"
+qwen_speaker = ""           # saved voice file, emotion pack directory, or empty for ono_anna
+qwen_resident = true        # preload the bundled CPU model on desktop startup
 qwen_device = "cpu"         # or "cuda"
 microphone = false          # talk to her on the desktop (needs whisper-cli and a ggml model)
 whisper_binary = "whisper-cli"
-whisper_model = "data/models/whisper/ggml-small-q5_1.bin"
-whisper_preview_model = "data/models/whisper/ggml-tiny-q5_1.bin"
+whisper_model = "assets/models/whisper/ggml-small-q5_1.bin"
+whisper_preview_model = "assets/models/whisper/ggml-tiny-q5_1.bin"
+
+[logging]
+api_requests = false        # print full model request JSON, including conversation and images
 
 # ---- screen perception (optional) ----------------------------------------
 # Screenshots go only to a vision route and are deleted right after; only her text note is kept.

@@ -31,7 +31,7 @@ def launch(opts: SimpleNamespace) -> int:
         config = config.model_copy(update={"platforms": config.platforms.model_copy(update={"enabled": []})})
     if opts.check:
         return check(config)
-    if (opts.setup_only or (desktop and not config.managed_models)) and not (opts.no_models or opts.mock or opts.headless):
+    if opts.setup_only and not (opts.no_models or opts.mock or opts.headless):
         prepare(config, desktop=desktop)
     if opts.setup_only:
         return 0

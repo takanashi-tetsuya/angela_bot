@@ -9,11 +9,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
 from angela.config import Config
+from angela.infra.logging import log_request
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +32,8 @@ class MemoryItem:
 
 
 class MemoryService(Protocol):
+    async def close(self) -> None: ...
+
     async def search(self, query: str, limit: int) -> list[MemoryItem]: ...
 
     async def list(self, limit: int = 100) -> list[MemoryItem]: ...
@@ -103,32 +107,57 @@ class Mem0Memory:
         )
         self._min_score = config.memory.min_score
         self._lock = asyncio.Lock()  # embedded Qdrant is single-writer
+        self._inflight: set[asyncio.Task] = set()
+        self._resources = ExitStack()
+        # Mem0 2.2.1 closes only its SQLite history. Qdrant owns a separate file lock.
+        self._resources.callback(self._memory.vector_store.client.close)
+        self._resources.callback(self._memory.close)
+        for provider in (self._memory.llm, self._memory.embedding_model):
+            client = provider.client
+            if config.logging.api_requests:
+                from openai import DefaultHttpxClient
+
+                http = DefaultHttpxClient(event_hooks={"request": [log_request]})
+                provider.client = client.with_options(http_client=http)
+                client.close()
+            self._resources.callback(provider.client.close)
+
+    async def _call(self, fn, *args, **kwargs):
+        # Cancelling the caller cannot stop synchronous Mem0 work in a thread.
+        task = asyncio.create_task(asyncio.to_thread(fn, *args, **kwargs))
+        self._inflight.add(task)
+        task.add_done_callback(self._inflight.discard)
+        return await asyncio.shield(task)
+
+    async def close(self) -> None:
+        await asyncio.gather(*self._inflight, return_exceptions=True)
+        self._resources.close()
 
     async def search(self, query: str, limit: int) -> list[MemoryItem]:
         if not query.strip() or limit <= 0:
             return []
-        result = await asyncio.to_thread(
+        result = await self._call(
             self._memory.search, query, top_k=limit, filters={"user_id": OWNER}, threshold=self._min_score
         )
         return _items(result)
 
     async def list(self, limit: int = 100) -> list[MemoryItem]:
-        result = await asyncio.to_thread(self._memory.get_all, filters={"user_id": OWNER}, top_k=limit)
+        result = await self._call(self._memory.get_all, filters={"user_id": OWNER}, top_k=limit)
         return _items(result)
 
     async def ingest(self, messages: list[dict[str, str]], metadata: dict[str, Any] | None = None) -> None:
         async with self._lock:
-            await asyncio.to_thread(self._memory.add, messages, user_id=OWNER, metadata=metadata or None)
+            await self._call(self._memory.add, messages, user_id=OWNER, metadata=metadata or None)
 
     async def remember(self, fact: str, metadata: dict[str, Any] | None = None) -> None:
         async with self._lock:
-            await asyncio.to_thread(self._memory.add, [{"role": "user", "content": fact}], user_id=OWNER,
-                                    metadata=metadata or None)
+            await self._call(self._memory.add, [{"role": "user", "content": fact}], user_id=OWNER,
+                             metadata=metadata or None)
 
     async def forget(self, memory_id: str) -> bool:
         async with self._lock:
             try:
-                await asyncio.to_thread(self._memory.delete, memory_id)
+                await self._call(self._memory.delete, memory_id)
             except Exception as exc:  # mem0 raises plain exceptions for unknown ids
                 log.info("forget %s failed: %s", memory_id, exc)
                 return False

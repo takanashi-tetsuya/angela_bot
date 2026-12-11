@@ -44,9 +44,11 @@ AVATAR_SUFFIXES = {".glb", ".vrm", ".pmx"}
 
 
 def avatar_file(config: Config) -> Path | None:
-    candidates = [config.path(config.desktop.avatar)] if config.desktop.avatar else [
-        config.home / ANGELA_PMX, config.home / "local_assets" / "Angela-Balzac.vrm",
-        config.home / "local_assets" / "Angela.glb"]
+    candidates = [config.home / ANGELA_PMX]
+    for folder in ("assets/characters", "local_assets"):
+        candidates.extend(config.home / folder / name for name in ("Angela-Balzac.vrm", "Angela.glb"))
+    if config.desktop.avatar:
+        candidates = [config.path(config.desktop.avatar)]
     for path in candidates:
         if path.is_file() and path.suffix.lower() in AVATAR_SUFFIXES:
             return path

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import logging
 import os
 import platform
 import shutil
@@ -14,7 +15,7 @@ import time
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-from angela.config import Config, default_home
+from angela.config import Config
 
 from .assets import (
     EMBED_FILES,
@@ -26,6 +27,7 @@ from .assets import (
     QWEN_PRESETS,
     QWEN_RELEASES,
     QWEN_REVISION,
+    QWEN_SOURCE_HASH,
     QWEN_TTS_VERSION,
     VISION_FILES,
     VISION_REVISION,
@@ -34,6 +36,8 @@ from .assets import (
     WHISPER_SOURCE_HASH,
     WHISPER_VERSION,
 )
+
+log = logging.getLogger(__name__)
 
 
 def file_hash(path: Path) -> str:
@@ -104,24 +108,38 @@ def download(url: str, path: Path, checksum: str, size: int | None = None) -> Pa
     return path
 
 
+def model_source(directory: Path) -> Path:
+    """Reuse either layout from an existing installation, including pre-v2 downloads."""
+    assets = next(parent for parent in directory.parents if parent.name == "assets")
+    home = assets.parent
+    source = Path(os.getenv("ANGELA_MODEL_SOURCE") or home).expanduser().resolve()
+    relative = directory.relative_to(assets)
+    current = source / "assets" / relative
+    if current.is_dir() and current != directory:
+        return current
+    category, *parts = relative.parts
+    legacy = ".cache/voice" if category == "voice" else "data/models"
+    return (source / legacy).joinpath(*parts)
+
+
+def reuse(source: Path, path: Path, digest: str, size: int | None = None) -> None:
+    if path.exists() or not source.is_file():
+        return
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+        candidate = Path(folder) / "model"
+        shutil.copyfile(source, candidate)
+        if (size is not None and candidate.stat().st_size != size) or file_hash(candidate) != digest:
+            raise ValueError(f"Local model has an unexpected checksum: {source}")
+        candidate.replace(path)
+        path.with_name(path.name + ".verified").write_text(verified_identity(path.stat(), digest), encoding="ascii")
+
+
 def weights(repository: str, revision: str, files: dict, directory: Path) -> None:
-    source_home = os.getenv("ANGELA_MODEL_SOURCE")
-    source_dir = (Path(source_home).expanduser().resolve() / directory.relative_to(default_home())
-                  if source_home else None)
+    source_dir = model_source(directory)
     for name, (size, digest) in files.items():
         path = directory / name
-        if source_dir is not None and not path.exists() and (source := source_dir / name).is_file():
-            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            print(f"Copying local {name} …", file=sys.stderr, flush=True)
-            with tempfile.TemporaryDirectory(dir=path.parent) as folder:
-                candidate = Path(folder) / "model"
-                shutil.copyfile(source, candidate)
-                if candidate.stat().st_size != size or file_hash(candidate) != digest:
-                    raise ValueError(f"Local model has an unexpected checksum: {source}")
-                candidate.replace(path)
-                path.with_name(path.name + ".verified").write_text(
-                    verified_identity(path.stat(), digest), encoding="ascii",
-                )
+        reuse(source_dir / name, path, digest, size)
         url = f"https://huggingface.co/{repository}/resolve/{revision}/{name}"
         download(url, path, digest, size)
 
@@ -148,10 +166,12 @@ def vision_server(cache: Path, models: Path, arch: str) -> Path | str:
 
 
 def qwen_tts(arch: str, home: Path) -> None:
-    assets = home / ".cache/voice/qwen3-tts"
+    assets = home / "assets/voice/qwen3-tts"
     binary = assets / "qwen_tts"
     model = assets / "qwen3-tts-0.6b"
+    source = model_source(assets)
     base = f"https://github.com/gabriele-mastrapasqua/qwen3-tts/releases/download/{QWEN_TTS_VERSION}"
+    reuse(source / "qwen_tts", binary, QWEN_RELEASES[arch])
     download(f"{base}/qwen_tts-linux-{arch}", binary, QWEN_RELEASES[arch])
     if not os.access(binary, os.X_OK):
         binary.chmod(0o755)
@@ -167,8 +187,33 @@ def qwen_tts(arch: str, home: Path) -> None:
     presets = assets / "presets/emovoice"
     for name, checksum in QWEN_PRESET_HASHES.items():
         path = presets / name
+        reuse(source / "presets/emovoice" / name, path, checksum, 4096)
         download(f"{base}/{name}", path, checksum, 4096)
     weights("Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice", QWEN_REVISION, QWEN_FILES, model)
+
+
+WORKER_SOURCE = Path(__file__).parents[1] / "voice/qwen_worker.c"
+
+
+def worker_binary(home: Path) -> Path:
+    name = f"angela-tts-{QWEN_TTS_VERSION}-{file_hash(WORKER_SOURCE)[:12]}"
+    return home / "assets/voice/qwen3-tts" / name
+
+
+def prepare_worker(home: Path, cache: Path) -> None:
+    target = worker_binary(home)
+    if os.access(target, os.X_OK):
+        return
+    url = f"https://codeload.github.com/gabriele-mastrapasqua/qwen3-tts/tar.gz/refs/tags/{QWEN_TTS_VERSION}"
+    archive = download(url, cache / f"qwen3-tts-{QWEN_TTS_VERSION}.tar.gz", QWEN_SOURCE_HASH)
+    log.info("Building the resident Qwen3-TTS worker")
+    with tempfile.TemporaryDirectory(dir=cache) as work, tarfile.open(archive, "r:gz") as packed:
+        packed.extractall(work, filter="data")
+        source = Path(work) / f"qwen3-tts-{QWEN_TTS_VERSION.lstrip('v')}"
+        shutil.copyfile(WORKER_SOURCE, source / "main.c")
+        subprocess.run(["make", "-s", "-j4", "blas"], cwd=source, check=True, timeout=1200,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        (source / "qwen_tts").replace(target)
 
 
 def whisper_cli(cache: Path) -> None:
@@ -204,15 +249,21 @@ def prepare(config: Config, *, desktop: bool) -> Path | None:
         fcntl.flock(lock, fcntl.LOCK_EX)
         chat = any(route.base_url == "managed" for route in config.models.routes.values())
         embedding = config.memory.embedder.base_url == "managed"
-        vision = home / "data/models/qwen3-vl"
+        vision = home / "assets/models/qwen3-vl"
         binary = Path(vision_server(cache, vision, arch)) if chat or embedding else None
         if embedding:
-            weights("Qwen/Qwen3-Embedding-0.6B-GGUF", EMBED_REVISION, EMBED_FILES, home / "data/models/embedding")
+            weights("Qwen/Qwen3-Embedding-0.6B-GGUF", EMBED_REVISION, EMBED_FILES, home / "assets/models/embedding")
         if chat:
             weights("Qwen/Qwen3-VL-4B-Instruct-GGUF", VISION_REVISION, VISION_FILES, vision)
-        if desktop and config.voice.engine == "qwen" and config.voice.qwen_binary == ".cache/voice/qwen3-tts/qwen_tts":
+        if desktop and config.voice.engine == "qwen" and config.voice.qwen_binary == "assets/voice/qwen3-tts/qwen_tts":
             qwen_tts(arch, home)
+            if config.voice.resident_qwen:
+                try:
+                    prepare_worker(home, cache)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    log.warning("Resident voice unavailable (%s). Install make, GCC and OpenBLAS headers. "
+                                "Using per-clause synthesis.", exc)
         if desktop and config.voice.microphone and config.voice.whisper_binary == "whisper-cli":
             whisper_cli(cache)
-            weights("ggerganov/whisper.cpp", WHISPER_REVISION, WHISPER_FILES, home / "data/models/whisper")
+            weights("ggerganov/whisper.cpp", WHISPER_REVISION, WHISPER_FILES, home / "assets/models/whisper")
         return binary

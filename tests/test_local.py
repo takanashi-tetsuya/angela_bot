@@ -50,7 +50,8 @@ def test_managed_servers_are_local_temporary_and_authenticated(tmp_path, monkeyp
     config = load_config(tmp_path)
     processes = []
 
-    def start(args, env, stdin):
+    def start(args, env, stdin, start_new_session):
+        assert start_new_session
         assert args[args.index("--host") + 1] == "127.0.0.1"
         assert env["LLAMA_API_KEY"] not in args and "BOT_TOKEN" not in env
         proc = Mock()
@@ -69,3 +70,26 @@ def test_managed_servers_are_local_temporary_and_authenticated(tmp_path, monkeyp
     assert len(processes) == 2 and all(p.terminate.called for p in processes)
     assert chat.api_key_env not in os.environ and embed.api_key_env not in os.environ
     assert config.models.chain("chat")[0].base_url == "managed"
+
+
+def test_old_weight_paths_and_new_model_source(tmp_path, monkeypatch):
+    dest = tmp_path / "assets/models/embedding"
+    monkeypatch.delenv("ANGELA_MODEL_SOURCE", raising=False)
+    assert media.model_source(dest) == tmp_path / "data/models/embedding"
+    source = tmp_path / "old"
+    monkeypatch.setenv("ANGELA_MODEL_SOURCE", str(source))
+    assert media.model_source(tmp_path / "assets/voice/qwen3-tts") == source / ".cache/voice/qwen3-tts"
+    assert media.model_source(tmp_path / "assets/voice/qwen3-tts/base") == source / ".cache/voice/qwen3-tts/base"
+    (source / "assets/models/embedding").mkdir(parents=True)
+    assert media.model_source(dest) == source / "assets/models/embedding"
+
+
+def test_legacy_speech_bundle_can_be_reused_offline(tmp_path, monkeypatch):
+    monkeypatch.delenv("ANGELA_MODEL_SOURCE", raising=False)
+    monkeypatch.setenv("ANGELA_SETUP_OFFLINE", "1")
+    old = tmp_path / ".cache/voice/qwen3-tts/model"
+    old.mkdir(parents=True)
+    (old / "model.bin").write_bytes(b"abc")
+    new = tmp_path / "assets/voice/qwen3-tts/model"
+    media.weights("repo", "rev", {"model.bin": (3, hashlib.sha256(b"abc").hexdigest())}, new)
+    assert (new / "model.bin").read_bytes() == (old / "model.bin").read_bytes()

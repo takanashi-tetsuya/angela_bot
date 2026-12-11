@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 
 from angela.config import ModelsConfig, RouteConfig, Task
+from angela.infra.logging import log_async_request
 from angela.infra.slot import InferenceSlot
 
 from .tokens import estimate_messages, plain_text
@@ -85,10 +86,12 @@ CALIBRATED_MARGIN = 1.05
 
 class LLM:
     def __init__(self, config: ModelsConfig, client: httpx.AsyncClient | None = None,
-                 slot: InferenceSlot | None = None) -> None:
+                 slot: InferenceSlot | None = None, *, log_requests: bool = False) -> None:
         self.config = config
         self.slot = slot or InferenceSlot()
         self._client = client or httpx.AsyncClient(follow_redirects=False)
+        if log_requests:
+            self._client.event_hooks["request"].append(log_async_request)
         # Reported prompt tokens divided by our raw estimate, per model.
         self._ratio: dict[str, float] = {}
 
@@ -117,7 +120,7 @@ class LLM:
         if route.tokenize_url:
             try:
                 response = await self._client.post(route.tokenize_url, json={"content": plain_text(messages, tools)},
-                                                   timeout=30)
+                                                   extensions={"angela_task": task}, timeout=30)
                 response.raise_for_status()
                 # Chat templates add a few tokens per message around the text itself.
                 return len(response.json()["tokens"]) + 8 * len(messages)
@@ -159,7 +162,7 @@ class LLM:
         for route in self.config.chain(task):
             try:
                 async with self.slot.request():
-                    completion = await self._call(route, messages, tools, json_schema, cap, temperature)
+                    completion = await self._call(task, route, messages, tools, json_schema, cap, temperature)
                 self._calibrate(route.model, messages, tools, completion.prompt_tokens)
                 if completion.cached_tokens is not None:
                     log.debug("%s %s: cached %d/%d prompt tokens", task, route.model,
@@ -184,7 +187,7 @@ class LLM:
             raise LLMError("model did not return a JSON object")
         return value
 
-    async def _call(self, route: RouteConfig, messages, tools, json_schema, max_tokens, temperature) -> Completion:
+    async def _call(self, task: Task, route: RouteConfig, messages, tools, json_schema, max_tokens, temperature) -> Completion:
         # Keys starting with "_" are Angela's own bookkeeping and never reach the server.
         sent = [{k: v for k, v in m.items() if not k.startswith("_")} for m in messages]
         body: dict[str, Any] = {"model": route.model, "messages": sent, **route.params}
@@ -203,6 +206,7 @@ class LLM:
             route.base_url.rstrip("/") + "/chat/completions",
             json=body,
             headers=headers,
+            extensions={"angela_task": task},
             timeout=route.timeout_seconds,
         )
         if response.status_code >= 400:
