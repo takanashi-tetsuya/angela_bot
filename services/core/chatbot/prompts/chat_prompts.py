@@ -32,9 +32,12 @@ PRIVATE_MEMORY_EMERGENCY_REPLY = system_prompt_value("chat", "private_memory_eme
 CREATIVE_ROUTE_ADDENDUM = system_prompt_value("chat", "creative_route_addendum")
 LIGHT_ROUTE_ADDENDUM = system_prompt_value("chat", "light_route_addendum")
 CREATIVE_DETAIL_ADDENDUM = system_prompt_value("chat", "creative_detail_addendum")
+KNOWLEDGE_EVIDENCE_ADDENDUM = system_prompt_value("chat", "knowledge_evidence_addendum")
 CACHED_RECALL_ADDENDUM = system_prompt_value("chat", "cached_recall_addendum")
 UNRESOLVED_RECALL_ADDENDUM = system_prompt_value("chat", "unresolved_recall_addendum")
 FINAL_PERSONA_ADDENDUM = system_prompt_value("chat", "final_persona_addendum")
+REFERENCE_DATA_GUIDANCE = system_prompt_value("chat", "reference_data_guidance")
+PRIVATE_REFERENCE_GUIDANCE = system_prompt_value("chat", "private_reference_guidance")
 
 INLINE_MEMORY_PROMPT = ""
 
@@ -433,6 +436,7 @@ __all__ = (
     "CACHED_RECALL_ADDENDUM",
     "CREATIVE_ROUTE_ADDENDUM",
     "FINAL_PERSONA_ADDENDUM",
+    "KNOWLEDGE_EVIDENCE_ADDENDUM",
     "INLINE_MEMORY_PROMPT",
     "LIGHT_ROUTE_ADDENDUM",
     "MEMORY_CONSOLIDATION_SYSTEM",
@@ -441,6 +445,8 @@ __all__ = (
     "PRIVATE_MEMORY_EMERGENCY_REPLY",
     "PRIVATE_MEMORY_AUDIT_SYSTEM",
     "PRIVATE_MEMORY_MISSING_ADDENDUM",
+    "PRIVATE_REFERENCE_GUIDANCE",
+    "REFERENCE_DATA_GUIDANCE",
     "UNRESOLVED_RECALL_ADDENDUM",
     "VISION_SYSTEM",
     "VISION_USER",

@@ -287,7 +287,7 @@ class TestGatewaySandboxBridgeLive(unittest.IsolatedAsyncioTestCase):
                                             "id": "call_sbx_1",
                                             "type": "function",
                                             "function": {
-                                                "name": "run_sandbox_command",
+                                                "name": "run_command",
                                                 "arguments": json.dumps(
                                                     {
                                                         "argv": [
@@ -348,7 +348,7 @@ class TestGatewaySandboxBridgeLive(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNone(evidence)
         self.assertIn("computed=42", str(answer))
-        self.assertEqual(observed_events, [("run_sandbox_command", "ok")])
+        self.assertEqual(observed_events, [("run_command", "ok")])
         self.assertEqual(len(posted_requests), 2)
 
         # Verify the second model request received the typed tool observation.

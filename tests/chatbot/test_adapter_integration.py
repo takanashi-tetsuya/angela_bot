@@ -66,13 +66,13 @@ class DispatcherPersistenceTests(unittest.IsolatedAsyncioTestCase):
     async def test_dispatcher_completes_claim_only_after_success(self) -> None:
         with TemporaryDirectory() as temp:
             ledger = PersistentEventDeduplicator(Path(temp) / "events.db")
-            calls: list[dict] = []
+            calls = []
 
             class Runtime:
                 event_deduplicator = ledger
 
-                async def process_message(self, **kwargs):
-                    calls.append(kwargs)
+                async def handle_message(self, message, delivery):
+                    calls.append(message)
                     return True
 
             dispatcher = DebouncedDispatcher(Runtime(), wait_seconds=0.01)  # type: ignore[arg-type]
@@ -93,7 +93,7 @@ class DispatcherPersistenceTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.04)
             self.assertEqual(1, len(calls))
             self.assertEqual(
-                "discord:room-a:u1", calls[0]["conversation_key"]
+                "discord:room-a:u1", calls[0].conversation_key
             )
             self.assertFalse(
                 dispatcher.submit(

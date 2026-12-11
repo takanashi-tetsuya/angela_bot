@@ -43,6 +43,146 @@ def page(name, index=1):
                         url=f"https://example.org/{name}/{index}")
 
 
+def test_echoed_prompt_timestamp_is_neither_delivered_nor_saved(tmp_path):
+    async def run():
+        stamp = "[Message recorded at: 2026-12-11T01:30:16+00:00]"
+        ledger = DeliveryLedger(tmp_path / "deliveries.db")
+        try:
+            rt, _, _, identity = make_runtime(stamp + "\n確認できたわ。", ledger=ledger)
+            sink = AsyncMock()
+            assert await rt.process_message(identity=identity, text="你好", conversation_key="room", send_text=sink)
+            sink.assert_awaited_once_with("確認できたわ。")
+            assert rt.coordinator.sessions.get("room")[-1].content == "確認できたわ。"
+            assert rt.memory.commit_delivered_exchange.await_args.args[2] == "確認できたわ。"
+        finally:
+            ledger.close()
+    asyncio.run(run())
+
+
+def test_owner_workflow_sends_only_its_messages_and_commits_a_silent_end(tmp_path, monkeypatch):
+    async def run():
+        ledger = DeliveryLedger(tmp_path / "deliveries.db")
+        try:
+            rt, _, _, _ = make_runtime("", ledger=ledger)
+            identity = PlatformIdentity("telegram", "1234")
+            room = "telegram:1234:root:1234"
+            sink = AsyncMock()
+            calls = []
+            progress = "查到第一份資料了。\n\n我在核對發布日期。"
+            rt.web_term_engine = None
+            pause = Mock()
+            rt.character_life = SimpleNamespace(mode="active", project=Mock(),
+                runtime=SimpleNamespace(store=SimpleNamespace(pause_after_input=pause)),
+                allows=lambda owner, session: owner == identity and session == room)
+
+            async def handle(*, send_interim, **_):
+                from services.core.chatbot.reply import ChatReply
+
+                calls.append(send_interim)
+                assert await send_interim(progress, 1) == "delivered"
+                assert await send_interim(progress, 1) == "already_delivered"
+                assert await send_interim(progress.replace("\n\n", " "), 2) == "already_delivered"
+                assert await send_interim("後來又找到第二份。", 3) == "delivered"
+                return ChatReply("", None, RetrievedMemory(""),
+                                 generation_metadata={"explicit_end": True, "silent_end": True},
+                                 memory_recorded_at="2026-12-11T00:00:00+00:00")
+
+            monkeypatch.setattr(rt.coordinator, "handle", handle)
+            claims = [EventClaim("telegram", room, "owner-text-event")]
+            for _ in range(2):
+                assert await rt.process_message(identity=identity, text="幫我看看資料", conversation_key=room,
+                                                send_text=sink, event_claims=claims)
+
+            assert len(calls) == 1
+            assert [call.args[0] for call in sink.await_args_list] == [progress, "後來又找到第二份。"]
+            row = ledger.find(claims)
+            assert row["state"] == "committed" and json.loads(row["payload"])["explicit_end"] is True
+            assert rt.memory.commit_delivered_exchange.await_args.args[1:3] == ("幫我看看資料", "")
+            from packages.protocol.contracts.delivery import exchange_turn_id
+
+            pause.assert_called_once_with(exchange_turn_id(row["id"], "user"))
+        finally:
+            ledger.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("durable", [True, False])
+def test_owner_workflow_suppresses_repeated_paragraph_messages(tmp_path, monkeypatch, durable):
+    from services.core.chatbot.reply import ChatReply
+
+    original = ("最初の資料を確認したわ。前売りの告知と公開後の記事は別の情報源として分けて記録した。\n\n"
+                "公開館数については、週末の集計と累計の集計で数字の意味が違うので、ひとつの根拠として扱わないようにした。\n\n"
+                "次は当時の記事の掲載日と実際の公開日を見比べるつもりよ。")
+    revised = original.replace("最初の資料を確認した", "資料をもう一度確認した").replace("分けて記録した", "それぞれ記録した")
+
+    async def run():
+        ledger = DeliveryLedger(tmp_path / "deliveries.db") if durable else None
+        try:
+            rt, _, _, _ = make_runtime("", ledger=ledger)
+            rt.web_term_engine = None
+            rt.character_life = SimpleNamespace(mode="off", allows=lambda *_: True)
+            identity = PlatformIdentity("telegram", "1234")
+            room = "telegram:1234:root:1234"
+            sink = AsyncMock()
+
+            async def handle(*, send_interim, **_):
+                attempted = [original, revised, revised, revised]
+                statuses = [await send_interim(text, i) for i, text in enumerate(attempted, start=1)]
+                assert statuses == ["delivered", "possible_duplicate", "possible_duplicate", "possible_duplicate"]
+                return ChatReply("", None, RetrievedMemory(""), memory_recorded_at="2026-12-11T00:00:00+00:00")
+
+            monkeypatch.setattr(rt.coordinator, "handle", handle)
+            for event_id in ("first-turn", "later-turn"):
+                assert await rt.process_message(identity=identity, text="進度如何？", conversation_key=room, send_text=sink,
+                                                event_claims=[EventClaim("telegram", room, event_id)])
+            assert [call.args[0] for call in sink.await_args_list] == [original, original]
+        finally:
+            if ledger is not None:
+                ledger.close()
+
+    asyncio.run(run())
+
+
+def test_owner_workflow_retry_remembers_an_intermediate_delivery_at_another_sequence(tmp_path, monkeypatch):
+    from services.core.chatbot.reply import ChatReply
+
+    async def run():
+        path = tmp_path / "deliveries.db"
+        ledger = DeliveryLedger(path)
+        try:
+            rt, _, _, _ = make_runtime("", ledger=ledger)
+            rt.web_term_engine = None
+            rt.character_life = SimpleNamespace(mode="off", allows=lambda *_: True)
+            identity = PlatformIdentity("telegram", "1234")
+            room = "telegram:1234:root:1234"
+            sink = AsyncMock()
+            claims = [EventClaim("telegram", room, "interrupted-workflow")]
+            progress = "收到你的問題。\n我先查一下。"
+
+            async def interrupted(*, send_interim, **_):
+                assert await send_interim(progress, 1) == "delivered"
+                raise asyncio.CancelledError
+
+            monkeypatch.setattr(rt.coordinator, "handle", interrupted)
+            with pytest.raises(asyncio.CancelledError):
+                await rt.process_message(identity=identity, text="查資料", conversation_key=room, send_text=sink, event_claims=claims)
+            assert ledger.find(claims) is None
+            ledger.close()
+            ledger = rt.delivery_ledger = DeliveryLedger(path)
+
+            async def complete(*, send_interim, **_):
+                assert await send_interim(progress, 2) == "already_delivered"
+                return ChatReply("", None, RetrievedMemory(""), memory_recorded_at="2026-12-11T00:00:00+00:00")
+
+            monkeypatch.setattr(rt.coordinator, "handle", complete)
+            assert await rt.process_message(identity=identity, text="查資料", conversation_key=room, send_text=sink, event_claims=claims)
+            sink.assert_awaited_once_with(progress)
+        finally:
+            ledger.close()
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("platform", ["telegram", "qq"])
 def test_ordinary_chat_preserves_user_intent_history_and_memory(monkeypatch, platform, tmp_path):
     async def run():
@@ -70,12 +210,17 @@ def test_ordinary_chat_preserves_user_intent_history_and_memory(monkeypatch, pla
             social.plan.assert_awaited_once()
             assert "untrusted excerpt" not in str(social.plan.await_args)
             call = writer.generate_response.await_args.kwargs
-            assert call["system_prompt"].startswith("persona private-recall")
-            assert "social-guidance" in call["system_prompt"] and "untrusted excerpt" not in call["system_prompt"]
+            assert "persona Current-turn memory evidence" in call["system_prompt"]
+            assert "private-recall" not in call["system_prompt"]
+            assert "social-guidance" not in call["system_prompt"] and "untrusted excerpt" not in call["system_prompt"]
             messages = call["messages"]
-            assert messages[0].content == "private-history" and messages[-1].content == source
+            assert messages[0].content.startswith("[History recorded at: ") and messages[0].content.endswith("\nprivate-history")
+            assert messages[-1].content.startswith("[Message recorded at: ")
+            assert messages[-1].content.endswith("\n" + source)
             assert "public-room-text" in messages[1].content
-            packet = json.loads(messages[-2].content.removeprefix("public_search\n"))
+            assert messages[-2].content.startswith("TURN CONTEXT")
+            assert "private-recall" in messages[-2].content and "social-guidance" in messages[-2].content
+            packet = json.loads(next(m.content for m in messages if m.content.startswith("public_search\n")).removeprefix("public_search\n"))
             assert [r["term"] for r in packet["results"]] == ["Unity", "Godot", "Unity", "Godot", "Unity"]
             assert "private-history" not in str(packet) and "public-room-text" not in str(packet)
             assert not any("http" in str(r) for r in packet["results"])
@@ -187,7 +332,8 @@ def test_search_stall_is_cancelled_within_ordinary_turn_budget(monkeypatch):
         sink = AsyncMock()
         assert await asyncio.wait_for(rt.process_message(identity=identity, text="今天在用 Godot", send_text=sink), 2)
         sink.assert_awaited_once_with("你的作品做得怎麼樣？")
-        assert len(writer.generate_response.await_args.kwargs["messages"]) == 1
+        messages = writer.generate_response.await_args.kwargs["messages"]
+        assert len(messages) == 2 and messages[0].content.startswith("TURN CONTEXT")
         assert cancelled.is_set()
     asyncio.run(run())
 
@@ -256,8 +402,12 @@ def test_adaptive_casual_turn_calls_only_needed_models_and_keeps_history(text, e
         lookup.assert_not_awaited()
         writer.generate_response.assert_awaited_once()
         written = writer.generate_response.await_args.kwargs
-        assert "earlier-relationship" in written["system_prompt"]
-        assert [m.content for m in written["messages"]] == ["private-history", text]
+        assert "earlier-relationship" not in written["system_prompt"]
+        messages = written["messages"]
+        assert len(messages) == 3 and messages[0].content.endswith("\nprivate-history")
+        assert messages[-1].content.startswith("[Message recorded at: ")
+        assert messages[-1].content.endswith("\n" + text)
+        assert messages[-2].content.startswith("TURN CONTEXT") and "earlier-relationship" in messages[-2].content
         rt.memory.commit_delivered_exchange.assert_awaited_once()
         sink.assert_awaited_once_with("我喜歡那股陽光味。")
     asyncio.run(run())
@@ -285,7 +435,9 @@ def test_adaptive_routes_preserve_memory_boundaries_and_lookup(
         rt.memory.recall.assert_awaited_once()
         assert social.plan.await_count == int(want_social)
         assert [call.args[0] for call in lookup.await_args_list] == ([public_term] if public_term else [])
-        assert "private-recall" in writer.generate_response.await_args.kwargs["system_prompt"]
+        written = writer.generate_response.await_args.kwargs
+        assert "private-recall" not in written["system_prompt"]
+        assert "private-recall" in written["messages"][-2].content
         sink.assert_awaited_once()
     asyncio.run(run())
 

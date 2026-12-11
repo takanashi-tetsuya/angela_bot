@@ -9,14 +9,18 @@ from .access import (
     whitelist_enabled,
     whitelist_values,
 )
+from .adapter_contract import AdapterDelivery, AdapterMessage, MessageHandler, SendText, SetTyping
 from .dispatch import DebouncedDispatcher
 from .messages import split_message
-from .runtime import AdapterRuntime, SendText, SetTyping
+from .runtime import AdapterRuntime
 from .settings import PROJECT_ROOT
 
 __all__ = [
+    "AdapterDelivery",
+    "AdapterMessage",
     "AdapterRuntime",
     "DebouncedDispatcher",
+    "MessageHandler",
     "PROJECT_ROOT",
     "SendText",
     "SetTyping",

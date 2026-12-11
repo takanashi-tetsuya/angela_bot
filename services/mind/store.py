@@ -24,7 +24,8 @@ _CARDS = {card.id: card for card in (
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS mind_state (
  owner TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 0, focus TEXT,
- consumed INTEGER NOT NULL DEFAULT 0, next_wake REAL NOT NULL DEFAULT 0);
+ consumed INTEGER NOT NULL DEFAULT 0, next_wake REAL NOT NULL DEFAULT 0,
+ wake_paused INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS events (
  seq INTEGER PRIMARY KEY, owner TEXT NOT NULL, id TEXT NOT NULL UNIQUE,
  producer TEXT NOT NULL, source_id TEXT NOT NULL, kind TEXT NOT NULL,
@@ -103,10 +104,12 @@ class MindStore:
             pass
         with self._connection() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 6:
+            if version > 7:
                 raise ValueError("This character journal needs a newer Core")
             with db:
                 db.executescript("BEGIN IMMEDIATE;\n" + _SCHEMA)
+                if "wake_paused" not in {r["name"] for r in db.execute("PRAGMA table_info(mind_state)")}:
+                    db.execute("ALTER TABLE mind_state ADD COLUMN wake_paused INTEGER NOT NULL DEFAULT 0")
                 if "speak" not in {r["name"] for r in db.execute("PRAGMA table_info(notes)")}:
                     db.execute("ALTER TABLE notes ADD COLUMN speak INTEGER NOT NULL DEFAULT 0")
                 if version < 2 and db.execute("SELECT 1 FROM sqlite_master WHERE name='activity_claims'").fetchone():
@@ -137,7 +140,7 @@ class MindStore:
                     db.execute("ALTER TABLE notes ADD COLUMN emotion TEXT NOT NULL DEFAULT 'neutral'")
                 if "utterance" not in {r["name"] for r in db.execute("PRAGMA table_info(notes)")}:
                     db.execute("ALTER TABLE notes ADD COLUMN utterance TEXT")
-                db.execute("PRAGMA user_version=6")
+                db.execute("PRAGMA user_version=7")
         with self._transaction() as db:
             db.execute("INSERT OR IGNORE INTO mind_state(owner) VALUES(?)", (self.owner,))
             if not db.execute("SELECT 1 FROM board WHERE owner=?", (self.owner,)).fetchone():
@@ -256,6 +259,24 @@ class MindStore:
         return MindEvent(**{k: row[k] for k in MindEvent.model_fields if k != "links"},
                          links=[origin[0]] if origin else [])
 
+    def research_event(self, event_id):
+        with self._transaction(write=False) as db:
+            row = db.execute("SELECT * FROM events WHERE owner=? AND id=? AND revoked=0",
+                             (self.owner, event_id)).fetchone()
+            return self._event_record(db, row) if row else None
+
+    def reviewed_event(self, event_id):
+        with self._transaction(write=False) as db:
+            return db.execute("SELECT 1 FROM events WHERE owner=? AND id=? AND reviewed=1 AND revoked=0",
+                              (self.owner, event_id)).fetchone() is not None
+
+    def pause_after_input(self, source_id):
+        """The foreground agent already handled this input and explicitly ended."""
+        with self._transaction() as db:
+            db.execute("""UPDATE events SET reviewed=1 WHERE owner=? AND producer='desktop.dialogue'
+                AND source_id=? AND kind='dialogue.delivered'""", (self.owner, source_id))
+            db.execute("UPDATE mind_state SET wake_paused=1,version=version+1 WHERE owner=?", (self.owner,))
+
     def _note_record(self, db, row):
         links = db.execute("""SELECT source FROM note_links WHERE owner=? AND note_id=? AND declared=1
                             ORDER BY rowid""", (self.owner, row["id"]))
@@ -305,6 +326,16 @@ class MindStore:
                            WHERE t.owner=? AND t.term IN ({slots}) AND n.valid=1
                            GROUP BY n.id ORDER BY COUNT(*) DESC,n.seq DESC LIMIT ?""",
                           (self.owner, *tokens, limit)).fetchall()
+
+    def research_notes(self, text):
+        with self._transaction(write=False) as db:
+            return [self._note_record(db, row) for row in self._matching_notes(db, text, 3)]
+
+    def research_history(self):
+        with self._transaction(write=False) as db:
+            return [self._event_record(db, row) for row in db.execute(
+                "SELECT * FROM events WHERE owner=? AND producer='research.public' AND audience='shareable' AND revoked=0 ORDER BY seq",
+                (self.owner,))]
 
     def _board(self, db):
         row = db.execute("SELECT * FROM board WHERE owner=?", (self.owner,)).fetchone()
@@ -366,6 +397,13 @@ class MindStore:
                 raise ValueError("No change to the board")
             self._write_board(db, version + 1, order, "user", eid, self.clock())
             return self._board(db)
+
+    def agent_notes(self):
+        """Read persistent, shareable reflections with their stable source IDs."""
+        with self._transaction(write=False) as db:
+            return [self._note_record(db, row) for row in db.execute(
+                "SELECT * FROM notes WHERE owner=? AND valid=1 AND audience='shareable' ORDER BY seq",
+                (self.owner,))]
 
     def snapshot(self) -> MindSnapshot:
         """Bounded evidence window, including older due and linked threads alongside new input."""
@@ -458,7 +496,8 @@ class MindStore:
             return MindSnapshot(owner=self.owner, version=state["version"], consumed_cursor=consumed, cursor=watermark,
                                 pending_events=list(pending), revisit=due["id"] if due else None,
                                 open_followups=[r["id"] for r in followups],
-                                next_wake=state["next_wake"], focus=state["focus"], board=board,
+                                next_wake=state["next_wake"], wake_paused=bool(state["wake_paused"]),
+                                focus=state["focus"], board=board,
                                 events=sorted(events.values(), key=lambda e: e.seq),
                                 notes=sorted(notes.values(), key=lambda n: n.at, reverse=True))
 
@@ -618,8 +657,8 @@ class MindStore:
                 consumed = remaining - 1
             else:
                 consumed = max(state["consumed"], snapshot.cursor)
-            db.execute("UPDATE mind_state SET version=version+1,focus=?,consumed=?,next_wake=? WHERE owner=?",
-                       (focus, consumed, wake, self.owner))
+            db.execute("UPDATE mind_state SET version=version+1,focus=?,consumed=?,next_wake=?,wake_paused=? WHERE owner=?",
+                       (focus, consumed, wake, int(draft.end_wake), self.owner))
             return True
 
     def apply_board_effects(self) -> int:
@@ -722,6 +761,7 @@ class MindStore:
                 WHERE (e.id IS NULL AND n.id IS NULL) OR (n.id IS NOT NULL AND n.valid=0)
                    OR (e.id IS NOT NULL AND (e.revoked=1 OR NOT (
                     e.producer IN ('desktop.dialogue','character.profile','sandbox.gateway')
+                    OR (e.producer IN ('research.public','schedule.self') AND e.audience='shareable')
                     OR (e.producer='mind.board' AND e.source_id='initial')
                     OR (e.producer='mind.renderer' AND e.kind='speech.result')
                    ))) LIMIT 1

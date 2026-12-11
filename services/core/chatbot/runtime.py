@@ -2,13 +2,18 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections.abc import Sequence
 from contextlib import AsyncExitStack, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from services.core.chatbot.adapter_contract import (
+    AdapterDelivery, AdapterMessage, ImageAttachment, OnPresentation, SendText, SetTyping,
+)
 from services.core.chatbot.character_life import CharacterLife
 from services.core.personal_session_state import PersonalSessionState
 from services.core.chatbot.reviewed_test import ReviewedTestFlow
@@ -27,7 +32,7 @@ from services.core.chatbot.persona import (
 )
 from services.core.plugin_manager import forget_inactive_relationship, load_memory, load_psychology
 from services.core.chatbot.startup import create_runtime
-from services.core.chatbot.outbox import DeliveryOutbox, SendText, review_outbound, send_final_reply
+from services.core.chatbot.outbox import DeliveryOutbox, review_outbound, send_final_reply
 from services.core.chatbot.memory_commands import memory_command, memory_status
 from services.core.chatbot.web_answer import WebEvidence, requested_search
 from services.core.chatbot.web_search import SearchResult
@@ -35,6 +40,8 @@ from services.core.chatbot.public_lookup import explicit_lookup, lookup_mentions
 from services.core.chatbot.web_terms import TurnNeeds
 from services.core.chatbot.llm.engine import Message
 from services.core.chatbot.llm.user_settings import UserModelSettingsStore
+from services.core.chatbot.messages import interim_message_key, similar_interim_messages
+from services.core.personal_dialogue_turn import MAX_INTERIM_SEND_ATTEMPTS
 from packages.protocol.contracts.memory import MemoryPlugin
 from packages.protocol.contracts.identity import PlatformIdentity
 from services.core.chatbot.conversation import ConversationJournal
@@ -42,7 +49,6 @@ from services.core.chatbot.trace.live import emit
 from services.core.chatbot.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
-SetTyping = Callable[[bool], Awaitable[None]]
 
 
 async def _send_domestic_topic_notice(
@@ -128,6 +134,12 @@ class AdapterRuntime:
             reviewed = getattr(self, "_reviewed_tests", None)
             if reviewed is not None:
                 await reviewed.close()
+        except Exception as exc:
+            results.append(exc)
+        try:
+            close_sandbox = getattr(self.sandbox_flow, "close", None)
+            if close_sandbox is not None:
+                close_sandbox()
         except Exception as exc:
             results.append(exc)
         try:
@@ -276,7 +288,7 @@ class AdapterRuntime:
         self.coordinator.sessions.forget_exchange(session, source_id, identity=identity)
         self._mention_cache.pop((identity.key, session), None)
 
-    async def describe_images(self, images: list[tuple[bytes, str]]) -> str:
+    async def describe_images(self, images: Sequence[ImageAttachment]) -> str:
         if not images:
             return ""
         content: list[dict[str, Any]] = [
@@ -413,15 +425,27 @@ class AdapterRuntime:
         images: list[tuple[bytes, str]] | None = None,
         event_claims: list[EventClaim] | None = None,
         public_group_context: str = "",
-        on_presentation: Callable[..., Awaitable[None]] | None = None,
+        on_presentation: OnPresentation | None = None,
         voice_turn: bool = False,
     ) -> bool:
+        """Compatibility entry point for existing keyword-based callers."""
+        return await self.handle_message(
+            AdapterMessage(
+                identity=identity, text=text, conversation_key=conversation_key,
+                images=tuple(images or ()), event_claims=tuple(event_claims or ()),
+                public_group_context=public_group_context, voice_turn=voice_turn,
+            ),
+            AdapterDelivery(send_text=send_text, set_typing=set_typing, on_presentation=on_presentation),
+        )
+
+    async def handle_message(self, message: AdapterMessage, delivery: AdapterDelivery) -> bool:
+        """Admit, serialize, recover or process a turn on behalf of any transport."""
         if not hasattr(self, "_delivery_locks"):
             self._delivery_locks = {}
         if not hasattr(self, "delivery_ledger"):
             self.delivery_ledger = None
-        claims = event_claims or []
-        key = conversation_key or identity.key
+        identity = message.identity
+        key = message.session_key
         from services.core.foreground_admission import foreground_admission
         async with AsyncExitStack() as locks:
             life = getattr(self, "character_life", None)
@@ -429,7 +453,7 @@ class AdapterRuntime:
             if not hasattr(self, "session_state"):
                 self.session_state = PersonalSessionState()
             send_text, settle = locks.enter_context(self.session_state.admission(
-                allowed=bool(life and life.allows(identity, key)), send=send_text))
+                allowed=bool(life and life.allows(identity, key)), send=delivery.send_text))
             owner_key = self._turn_owner_key(identity, key)
             role_lock = self._role_state_lock(owner_key)
             if role_lock is not None:
@@ -442,8 +466,8 @@ class AdapterRuntime:
                 # This lock spans planning, generation, sending and commit.
                 # Other users' pending writes must acquire their own locks.
                 await self._retry_delivery_commits(identity_key=owner_key, role_lock_held=True)
-            if claims and self.delivery_ledger is not None:
-                row = self.delivery_ledger.find(claims)
+            if message.event_claims and self.delivery_ledger is not None:
+                row = self.delivery_ledger.find(message.event_claims)
                 if row is not None:
                     payload = json.loads(row["payload"])
                     if payload["identity"]["platform"] != identity.platform or payload["identity"]["platform_user_id"] != identity.platform_user_id or payload["conversation_key"] != key:
@@ -456,14 +480,7 @@ class AdapterRuntime:
                         logger.exception("Persisted delivery failed")
                         settle(False)
                         return False
-            handled = await self._process_message(
-                identity=identity, text=text, send_text=send_text,
-                conversation_key=conversation_key, set_typing=set_typing,
-                images=images, event_claims=claims,
-                **({"voice_turn": True} if voice_turn else {}),
-                **({"on_presentation": on_presentation} if on_presentation else {}),
-                **({"public_group_context": public_group_context} if public_group_context else {}),
-            )
+            handled = await self._process_message(message, replace(delivery, send_text=send_text))
             settle(handled)
             return handled
 
@@ -476,29 +493,83 @@ class AdapterRuntime:
             engine=self.web_term_engine, cache_by_scope=self._mention_cache,
         )
 
-    async def _process_message(
-        self,
-        *,
-        identity: PlatformIdentity,
-        text: str,
-        send_text: SendText,
-        conversation_key: str | None = None,
-        set_typing: SetTyping | None = None,
-        images: list[tuple[bytes, str]] | None = None,
-        event_claims: list[EventClaim] | None = None,
-        public_group_context: str = "",
-        on_presentation: Callable[..., Awaitable[None]] | None = None,
-        voice_turn: bool = False,
-    ) -> bool:
-        clean_text = text.strip()
+    async def _process_message(self, message: AdapterMessage, delivery: AdapterDelivery) -> bool:
+        identity = message.identity
+        conversation_key = message.conversation_key
+        send_text, set_typing = delivery.send_text, delivery.set_typing
+        clean_text = message.text.strip()
         source_user_text = clean_text
+        interim_outcomes: dict[str, str] | None = None
+        claims = sorted((claim.platform, claim.account_scope, claim.event_id) for claim in message.event_claims)
+
+        def interim_id(sequence: int) -> str:
+            key = json.dumps(["interim", identity.key, message.session_key, claims, sequence])
+            return sha256(key.encode()).hexdigest()[:32]
+
+        async def send_interim(text: str, sequence: int) -> str:
+            nonlocal interim_outcomes
+            ledger = self.delivery_ledger
+            if interim_outcomes is None:
+                interim_outcomes = {}
+                if ledger is not None and claims:
+                    # Recover just this inbound workflow's delivery slots. A retry can
+                    # propose the same message at a different sequence number.
+                    for slot in range(1, MAX_INTERIM_SEND_ATTEMPTS + 1):
+                        try:
+                            previous = ledger.get(interim_id(slot))
+                        except KeyError:
+                            continue
+                        state = previous["state"]
+                        key = interim_message_key(json.loads(previous["payload"])["reply_text"])
+                        if state in {"delivered", "committed"}:
+                            interim_outcomes[key] = "already_delivered"
+                        elif state in {"sending", "delivery_uncertain"}:
+                            interim_outcomes.setdefault(key, "unavailable")
+            key = interim_message_key(text)
+            if key in interim_outcomes:
+                return interim_outcomes[key]
+            if any(status == "already_delivered" and similar_interim_messages(key, sent)
+                   for sent, status in interim_outcomes.items()):
+                return "possible_duplicate"
+
+            known_slot = False
+            try:
+                if ledger is None:
+                    await send_text(text)
+                    delivered = True
+                else:
+                    payload = DeliveryLedger.payload(identity, conversation_key, "", text, commit=False)
+                    payload["single_message"] = True
+                    delivery_id = interim_id(sequence) if claims else None
+                    row = None
+                    if delivery_id is not None:
+                        with suppress(KeyError):
+                            row = ledger.get(delivery_id)
+                    if row is None:
+                        row = ledger.prepare(payload, (), delivery_id=delivery_id)
+                    else:
+                        known_slot = row["state"] != "prepared"
+                        previous_payload = json.loads(row["payload"])
+                        if previous_payload != payload:
+                            if "single_message" in previous_payload or {**previous_payload, "single_message": True} != payload:
+                                return "unavailable"
+                            if not known_slot:
+                                ledger.replace_prepared_payload(row["id"], payload)
+                                row = ledger.get(row["id"])
+                    delivered = await self.outbox.deliver(row, send_text)
+            except Exception:
+                logger.warning("Could not confirm intermediate message delivery", exc_info=True)
+                delivered = False
+            interim_outcomes[key] = "already_delivered" if delivered else "unavailable"
+            return "delivered" if delivered and not known_slot else interim_outcomes[key]
+
         async def local_send(reply_text: str, *, working_context_only=False) -> None:
             payload = await self._review_outbound(DeliveryLedger.payload(
                 identity, conversation_key, clean_text, reply_text, commit=False))
             if working_context_only and payload["reply_text"] == reply_text:
                 payload["working_context_only"] = True
             if self.delivery_ledger is not None:
-                row = self.delivery_ledger.prepare(payload, event_claims or [])
+                row = self.delivery_ledger.prepare(payload, message.event_claims)
                 if not await self.outbox.deliver(row, send_text):
                     raise RuntimeError("local reply delivery uncertain")
             else:
@@ -508,7 +579,7 @@ class AdapterRuntime:
                     from packages.protocol.contracts.delivery import exchange_turn_id
                     delivery_id = uuid4().hex
                     self.coordinator.sessions.add_delivered_exchange(
-                        identity, conversation_key or identity.key, clean_text, payload["reply_text"],
+                        identity, message.session_key, clean_text, payload["reply_text"],
                         user_id=exchange_turn_id(delivery_id, "user"),
                         reply_id=exchange_turn_id(delivery_id, "assistant"), source_user_text=clean_text)
 
@@ -518,7 +589,7 @@ class AdapterRuntime:
         emit(
             "route", "平台輸入", status="started",
             data={"platform": identity.platform, "text": clean_text,
-                  "image_count": len(images or [])},
+                  "image_count": len(message.images)},
         )
         command = await self.command_reply(
             identity, clean_text, conversation_key=conversation_key
@@ -545,14 +616,14 @@ class AdapterRuntime:
                 return False
 
         search_request = requested_search(source_user_text)
-        image_rows = (images or []) if search_request is None else []
+        image_rows = message.images if search_request is None else ()
         if image_rows and getattr(self.vision_engine, "accepts_images", True) is False:
             emit("route", "目前模型僅支援文字", status="skipped")
             if not clean_text:
                 await local_send("我目前只能讀文字。可以描述一下圖片，或把裡面想問的文字貼給我嗎？")
                 return True
             clean_text += "\n\n[目前的模型只能讀取上面的文字，無法查看附圖。]"
-            image_rows = []
+            image_rows = ()
         if image_rows:
             try:
                 emit(
@@ -592,7 +663,7 @@ class AdapterRuntime:
             async with self.semaphore:
                 emit("route", "進入對話協調器", status="started", data={"text": clean_text})
                 handle_options = {}
-                if voice_turn:
+                if message.voice_turn:
                     handle_options["voice_turn"] = True
                 if search_request is not None:
                     lookup = await explicit_lookup(search_request)
@@ -608,7 +679,7 @@ class AdapterRuntime:
                     personal = bool(life and life.allows(identity, conversation_key))
                     engines = [getattr(self.coordinator, "chat_engine", None),
                                getattr(self.coordinator, "fast_chat_engine", None)]
-                    native_available = (personal and not image_rows and not public_group_context and not voice_turn
+                    native_available = (personal and not image_rows and not message.public_group_context and not message.voice_turn
                                         and native_supported(engines[0])
                                         and (engines[1] is None or native_supported(engines[1])))
                     native = native_available and auto_lookup
@@ -637,12 +708,15 @@ class AdapterRuntime:
                                                    conversation_key=conversation_key))
                         handle_options["mentioned_web_lookup"] = mentioned_web_lookup
                 life = getattr(self, "character_life", None)
-                if (life and not public_group_context and search_request is None
+                if (life and not message.public_group_context and search_request is None
                         and life.allows(identity, conversation_key) and not image_rows
                         and accepts_keyword(self.coordinator.handle, "character_life")):
                     handle_options["character_life"] = life
-                if public_group_context:
-                    handle_options["public_group_context"] = public_group_context
+                    if (identity.platform in {"desktop", "telegram"} and not message.voice_turn
+                            and accepts_keyword(self.coordinator.handle, "send_interim")):
+                        handle_options["send_interim"] = send_interim
+                if message.public_group_context:
+                    handle_options["public_group_context"] = message.public_group_context
                 if accepts_keyword(self.coordinator.handle, "source_user_text"):
                     handle_options["source_user_text"] = source_user_text
                 reply = await self.coordinator.handle(
@@ -671,14 +745,14 @@ class AdapterRuntime:
                     answer_send_started = True
                     await local_send(SENSITIVE_TOPIC_REPLY)
                     return True
-                if on_presentation is not None:
+                if delivery.on_presentation is not None:
                     metadata = getattr(reply, "generation_metadata", None) or {}
                     appraisal = metadata.get("social_reasoning", {})
                     cue = appraisal.get("presentation")
                     if (cue and appraisal.get("status") == "ready"
                             and metadata.get("producer_stage", "").startswith("writer_")
                             and metadata.get("final_gate_state", "approved") == "approved"):
-                        await on_presentation(emotion=cue.get("emotion"), action=cue.get("action"))
+                        await delivery.on_presentation(emotion=cue.get("emotion"), action=cue.get("action"))
                 emit(
                     "transport", "傳送最終回答", status="started",
                     data={"text": reply.text,
@@ -687,7 +761,7 @@ class AdapterRuntime:
                 )
                 if self.delivery_ledger is not None:
                     row = self.outbox.prepare_reply(
-                        payload, reply, event_claims or [], identity=identity, source_user_text=source_user_text,
+                        payload, reply, message.event_claims, identity=identity, source_user_text=source_user_text,
                         remember_user_text=search_request is None, character_exchange="character_life" in handle_options,
                     )
                     answer_send_started = True

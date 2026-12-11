@@ -30,7 +30,7 @@ The local native-dialogue path now separates three responsibilities:
 - The existing personal dialogue integration supplies its two previously scoped
   read implementations (personal memory and published-name lookup), and—only
   when explicitly attached by the caller—a `GatewaySandboxBridge`
-  (`services/core/sandbox_dialogue_bridge.py`) for `run_sandbox_command`. Every
+  (`services/core/sandbox_dialogue_bridge.py`) for `run_command`. Every
   sandbox proposal passes strictly through `SandboxGateway` (hard boundaries,
   approval mode / Guardian fail-closed review, durable `TaskLedger` receipts,
   and the verified `codex-linux-sandbox` helper); models can never call the
@@ -46,6 +46,34 @@ The local native-dialogue path now separates three responsibilities:
 Writer review and acknowledgment remain separate from the local dialogue loop:
 a final model answer is not an acknowledgment. Native outcomes still become
 the existing owner-scoped receipt only through confirmed delivery.
+
+### Prompt and tool definitions
+
+The writer builds named sections with
+[`PromptAssembly`](../services/core/chatbot/prompts/assembly.py). Local
+personal text turns place changing clock, recall evidence and turn guidance in
+the reference message at the end of the history; other routes keep their
+existing system-message layout. Static sections do not assert that optional
+reference data exists or is absent. An unchanged persona and admitted tool set
+can reuse the same system prefix.
+
+Each of public search, personal recall, consolidated notes and the sandbox
+bridge owns a [`ToolDefinition`](../services/core/chatbot/tool_description.py)
+with its description, parameter schema and optional additional guidance. The
+native dialogue integration derives the offered schemas and guidance from the
+same admitted capability collection. The writer and native provider carry the
+same named system sections, so the common observation rule appears only once.
+A single reference-data section explains optional memories, notes, and receipts
+independently of note-writing permission. Changing Gateway approval status is
+a per-turn application reference. Tool admission, the action/observation loop,
+Gateway review and delivery receipts retain their own responsibilities.
+
+Persona profiles define identity and speaking style; `reply_language` produces
+the language instruction for the writer and any user-facing persona prompt.
+Ordinary dialogue uses general evidence and style rules. Detailed factual
+attribution guidance is attached on knowledge or creative routes, while the
+existing weather and registered-test handlers supply capability status only
+when the subject is relevant, using their existing authorization checks.
 
 ## Sandboxed execution and layered review (implemented, opt-in per task)
 
@@ -80,14 +108,14 @@ Sandboxed execution uses a managed-proxy posture: sandboxed processes reach the 
 
 - All reasoning routes currently use the single Qwen4 route on the one RTX 3090; foreground generation always takes priority, and background deliberation and reviews queue behind it.
 - Background deliberation starts from `min_interval=300s` (`ANGELA_MIND_MIN_INTERVAL`) and `daily_llm_budget=60` (capped at 240), tuned by measurement; background requests carry their own timeout so they cannot hold the queue. Measured on the local RTX 3090 (`Qwen4-35B-A3B` via `scripts/benchmark_background_budget.py`, 2026-12-09): idle foreground TTFT 101.5 ms (total 221.6 ms), background deliberation 574.9 ms (~0.19% GPU duty cycle at 300 s, ~34.5 s/day at budget 60), `enter_foreground()` cancellation in 0.8 ms with preempted foreground TTFT 515.7 ms.
-- Guardian review uses the existing local guardian model configuration. It starts on demand and releases after each review; review launches queue behind foreground generation so the guardian weights and Qwen4 do not contend for VRAM at the same time. Each review is timeout-bounded (15 s, deny on timeout) and reply-length-bounded so one review adds only seconds of latency.
+- Guardian review uses the loopback model selected from the same deployment profile as Core. The structured review has its own deadline and output limit.
 
 ### Verification checklist (verified)
 
 1. Vendored `codex-linux-sandbox` built, installed as root-owned `0755` with SHA-256 pin (`scripts/install_sandbox_helper.sh`), and verified against system `bwrap`/seccomp.
 2. Gateway-managed loopback HTTP/CONNECT proxy (`services/tool_gateway/managed_proxy.py`) enforces per-task domain allowlists, blocks non-global IPs (SSRF/DNS rebinding) and disallowed ports, and keeps direct network access blocked inside the sandbox.
 3. Per-task writable roots, domain allowlists, and resource caps (default 30 s timeout / 120 s max, 32 KiB output / 256 KiB max) are enforced by Gateway and the sandbox helper rather than prompt text.
-4. Guardian-style review (`review_sandbox_request`, 15 s timeout, isolated request payload, on-demand start/release) is fail-closed on unconfigured, unavailable, timeout, or invalid verdicts in `auto_review` mode.
+4. Guardian-style review passes the isolated request payload to the configured local model and fails closed in `auto_review` mode on missing configuration, unavailability, timeout, or invalid verdicts.
 5. Durable execution receipts (`receipts.sqlite`, including `confirmed_roots` and `sandbox_executions`) record sandboxed actions so retries and interrupted executions resolve cleanly without silent re-execution.
 6. Automated unit and live acceptance tests (`tests/security/test_codex_sandbox.py`, `tests/security/test_sandbox_phase2.py`, `tests/mind/test_sandbox_dialogue_turn.py`, `tests/mind/test_proactive_and_budget.py`, `tests/mind/test_phase5_memory_and_integration.py`) verify workspace scoping, no credential/home/recovery access, proxy-enforced network posture, approval flows, fail-closed Guardian behavior, and context-budget output truncation.
 

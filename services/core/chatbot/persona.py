@@ -17,6 +17,7 @@ from services.core.chatbot.prompts import (
     render_persona_system_prompt,
 )
 from services.core.chatbot.llm.user_settings import UserModelSettingsStore, describe_user_settings
+from services.core.chatbot.reply_language import reply_language_instruction
 from packages.protocol.contracts.identity import PlatformIdentity
 from services.core.chatbot.utils.logger import setup_logger
 
@@ -130,7 +131,9 @@ def get_dynamic_system_prompt(memory_context: str) -> str:
 
 def get_speaking_persona_prompt() -> str:
     """Character identity and voice for a user-facing message with its own task contract."""
-    return render_persona_prompt(**_persona_fields())
+    persona = render_persona_prompt(**_persona_fields())
+    language = reply_language_instruction(get_reply_language())
+    return "\n\n".join(filter(None, (persona, language)))
 
 
 def get_private_memory_emergency_reply() -> str:

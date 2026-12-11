@@ -57,9 +57,11 @@ def has_chat_configuration() -> bool:
     for path in paths:
         if path.is_file():
             configuration.update((key, value) for key, value in dotenv_values(path).items() if value is not None)
+    # With no selected profile the bundled route uses OpenAI only. A key for
+    # an unrelated provider should not opt an otherwise-local deployment in.
     return any(
         (os.environ.get(name, configuration.get(name)) or "").strip()
-        for name in ("MODEL_CONFIG_PATH", "OPENAI_API_KEY", "SILICONFLOW_API_KEY", "AEVNEMA_CREDENTIAL_CONFIG")
+        for name in ("MODEL_CONFIG_PATH", "OPENAI_API_KEY")
     )
 
 

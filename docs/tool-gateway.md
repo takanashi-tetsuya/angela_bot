@@ -13,6 +13,8 @@
 
 例如，可輸入 `/dev 執行測試 test_math.py`，或開啟工具選單指定測試及依賴檔。輸入 `/dev 寫入 notes.md hello` 會先看到檔名、完整內容及原有版本，再選「允許」或「拒絕」。寫入採原子替換，授權後若原檔版本改變便停止。用 `/dev 讀取 notes.md` 查看結果。使用 `--mock` 可試用以上指令。真實模式使用既有 `chat_fast` 路由產生提案。
 
+桌面寫檔表單的 `write_file` 單檔接受最多 64 KiB 的 UTF-8 正文。審批預覽會保留完整內容，覆寫前會備份舊版本。
+
 ## 執行邊界
 
 「讀取開發文件」接受 Python 3 或 Godot stable 官方文件的完整 HTTPS 網址。可以在選單貼上網址，也可以鍵入 `/dev 讀取 https://docs.godotengine.org/en/stable/classes/class_skeleton3d.html`。批准畫面會顯示完整目標網址。允許的請求只讀取一頁，回傳最多 4 KiB，且不跟隨重新導向。
@@ -87,7 +89,7 @@ OPENSSL_DIR=/usr LIBRARY_PATH=/usr/lib/openssl-3 CFLAGS="-I/usr/include/openssl-
   - 操作者可透過 `.env` 的 `ANGELA_APPROVAL_MODE`（預設 `manual`）或操作者介面切換 `manual`、`auto-review`、`full-access`；未知值一律 fail-closed 拒絕。
   - **永久邊界（所有模式包含 `full-access` 皆由 Gateway 拒絕）**：`sudo`/權限提升、系統配置與檔案刪除命令由 Gateway 硬政策直接回傳 L3 拒絕（此為命令層防禦深度，實體邊界仍由 bwrap/seccomp/`PR_SET_NO_NEW_PRIVS` 強制）。
   - **首次宣告額外可寫根**：預設可寫根為 `tool_workspace/`；任務首次宣告額外可寫目錄時，在任何模式（含 `auto-review` 與 `full-access`）都必須經一次人工確認，確認後記錄於 `receipts.sqlite` 的 `confirmed_roots` 表供同一任務後續沿用，跨任務不共用。
-  - **Guardian 風格覆核（`auto-review`）**：[codex_guard.py](../services/tool_gateway/codex_guard.py) 的 `review_sandbox_request` 只傳送本次工具請求欄位（不含對話歷史），透過 `local_reviewer.review_endpoint()` 按需啟動並在審查結束立即釋放，逾時上限 15 秒；在 `auto-review` 模式下，未配置、逾時、審查器故障、前景忙碌或輸出無效一律 fail-closed 拒絕。
+  - **Guardian 風格覆核（`auto-review`）**：[codex_guard.py](../services/tool_gateway/codex_guard.py) 的 `review_sandbox_request` 把本次工具請求欄位送往共用模型設定中的本機服務。未配置、逾時、審查器故障、前景忙碌或輸出無效時，`auto-review` 會拒絕執行。
   - **預覽、回執與相容性**：批准預覽與 `receipts.sqlite` 持久回執皆記錄命令、`writable_roots`、`allowed_domains`、`network_mode` 與 proxy 摘要；審計日誌僅記錄輸出 SHA-256 摘要不落盤正文。既有 `/test_review`、`/test_approve`、`/test_deny`（`reviewed_run_test`）在任何模式下皆維持一次性人工核准不變。
 - 已驗證隔離效果：可寫根內寫入成功；`/etc`、未宣告路徑唯讀或不可見；家目錄與隱藏路徑不可見；`.angela-recovery` 拒絕存取；空白名單直連網路被封鎖；managed-proxy 僅放行白名單網域並封鎖非白名單與直連；超時與輸出上限可確實終止子程序；本機環境預設 `/proc` 與 `--no-proc` 皆已通過驗證。
 
@@ -100,7 +102,9 @@ cargo build --release --locked --manifest-path infra/codex_guardian/Cargo.toml
 install -m755 infra/codex_guardian/target/release/angela-guardian .venv/bin/angela-guardian
 ```
 
-本工作副本會在收到 L2 提案時啟動本機 Qwen3.5-9B，審查完成後即釋放模型。其他安裝可在 `$ANGELA_HOME/data/models/guardian/local.toml` 填入 `server` 和 `model` 的絕對路徑（分別指向 llama-server 和 GGUF），以及整數 `gpu_layers`，並將該檔權限設為 0600。若已有常駐本機相容模型服務，可改用 `ANGELA_GUARDIAN_PORT` 和 `ANGELA_GUARDIAN_MODEL`。兩種方式都只連線到 `127.0.0.1`。未配置模型的新安裝仍依 L0–L3 硬性政策處理，L2 逐次人工批准。沙盒映像可在具備 Rootless Podman 的 Linux 主機建立。
+Gateway 與 Core 一起讀取 `$ANGELA_HOME/config.toml` 的 `[models].profile`。審查優先選用 `engines.chat` 中第一個本機 OpenAI 相容路由，其次使用已配置的本機 `engines.mind` 路由。改模型名稱或服務埠號時，只需更新共用 profile。若該路由有 `api_key_env`，Gateway 會讀取根目錄 `.env` 中的對應金鑰。`ANGELA_GUARDIAN_BIN` 可指定本機判讀程式的路徑。
+
+若 profile 沒有本機路由，L2 逐次人工批准，沙盒的 `auto-review` 拒絕執行。沙盒映像可在具備 Rootless Podman 的 Linux 主機建立。
 
 ```bash
 podman pull docker.io/library/python@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
@@ -114,16 +118,20 @@ ANGELA_TEST_PODMAN=1 .venv/bin/python -m unittest tests.mind.test_native_diagnos
 
 一次性 L2 核准會顯示檔案完整內容與版本，或完整的官方文件及公開 GitHub Issue 網址。若在建立任務時明確授予持續唯讀權限，Gateway 可在期限內重查同一個公開來源。GitHub 查詢只向官方 API 匿名取得該議題的標題、狀態、更新時間、留言數、編號及網址。暫停會撤回畫面上的核准憑證，恢復後需要新的預覽。撤銷永久終止該任務授權。[GitHub Issue 讀取接口](https://docs.github.com/en/rest/issues/issues#get-an-issue)
 
-任務的檔案觀測讀取完整 UTF-8 內容，單檔上限為 8 KiB。超過上限會回報錯誤，因此檔尾變更也能反映於條件比對和證據摘要。
+任務的檔案觀測讀取完整 UTF-8 內容，單檔上限為 64 KiB。超過上限會回報錯誤，因此檔尾變更也能反映於條件比對和證據摘要。
 
 執行帳本位於 `$ANGELA_HOME/data/tool_gateway/receipts.sqlite`。Gateway 在動作開始前將唯一執行 ID 寫入帳本。相同 ID 與參數的重送可讀回已完成結果；跨任務或參數不符的重送會被拒絕。若程序在外部動作開始後、回執寫入前遭中斷，執行結果標記為不確定，須先由使用者核對實際檔案與日誌。已開始的受限操作與同一任務的撤銷依序處理。操作員可以透過 `TaskGatewayAdmin.inspect(task_id, execution_id)` 查閱到期或撤銷後的回執。[執行帳本](../services/tool_gateway/task_ledger.py) · [跨任務與中斷測試](../tests/security/test_task_gateway.py)
 
 
 ## 聊天室沙盒指令（桌寵及 Telegram 私聊）
 
+`run_command` 的 `argv` 是 1 到 64 個非空字串的陣列。每個參數最多 8,196 個 UTF-8 位元組，所有工具參數序列化後合計最多 64 KiB。每輪最多三次命令提案，含遭拒的提案。執行時間預設 30 秒，允許 1 到 120 秒；合併輸出最多 32 KiB，進入模型上下文時還可能摘要。
+
+已驗證的私人文字對話也提供 `write_file`，以工作區相對路徑和最多 64 KiB 的 UTF-8 正文提出寫檔。Gateway 會保留完整預覽及原檔版本，使用者可在原對話以 `/sandbox_approve ID` 或 `/sandbox_deny ID` 決定。寫檔屬於 L2，決定由原對話的使用者送出。寫檔回執會進入 Angela 的上下文。
+
 在已驗證的單一主人私聊（桌寵 `desktop:local` 或 `.env` 設定 `ANGELA_TELEGRAM_MIND_USER_ID` 並加入 Telegram 白名單的私聊），且已部署 root 所有並釘選 SHA-256 的 `/usr/local/lib/angela/codex-linux-sandbox` 時，預設啟用沙盒 shell 工具（可用 `ANGELA_SANDBOX_SHELL=0` 關閉）：
 
-- 主模型在對話中可直接呼叫 `run_sandbox_command`，一律經 `GatewaySandboxBridge` 與 `SandboxGateway` 審核與隔離執行；記憶查詢工具（`recall_personal_memory`）與公開查詢工具（`search_public_name`）同時保留運作。
+- 主模型在對話中可直接呼叫 `run_command`，一律經 `GatewaySandboxBridge` 與 `SandboxGateway` 審核與隔離執行；記憶查詢工具（`recall_memory`）與公開查詢工具（`search_web`）同時保留運作。
 - `/sandbox_status`：查看目前核准模式、helper 驗證狀態、可寫根與待核准請求 ID。
 - `/sandbox_mode manual | auto-review | full-access`：即時切換核准模式（審計記錄於 `tool_gateway.jsonl`）。
 - `/sandbox_approve [ID]`、`/sandbox_deny [ID]`：核准或拒絕 `manual` 模式或首次宣告新目錄時的待審命令（僅有一筆待審時可省略 ID）。

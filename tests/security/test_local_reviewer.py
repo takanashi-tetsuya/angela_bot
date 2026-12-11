@@ -1,95 +1,55 @@
-"""The optional local model is configured by the operator and lives for one review."""
-from pathlib import Path
-import sys
-
+"""Gateway review reads the same model profile as Core and keeps tool requests local."""
 import pytest
 
-from services.tool_gateway import local_reviewer as local
+from services.tool_gateway.local_reviewer import review_model
 
 
 @pytest.fixture
-def private_home(tmp_path, monkeypatch):
+def model_profile(tmp_path, monkeypatch):
     monkeypatch.setenv("ANGELA_HOME", str(tmp_path))
-    monkeypatch.delenv("ANGELA_GUARDIAN_PORT", raising=False)
-    return tmp_path
+    (tmp_path / "config.toml").write_text('schema_version = 1\n[models]\nprofile = "models.toml"\n')
+    return tmp_path / "models.toml"
 
 
-def configure(root):
-    directory = root / "data/models/guardian"
-    directory.mkdir(mode=0o700, parents=True)
-    runner = root / "llama-server"
-    runner.write_text(f"#!{sys.executable}\n" + '''
-import http.server, sys
-port = int(sys.argv[sys.argv.index("--port") + 1])
-class Health(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-http.server.HTTPServer(("127.0.0.1", port), Health).serve_forever()
+def test_reviewer_tracks_the_shared_port_and_model(model_profile, monkeypatch):
+    monkeypatch.setenv("ANGELA_GUARDIAN_PORT", "8080")
+    monkeypatch.setenv("ANGELA_GUARDIAN_MODEL", "obsolete")
+    monkeypatch.setenv("MODEL_CONFIG_PATH", "unused.toml")
+    monkeypatch.delenv("REVIEW_FIXTURE_KEY", raising=False)
+    (model_profile.parent / ".env").write_text("REVIEW_FIXTURE_KEY=test-local-key\n")
+    profile = '''
+[providers.local]
+protocol = "openai"
+base_url = "http://127.0.0.1:8081/v1"
+api_key_env = "REVIEW_FIXTURE_KEY"
+[engines.chat]
+provider = "local"
+model = "local-text"
+'''
+    model_profile.write_text(profile)
+    model = review_model()
+    assert model.endpoint == "http://127.0.0.1:8081/v1/chat/completions"
+    assert (model.name, model.api_key) == ("local-text", "test-local-key")
+    assert model.api_key not in repr(model)
+
+    model_profile.write_text(profile.replace("8081", "8089").replace("local-text", "new-local-text"))
+    model = review_model()
+    assert (model.endpoint, model.name) == ("http://127.0.0.1:8089/v1/chat/completions", "new-local-text")
+
+
+def test_reviewer_uses_the_shared_local_mind_route_when_chat_is_remote(model_profile):
+    remote = '''
+[engines.chat]
+provider = "openai"
+base_url = "https://api.example.test/v1"
+model = "remote"
+'''
+    model_profile.write_text(remote)
+    assert review_model() is None
+    model_profile.write_text(remote + '''
+[engines.mind]
+provider = "openai"
+base_url = "http://127.0.0.1:8081/models/local/v1/"
+model = "local-mind"
 ''')
-    runner.chmod(0o700)
-    model = root / "test.gguf"
-    model.touch()
-    path = directory / "local.toml"
-    path.write_text(f'server = "{runner}"\nmodel = "{model}"\ngpu_layers = 0\n')
-    path.chmod(0o600)
-    return path
-
-
-def test_unconfigured_optional_and_explicit_listener(private_home, monkeypatch):
-    with local.review_endpoint() as port:
-        assert port is None
-    monkeypatch.setenv("ANGELA_GUARDIAN_PORT", "23456")
-    with local.review_endpoint() as port:
-        assert port == 23456
-    monkeypatch.setenv("ANGELA_GUARDIAN_PORT", "0")
-    with pytest.raises(ValueError):
-        with local.review_endpoint():
-            pass
-
-
-def test_invalid_or_public_model_settings_refuse_to_run(private_home):
-    path = configure(private_home)
-    path.chmod(0o644)
-    with pytest.raises(PermissionError):
-        local._settings(path)
-    path.chmod(0o600)
-    path.write_text(path.read_text().replace("gpu_layers = 0", "gpu_layers = true"))
-    with pytest.raises(ValueError):
-        local._settings(path)
-
-
-def test_ready_owned_model_and_lock_cleanup(private_home, monkeypatch):
-    configure(private_home)
-    monkeypatch.setenv("OPENAI_API_KEY", "test-only")
-    real_spawn = local.subprocess.Popen
-    children = []
-    def observe(*args, **kwargs):
-        children.append(real_spawn(*args, **kwargs))
-        return children[-1]
-    monkeypatch.setattr(local.subprocess, "Popen", observe)
-    with pytest.raises(RuntimeError, match="simulated review error"):
-        with local.review_endpoint() as port:
-            child, = children
-            assert local._owns_listener(child.pid, port)
-            assert b"OPENAI_API_KEY" not in Path(f"/proc/{child.pid}/environ").read_bytes()
-            with pytest.raises(BlockingIOError):
-                with local.review_endpoint():
-                    pass
-            raise RuntimeError("simulated review error")
-    assert not Path(f"/proc/{child.pid}").exists()
-    with local.review_endpoint() as port:
-        assert local._owns_listener(children[-1].pid, port)
-
-
-def test_startup_failure_terminates_child(private_home, monkeypatch):
-    configure(private_home)
-    children = []
-    def fail(proc, _port):
-        children.append(proc)
-        raise TimeoutError("simulated stalled model")
-    monkeypatch.setattr(local, "_wait_ready", fail)
-    with pytest.raises(TimeoutError):
-        with local.review_endpoint():
-            pass
-    assert children[0].poll() is not None
+    assert review_model().endpoint == "http://127.0.0.1:8081/models/local/v1/chat/completions"

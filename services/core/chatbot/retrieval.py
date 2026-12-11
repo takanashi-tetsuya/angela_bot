@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
-from time import perf_counter
+from time import perf_counter, time
 from uuid import uuid4
 
 from services.core.chatbot.call_options import accepts_keyword
-from services.core.chatbot.conversation import ChatTurn
+from services.core.chatbot.conversation import ChatTurn, parse_recorded_at
 from services.core.chatbot.reply import require_live_task
 from services.core.chatbot.request_planning import PlannedChatRequest, fallback_retrieval_question
 from services.core.chatbot.trace.live import active, emit
@@ -60,6 +60,7 @@ async def plan_request(host: ConversationCoordinator, request: IncomingTurn) -> 
 
 
 async def prepare_turn(host: ConversationCoordinator, request: IncomingTurn) -> RecalledTurn:
+    received_at = time()
     clock = getattr(host.memory_system, "recorded_at", None)
     recorded_at = clock() if clock is not None else None
     authorize = getattr(host.memory_system, "authorize_knowledge_bases", None)
@@ -79,7 +80,8 @@ async def prepare_turn(host: ConversationCoordinator, request: IncomingTurn) -> 
             clarification_of = previous(messages, request.source_text)
     delivery_id = uuid4().hex
     messages.append(ChatTurn("user", request.text, exchange_turn_id(delivery_id, "user"),
-                             source_user_text=request.source_text))
+                             source_user_text=request.source_text, added_at=received_at,
+                             recorded_at=parse_recorded_at(recorded_at)))
     retrieval_started = perf_counter()
     recall = host.memory_system.recall
     options = {

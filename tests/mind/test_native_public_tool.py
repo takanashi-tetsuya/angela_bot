@@ -1,3 +1,4 @@
+import asyncio
 import json
 import tempfile
 import unittest
@@ -6,10 +7,14 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 
+from packages.protocol.contracts.tool_limits import COMMAND_ARGUMENT_BYTES
 from services.core.chatbot.llm.engine import LLMConfig, GenerationText
 from services.core.chatbot.public_search_agent import generate_with_public_tool, native_supported, permitted_term
 from services.core.chatbot.conversation import ChatTurn
 from services.core.chatbot.web_search import SearchResult
+from services.core.personal_dialogue_turn import DialogueStopped
+from services.core.sandbox_dialogue_bridge import GatewaySandboxBridge
+from services.tool_gateway.sandbox_gateway import SandboxGateway
 
 
 def config():
@@ -25,9 +30,86 @@ def model_response(content=None, calls=None):
         "choices": [{"finish_reason": "tool_calls" if calls else "stop", "message": message}]})
 
 
-def tool_call(term, name="search_public_name"):
+def tool_call(term, name="search_web"):
     return {"id": "abc123", "type": "function",
             "function": {"name": name, "arguments": json.dumps({"term": term}, ensure_ascii=False)}}
+
+
+def test_run_command_checks_utf8_bytes_after_decoding_a_long_tool_call():
+    text = "界" * (COMMAND_ARGUMENT_BYTES // 3)
+    assert len(text.encode()) == COMMAND_ARGUMENT_BYTES
+    gateway = Mock(spec=SandboxGateway)
+    gateway.approval_mode = "manual"
+    gateway.propose.return_value = {"type": "tool.result", "payload": {"status": "ok", "exit_code": 0}}
+    bridge = GatewaySandboxBridge(gateway, task_id="command-limit")
+
+    def command(call_id, value):
+        return model_response(calls=[{"id": call_id, "type": "function", "function": {
+            "name": "run_command", "arguments": json.dumps({"argv": ["echo", value]})}}])
+
+    replies = iter((command("long-argv", text), command("oversize-argv", text + "a"), model_response("確認したわ。")))
+    packets = []
+
+    def respond(request):
+        packets.append(json.loads(request.content))
+        return next(replies)
+
+    async def run_inline(callback, *args, **kwargs):
+        return callback(*args, **kwargs)
+
+    with patch("services.core.sandbox_dialogue_bridge.asyncio.to_thread", new=run_inline):
+        asyncio.run(generate_with_public_tool(SimpleNamespace(configs=[config()]), messages=[ChatTurn("user", "確認して")],
+            system_prompt="persona", source_text="確認して", platform="desktop", public_enabled=False,
+            sandbox_bridge=bridge, transport=httpx.MockTransport(respond)))
+
+    gateway.propose.assert_called_once()
+    assert gateway.propose.call_args.args[2] == ["echo", text]
+    outcome = json.loads(packets[-1]["messages"][-1]["content"])
+    assert outcome["denial_reason"] == "invalid_argv"
+    assert "8197 UTF-8 bytes" in outcome["output"] and "8196 bytes per argument" in outcome["output"]
+
+
+def test_dialogue_can_work_silently_then_send_and_continue_working():
+    def call(n, name, arguments):
+        return {"id": f"call{n}", "type": "function",
+                "function": {"name": name, "arguments": json.dumps(arguments)}}
+
+    async def run():
+        actions, packets = [], []
+        responses = iter([
+            model_response(calls=[call(1, "run_command", {"argv": ["pwd"]})]),
+            model_response(calls=[call(2, "send_message", {"text": "確認を始めたわ。"})]),
+            model_response(calls=[call(3, "run_command", {"argv": ["pwd"]})]),
+            model_response(calls=[call(4, "send_message", {"text": "追加の確認もできたわ。"})]),
+            model_response("答えを整理したが、これ以上伝えることはない。"),
+            model_response(calls=[call(5, "end_turn", {})]),
+        ])
+
+        def respond(request):
+            packets.append(json.loads(request.content))
+            return next(responses)
+
+        async def command(args):
+            actions.append(("command", args["argv"]))
+            return {"status": "ok", "execution_id": f"fixture-{len(actions)}", "output": "/workspace"}
+
+        async def message(args):
+            actions.append(("message", args["text"]))
+            return {"status": "ok", "delivery": "delivered"}
+
+        engine = SimpleNamespace(configs=[config()])
+        bridge = SimpleNamespace(gateway=SimpleNamespace(approval_mode="manual"), execute_intent=command)
+        answer, _ = await generate_with_public_tool(engine, messages=[ChatTurn("user", "確認して")],
+            system_prompt="persona", source_text="確認して", platform="desktop", public_enabled=False,
+            sandbox_bridge=bridge, send_message=message, transport=httpx.MockTransport(respond))
+        assert list(actions) == [("command", ["pwd"]), ("message", "確認を始めたわ。"),
+                                 ("command", ["pwd"]), ("message", "追加の確認もできたわ。")]
+        assert answer == DialogueStopped(explicit=True)
+        for before, after in zip(packets, packets[1:]):
+            assert before["tools"] == after["tools"]
+            assert after["messages"][:len(before["messages"])] == before["messages"]
+
+    asyncio.run(run())
 
 
 class NativePublicToolTests(unittest.IsolatedAsyncioTestCase):
@@ -54,7 +136,7 @@ class NativePublicToolTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(req.url.host, "127.0.0.1")
             if len(seen) == 1:
                 self.assertEqual(packet["tool_choice"], "auto")
-                self.assertEqual(packet["tools"][0]["function"]["name"], "search_public_name")
+                self.assertEqual(packet["tools"][0]["function"]["name"], "search_web")
                 return model_response(calls=[tool_call("八目迷")])
             self.assertEqual(packet["tool_choice"], "auto")
             self.assertEqual(packet["messages"][-2]["tool_calls"][0]["id"], "abc123")
@@ -68,7 +150,7 @@ class NativePublicToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(evidence.query, "八目迷")
         self.assertIn("小説家", answer)
         self.assertEqual(len(seen), 2)
-        self.assertEqual(self.observations, [("search_public_name", "ok")])
+        self.assertEqual(self.observations, [("search_web", "ok")])
 
     async def test_model_can_choose_direct_reply_without_search(self):
         answer, evidence = await self.run_model(lambda _: model_response("どんな小説なの？"))
@@ -122,9 +204,9 @@ class NativePublicToolTests(unittest.IsolatedAsyncioTestCase):
         self.search.assert_not_awaited()
 
     async def test_up_to_two_searches_and_no_third_tool_call(self):
-        call1 = {"id": "c1", "type": "function", "function": {"name": "search_public_name", "arguments": json.dumps({"term": "八目迷"}, ensure_ascii=False)}}
-        call2 = {"id": "c2", "type": "function", "function": {"name": "search_public_name", "arguments": json.dumps({"term": "八目迷 あらすじ"}, ensure_ascii=False)}}
-        call3 = {"id": "c3", "type": "function", "function": {"name": "search_public_name", "arguments": json.dumps({"term": "八目迷 感想"}, ensure_ascii=False)}}
+        call1 = {"id": "c1", "type": "function", "function": {"name": "search_web", "arguments": json.dumps({"term": "八目迷"}, ensure_ascii=False)}}
+        call2 = {"id": "c2", "type": "function", "function": {"name": "search_web", "arguments": json.dumps({"term": "八目迷 あらすじ"}, ensure_ascii=False)}}
+        call3 = {"id": "c3", "type": "function", "function": {"name": "search_web", "arguments": json.dumps({"term": "八目迷 感想"}, ensure_ascii=False)}}
         replies = iter([model_response(calls=[call1]),
                         model_response(calls=[call2]),
                         model_response(calls=[call3])])

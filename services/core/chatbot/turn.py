@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Awaitable
+from typing import Awaitable, Callable
 
 from services.core.chatbot.character_life import CharacterLife
 from services.core.chatbot.conversation import ChatTurn
@@ -28,6 +28,7 @@ class IncomingTurn:
     voice_turn: bool = False
     character_life: CharacterLife | None = None
     native_public_tool: bool = False
+    send_interim: Callable[[str, int], Awaitable[str]] | None = None
 
 
 @dataclass(slots=True)
@@ -40,3 +41,4 @@ class RecalledTurn:
     recorded_at: str | None
     clarification_of: tuple[str, str] | None
     timings: dict[str, float]
+    prepared_note_sources: tuple[str, ...] = ()

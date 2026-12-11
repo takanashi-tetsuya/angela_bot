@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 
 from packages.protocol.contracts.identity import PlatformIdentity
+from packages.protocol.contracts.personal_owner import DESKTOP_SESSION
+from services.core.chatbot.adapter_contract import AdapterDelivery, AdapterMessage
 from services.core.chatbot.character_life import CharacterLife
 from services.core.chatbot.delivery import DeliveryLedger
 from services.core.chatbot.call_options import accepts_keyword
@@ -104,7 +106,7 @@ class DesktopChat:
     async def task_presentation_context(self) -> dict:
         from services.orchestrator.context_builder import presentation_context
 
-        return await presentation_context(self._runtime, self._identity, self._identity.key + ":session:default")
+        return await presentation_context(self._runtime, self._identity, DESKTOP_SESSION)
 
     def relationship_revision(self) -> int:
         """Read only the existing psychology plugin's revision for the current persona."""
@@ -153,22 +155,18 @@ class DesktopChat:
                     await send(reflection)
                     return
             async with self._lock:
-                await self._open_runtime()
+                runtime = await self._open_runtime()
                 if previous_speech and previous_speech["id"] != self._last_spoken_receipt:
-                    coordinator = getattr(self._runtime, "coordinator", None)
+                    coordinator = getattr(runtime, "coordinator", None)
                     if coordinator:
-                        coordinator.sessions.add(self._identity.key + ":session:default", "assistant",
+                        coordinator.sessions.add(DESKTOP_SESSION, "assistant",
                             previous_speech["text"], message_id="autonomy:" + previous_speech["id"])
                     self._last_spoken_receipt = previous_speech["id"]
-            options = {}
-            if voice_turn and accepts_keyword(self._runtime.process_message, "voice_turn"):
-                options["voice_turn"] = True
-            if accepts_keyword(self._runtime.process_message, "on_presentation"):
-                options["on_presentation"] = state.reaction
             with use_persona(desktop_profile()):
-                delivered = await self._runtime.process_message(
-                    identity=self._identity, text=text, conversation_key=self._identity.key + ":session:default",
-                    send_text=send, **options,
+                delivered = await runtime.handle_message(
+                    AdapterMessage(identity=self._identity, text=text, conversation_key=DESKTOP_SESSION,
+                                   voice_turn=voice_turn),
+                    AdapterDelivery(send_text=send, on_presentation=state.reaction),
                 )
             if not delivered:
                 await bus.publish("error", message="今回は会話を続けられなかったわ。もう一度聞いてくれる？")

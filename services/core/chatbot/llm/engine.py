@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from google import genai
 import httpx
 from services.core.chatbot.settings import PROJECT_ROOT, load_environment
-from services.core.chatbot.config.model_settings import model_config_path
+from services.core.chatbot.config.model_settings import model_routes, read_model_profile
 from services.core.chatbot.llm.codex_cli import CodexTimeout
 from services.core.chatbot.llm.openai_models import matches_response_model, prepare_chat_request
 from services.core.chatbot.llm.openrouter import SOL_MODEL, prepare_sol_request
@@ -104,9 +104,10 @@ class GenerationOptions(BaseModel):
 class LLMConfig(BaseModel):
     provider: str
     model_name: str
+    provider_name: str | None = None
     accepts_images: bool = True
     require_response_model: bool = False
-    api_key: str = ""
+    api_key: str = Field(default="", repr=False)
     codex_path: str = "codex"
     reasoning_effort: str = "low"
     base_url: Optional[str] = None
@@ -123,6 +124,12 @@ class LLMConfig(BaseModel):
     thinking_budget: Optional[int] = Field(default=None, ge=1)
     response_format: Optional[Dict[str, Any]] = None
     extra_body: Dict[str, Any] = Field(default_factory=dict)
+
+    def chat_headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
 
     def with_options(
         self, options: GenerationOptions | Dict[str, Any] | None
@@ -187,8 +194,9 @@ class LLMEngine:
                     key: value
                     for key, value in {
                         "provider": item.provider,
+                        "provider_name": item.provider_name,
                         "model": item.model_name,
-                        "reasoning_effort": item.reasoning_effort if item.provider.lower() == "codex_cli" else None,
+                        "reasoning_effort": item.reasoning_effort if item.provider_name or item.provider.lower() == "codex_cli" else None,
                         "base_url": item.base_url,
                         "timeout_seconds": item.timeout_seconds,
                         "temperature": item.temperature,
@@ -259,6 +267,8 @@ class LLMEngine:
                 request[key] = value
         if extra_body:
             request.update(extra_body)
+            # Generation extras cannot change the selected route or prompt.
+            request.update(model=config.model_name, messages=oai_messages)
         if config.model_name == SOL_MODEL:
             request = prepare_sol_request(request)
         base_url = (config.base_url or "https://api.openai.com/v1").rstrip("/")
@@ -275,10 +285,7 @@ class LLMEngine:
         )
         try:
             yield f"{base_url}/chat/completions", {
-                "headers": {
-                    "Authorization": f"Bearer {config.api_key}",
-                    "Content-Type": "application/json",
-                },
+                "headers": config.chat_headers(),
                 "json": request, "timeout": httpx.Timeout(config.timeout_seconds),
             }, call_id
         except Exception as error:
@@ -398,7 +405,10 @@ class LLMEngine:
             return reply
 
     async def _call_gemini(self, config: LLMConfig, messages: List[Message], system_prompt: Optional[str] = None) -> str:
-        client = genai.Client(api_key=config.api_key)
+        http_options = genai.types.HttpOptions(
+            base_url=config.base_url,
+            timeout=None if config.timeout_seconds is None else max(1, int(config.timeout_seconds * 1000)),
+        )
 
         # Gemini 的模型配置
         gemini_config = {
@@ -448,11 +458,12 @@ class LLMEngine:
         )
         # genai SDK currently uses generate_content for both sync and async via client.aio
         try:
-            response = await client.aio.models.generate_content(
-                model=config.model_name,
-                contents=gemini_messages,
-                config=genai.types.GenerateContentConfig(**gemini_config)
-            )
+            async with genai.Client(api_key=config.api_key, http_options=http_options).aio as client:
+                response = await client.models.generate_content(
+                    model=config.model_name,
+                    contents=gemini_messages,
+                    config=genai.types.GenerateContentConfig(**gemini_config)
+                )
         except Exception as error:
             trace_emit(
                 "model_error", f"會話模型 ← {config.model_name}",
@@ -696,54 +707,39 @@ class EngineFactory:
         return LLMEngine([config], max_retries=1, async_http=True, local_model=model)
 
     @staticmethod
-    def _merge_config(*layers: dict[str, Any]) -> dict[str, Any]:
-        merged: dict[str, Any] = {}
-        extra_body: dict[str, Any] = {}
-        for layer in layers:
-            if not isinstance(layer, dict):
-                continue
-            for key, value in layer.items():
-                if key == "extra_body" and isinstance(value, dict):
-                    extra_body.update(value)
-                else:
-                    merged[key] = value
-        if extra_body:
-            merged["extra_body"] = extra_body
-        return merged
-
-    @staticmethod
     def create(task_type: str = "chat") -> LLMEngine:
-        import tomllib
-
         project_root = PROJECT_ROOT
         load_environment()
-        config_path = model_config_path(project_root)
-        with config_path.open("rb") as handle:
-            config_data = tomllib.load(handle)
+        config_data = read_model_profile(project_root)
 
         engines_config = config_data.get("engines", {})
         runtime = config_data.get("runtime", {})
         selected_task = task_type if task_type in engines_config else runtime.get("default_generation_task", "chat")
-        models_value = engines_config.get(selected_task, [])
-        models_list = models_value if isinstance(models_value, list) else [models_value]
+        models_list = model_routes(config_data, selected_task)
         if not models_list:
             raise ValueError(f"配置中未找到 {selected_task} 的可用模型。")
 
-        defaults = config_data.get("defaults", {})
         # The requested task can inherit the chat model without inheriting
         # a timeout explicitly assigned to the chat task.
         task_timeouts = runtime.get("task_timeout_seconds", {})
         task_defaults = config_data.get("task_defaults", {}).get(selected_task, {})
         fallback_configs: list[LLMConfig] = []
-        for model in models_list:
-            merged = EngineFactory._merge_config(defaults, task_defaults, model)
-            provider = str(merged.get("provider", "openai"))
+        missing_keys: dict[str, str] = {}
+        for merged in models_list:
+            provider = str(merged.get("provider", "openai")).lower()
+            provider_name = merged.get("provider_name") if "providers" in config_data else None
             codex_path = str(merged.get("codex_path", "codex"))
-            effort = str(merged.get("reasoning_effort", "low"))
-            if provider.lower() == "codex_cli":
+            effort = str(merged.get("reasoning_effort", "low" if provider_name is None or provider == "codex_cli" else "none"))
+            if provider == "codex_cli":
                 from .codex_cli import preflight
                 codex_path = preflight(model=merged.get("model"), reasoning_effort=effort, codex_path=codex_path)
                 api_key = ""
+            elif provider_name is not None:
+                key_env = merged.get("api_key_env")
+                api_key = os.getenv(key_env, "").strip() if key_env else ""
+                if key_env and not api_key:
+                    missing_keys[provider_name] = key_env
+                    continue
             else:
                 key_env = str(merged.get("api_key_env", "SILICONFLOW_API_KEY"))
                 api_key = str(merged.get("api_key") or os.getenv(key_env, ""))
@@ -758,11 +754,12 @@ class EngineFactory:
             fallback_configs.append(
                 LLMConfig(
                     provider=provider,
-                    model_name=str(merged.get("model", "")),
+                    provider_name=provider_name,
+                    model_name=merged["model"],
                     accepts_images=merged.get("accepts_images", True),
                     require_response_model=merged.get("require_response_model", False),
                     api_key=api_key,
-                    base_url=None if provider.lower() == "codex_cli" else merged.get("base_url"),
+                    base_url=None if provider == "codex_cli" else merged.get("base_url"),
                     codex_path=codex_path, reasoning_effort=effort,
                     timeout_seconds=(
                         None if task_defaults.get("no_timeout")
@@ -783,6 +780,12 @@ class EngineFactory:
                 )
             )
 
+        if missing_keys:
+            message = ", ".join(f"{name}: {key}" for name, key in missing_keys.items())
+            if not fallback_configs:
+                raise ValueError(f"No usable model route for {selected_task}; set the missing keys in .env ({message})")
+            logger.warning("Skipping unconfigured providers for %s; missing environment variables: %s",
+                           selected_task, message)
         return LLMEngine(
             fallback_configs=fallback_configs,
             async_http=bool(runtime.get("async_http", False)),

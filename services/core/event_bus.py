@@ -5,27 +5,42 @@ import json
 import math
 from collections.abc import Awaitable, Callable
 
+from packages.protocol.contracts.tool_limits import TOOL_FRAME_BYTES as MAX_FRAME_BYTES
 from packages.protocol.events import validate_event
 
-MAX_FRAME_BYTES = 64 * 1024
+_ORDINARY_FRAME_BYTES = 64 * 1024
 Event = dict
 Subscriber = Callable[[Event], Awaitable[None]]
+
+
+def _message_limit(event: Event) -> int:
+    kind, payload = event["type"], event["payload"]
+    if kind in {"tool.request", "tool.approval_requested"} and payload.get("name") == "write_file":
+        return MAX_FRAME_BYTES
+    if kind == "agent.awaiting_approval" and payload.get("preview", {}).get("name") == "write_file":
+        return MAX_FRAME_BYTES
+    return _ORDINARY_FRAME_BYTES
 
 
 def encode_message(event: Event) -> str:
     validate_event(event)
     text = json.dumps(event, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-    if len(text.encode("utf-8")) > MAX_FRAME_BYTES:
+    if len(text.encode("utf-8")) > _message_limit(event):
         raise ValueError("Desktop event exceeds the message limit")
     return text
 
 
 def decode_message(text: str) -> Event:
-    if not isinstance(text, str) or len(text.encode("utf-8")) > MAX_FRAME_BYTES:
+    if not isinstance(text, str):
+        raise ValueError("Expected a bounded UTF-8 text message")
+    size = len(text.encode("utf-8"))
+    if size > MAX_FRAME_BYTES:
         raise ValueError("Expected a bounded UTF-8 text message")
     event = json.loads(text, object_pairs_hook=_unique_fields,
                        parse_float=_finite_number, parse_constant=_finite_number)
     validate_event(event)
+    if size > _message_limit(event):
+        raise ValueError("Desktop event exceeds the message limit")
     return event
 
 

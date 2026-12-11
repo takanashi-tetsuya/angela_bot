@@ -51,6 +51,12 @@ class WorkNoticeTests(unittest.IsolatedAsyncioTestCase):
         self.now += 7200
         self.assertFalse(await self.deliver())
 
+    async def test_self_wake_never_sends_a_review_notice(self):
+        self.store.add_dialogue_task("private goal", 0, delay=0, kind="text")
+        self.store.commit(self.store.due(), WorkResult(checkpoint="private draft", disposition="review"))
+        self.assertFalse(await self.deliver())
+        self.assertEqual(self.messages, [])
+
     async def test_failed_send_not_retried(self):
         self.ready()
         async def fail(room, text):

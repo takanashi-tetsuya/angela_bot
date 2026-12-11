@@ -7,7 +7,8 @@ import re
 import secrets
 import stat
 
-FILE_LIMIT = 8192
+from packages.protocol.contracts.tool_limits import WORKSPACE_FILE_BYTES as FILE_LIMIT
+
 _DIRECTORY = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\Z")
 _EXTENSIONS = {
@@ -71,7 +72,7 @@ class Workspace:
                 raise PermissionError("Expected a single-link regular workspace file")
             data = file.read(FILE_LIMIT + 1)
             if len(data) > FILE_LIMIT:
-                raise ValueError("Workspace file exceeds the 8 KiB limit")
+                raise ValueError(f"Workspace file exceeds the {FILE_LIMIT // 1024} KiB limit")
             if b"\x00" in data:
                 raise ValueError("Expected a text file")
             data.decode("utf-8")
@@ -134,6 +135,9 @@ class Workspace:
 
     def write(self, path: str, content: str, revision: str) -> None:
         import fcntl
+        data = content.encode("utf-8")
+        if len(data) > FILE_LIMIT or b"\x00" in data:
+            raise ValueError(f"Expected at most {FILE_LIMIT // 1024} KiB of UTF-8 text without NUL")
         with self._parent(path) as (directory, name):
             # All Angela sessions serialize replacement and revision checks on this directory.
             fcntl.flock(directory, fcntl.LOCK_EX)
@@ -146,7 +150,7 @@ class Workspace:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
             try:
                 with os.fdopen(fd, "wb") as file:
-                    file.write(content.encode())
+                    file.write(data)
                     file.flush()
                     os.fsync(file.fileno())
                 if revision == "new":

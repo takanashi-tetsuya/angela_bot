@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 
+from packages.protocol.contracts.tool_limits import WORKSPACE_FILE_BYTES
 from services.tool_gateway.policy_engine import load_policy
 from .chatbot.llm.engine import EngineFactory, Message
 
@@ -16,6 +17,7 @@ read_file {"path":"..."} to read one authorized workspace text file.
 run_tests {"path":"test_name.py","files":["dep.py"]} to run a Python unittest in the sandbox.
 Additional files are optional. All file paths must appear literally in the user's request.
 write_file {"path":"...","content":"..."} proposes a complete UTF-8 file for human approval.
+The Gateway accepts up to %d UTF-8 bytes per file. For long documents, use the desktop write-file form to supply the full text.
 fetch_url {"url":"..."} proposes an HTTPS GET for human approval. Copy the single URL verbatim from
 the request. Only Python 3 and Godot stable static documentation URLs, including their localized
 editions, are supported. Never infer a URL from a page title or choose between multiple destinations.
@@ -23,7 +25,7 @@ fetch_url {"resource":"python_docs"} is the named shortcut for a request for the
 documentation without a URL. When the request contains a URL, use the url form exclusively.
 Never return shell strings, arbitrary URLs, private directories, permissions or approval decisions.
 Do not derive workspace file contents, prior conversations, credentials, or commands from context.
-Only the current user request is provided. Return JSON without markdown or commentary."""
+Only the current user request is provided. Return JSON without markdown or commentary.""" % WORKSPACE_FILE_BYTES
 _PATH_TOKEN = re.compile(r"[A-Za-z0-9_./~\\-]+")
 _URL_TOKEN = re.compile(r"""(?P<open>^|[\s`"'(<「『（：])(?P<url>https?://\S+)""", re.I)
 _CLOSERS = {"`": "`", '"': '"', "'": "'", "(": ")", "<": ">", "「": "」", "『": "』", "（": "）"}

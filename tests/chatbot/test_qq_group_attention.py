@@ -92,16 +92,16 @@ async def test_short_attention_through_dispatcher(monkeypatch, boundary):
     entered = asyncio.Event()
     release = asyncio.Event()
 
-    async def process(*, text, send_text, **kwargs):
-        calls.append(text)
+    async def process(message, delivery):
+        calls.append(message.text)
         # A real runtime can send one paragraph before a downstream failure.
-        await send_text(SENSITIVE_TOPIC_REPLY if boundary == "notice" else "第一段")
+        await delivery.send_text(SENSITIVE_TOPIC_REPLY if boundary == "notice" else "第一段")
         if boundary == "before_delivery" and len(calls) == 1:
             entered.set()
             await release.wait()
         return boundary != "failed"
 
-    runtime = SimpleNamespace(process_message=process, event_deduplicator=Mock(), delivery_ledger=None)
+    runtime = SimpleNamespace(handle_message=process, event_deduplicator=Mock(), delivery_ledger=None)
     api = SimpleNamespace(send_text=AsyncMock(return_value={"ext_info": {"ref_idx": "bot-quote"}}))
     adapter = QQAdapter(api, runtime, app_id="app")
     adapter.group_attention.clock = lambda: clock[0]

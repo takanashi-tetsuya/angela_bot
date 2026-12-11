@@ -93,11 +93,12 @@ class AdapterRuntimeCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await runtime.command_reply(identity, "ordinary text"))
 
     async def test_debounce_merges_messages(self) -> None:
-        calls: list[dict] = []
+        calls: list[str] = []
 
         class FakeRuntime:
-            async def process_message(self, **kwargs) -> None:
-                calls.append(kwargs)
+            async def handle_message(self, message, delivery) -> bool:
+                calls.append(message.text)
+                return True
 
         dispatcher = DebouncedDispatcher(FakeRuntime(), wait_seconds=0.01)  # type: ignore[arg-type]
         identity = PlatformIdentity("xmpp", "teacher@example.org")
@@ -119,7 +120,7 @@ class AdapterRuntimeCommandTests(unittest.IsolatedAsyncioTestCase):
         )
         await asyncio.sleep(0.04)
         self.assertEqual(1, len(calls))
-        self.assertEqual("first\nsecond", calls[0]["text"])
+        self.assertEqual("first\nsecond", calls[0])
         await dispatcher.close()
 
 
@@ -251,11 +252,12 @@ class XMPPAdapterTests(unittest.IsolatedAsyncioTestCase):
         release = asyncio.Event()
 
         class FakeRuntime:
-            async def process_message(self, **kwargs) -> None:
-                calls.append(kwargs["text"])
+            async def handle_message(self, message, delivery) -> bool:
+                calls.append(message.text)
                 if len(calls) == 1:
                     processing.set()
                     await release.wait()
+                return True
 
         dispatcher = DebouncedDispatcher(FakeRuntime(), wait_seconds=0.01)  # type: ignore[arg-type]
         identity = PlatformIdentity("matrix", "@teacher:example.org")

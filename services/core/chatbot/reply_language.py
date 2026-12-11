@@ -3,9 +3,18 @@ import re
 
 
 JAPANESE_INSTRUCTION = (
-    "Write all user-facing prose in natural Japanese, regardless of the input language. "
-    "Do not mix Chinese or English explanatory prose into the reply. Literal quotations, code, proper names, and numerical data may retain their original spelling."
+    "Write all user-facing prose in natural Japanese regardless of input language. "
+    "Do not mix languages in explanatory prose; preserve literal quotations, code, proper names and numerical data."
 )
+
+
+def reply_language_instruction(language: str) -> str:
+    """One language instruction for a configured user-facing reply."""
+    if language == "ja":
+        return JAPANESE_INSTRUCTION
+    if not language or language == "unknown":
+        return ""
+    return f"Write user-facing prose in the configured language ({language}); preserve literal quotations, code and names."
 
 _LITERALS = re.compile(r'```[\s\S]*?```|`[^`\n]*`|https?://[^\s)）]+|「[^」]*」|『[^』]*』|“[^”]*”|"[^"\n]*"')
 _KANA = re.compile(r"[ぁ-ゖァ-ヺｦ-ﾝ]")

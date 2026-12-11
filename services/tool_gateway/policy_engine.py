@@ -74,7 +74,7 @@ class Policy:
         if name == "write_file" and args.keys() == {"path", "content"}:
             content = args["content"]
             if not isinstance(content, str) or len(content.encode()) > FILE_LIMIT or "\x00" in content:
-                raise ValueError("Expected at most 8 KiB of UTF-8 text")
+                raise ValueError(f"Expected at most {FILE_LIMIT // 1024} KiB of UTF-8 text without NUL")
             return Command(name, (name, relative_file(args["path"]), content), "workspace")
         if name == "reviewed_run_test" and not args:
             # The operator registers exactly one existing file and its content digest.

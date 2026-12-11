@@ -32,6 +32,30 @@ class DurableWorkingContext(unittest.TestCase):
             source_user_text="original:" + text, user_id=exchange_turn_id(delivery, "user"),
             reply_id=exchange_turn_id(delivery, "assistant"), delivered_at=self.now if at is None else at)
 
+    def test_history_times_migrate_legacy_rows_and_keep_original_user_report_time(self):
+        import sqlite3
+        scope = OWNER.telegram_session
+        with sqlite3.connect(self.path) as db:
+            db.execute("""CREATE TABLE recent_exchange (
+                scope TEXT NOT NULL, source_id TEXT NOT NULL, reply_id TEXT NOT NULL,
+                user_text TEXT NOT NULL, source_user_text TEXT, reply_text TEXT NOT NULL,
+                delivered_at REAL NOT NULL, PRIMARY KEY(scope, source_id))""")
+            db.execute("INSERT INTO recent_exchange VALUES (?, ?, ?, ?, ?, ?, ?)",
+                       (scope, "legacy-user", "legacy-reply", "old", "old", "reply", 1000))
+        b = self.open()
+        self.assertEqual([m.history_timestamp for m in b.get(DESKTOP_SESSION)],
+                         ["1970-01-01T00:16:40+00:00"] * 2)
+        b.add_delivered_exchange(DESKTOP, DESKTOP_SESSION, "new", "reply",
+            user_id="new-user", reply_id="new-reply",
+            user_recorded_at="1970-01-01T09:33:20+09:00", delivered_at=2005)
+        b.close()
+        b = self.open()
+        user, assistant = b.get(DESKTOP_SESSION)[-2:]
+        self.assertEqual(user.history_timestamp, "1970-01-01T00:33:20+00:00")
+        self.assertEqual(assistant.history_timestamp, "1970-01-01T00:33:25+00:00")
+        self.assertEqual(user.content, "new")
+        b.close()
+
     def test_ordinary_turns_do_not_access_disk_until_shutdown(self):
         from unittest.mock import patch
         import sqlite3
@@ -259,9 +283,17 @@ class DeliveryEntryPointTests(unittest.IsolatedAsyncioTestCase):
                 ledger.transition(legacy["id"], "prepared", "sending")
                 ledger.transition(legacy["id"], "sending", "delivered")
                 ledger.transition(legacy["id"], "delivered", "committed")
-                keep = ledger.prepare(DeliveryLedger.payload(DESKTOP, DESKTOP_SESSION, "keep", "answer", commit=True), [])
+                keep_payload = DeliveryLedger.payload(DESKTOP, DESKTOP_SESSION, "keep", "answer", commit=True)
+                keep_payload["memory_recorded_at"] = "2026-12-10T21:15:00+09:00"
+                keep = ledger.prepare(keep_payload, [])
+                stamped = outbox.prepare_reply(
+                    DeliveryLedger.payload(DESKTOP, DESKTOP_SESSION, "new", "reply", commit=True),
+                    SimpleNamespace(user_recorded_at="2026-12-10T12:16:00+00:00"), [],
+                    identity=DESKTOP, source_user_text="new", remember_user_text=True,
+                )
                 forget = ledger.prepare(DeliveryLedger.payload(TELEGRAM, OWNER.telegram_session, "forget", "answer", commit=True), [])
                 await outbox.deliver(keep, send)
+                await outbox.deliver(stamped, send)
                 await outbox.deliver(forget, send)
                 first.forget_exchange(OWNER.telegram_session, exchange_turn_id(forget["id"], "user"), identity=TELEGRAM)
                 # Raw status never enters working memory.
@@ -273,9 +305,11 @@ class DeliveryEntryPointTests(unittest.IsolatedAsyncioTestCase):
                 replay = DeliveryOutbox(ledger, SimpleNamespace(sessions=restored), None, memory)
                 replay.restore_recent_context()
                 replay.restore_recent_context()
-                self.assertEqual([t.content for t in restored.get_for(TELEGRAM, OWNER.telegram_session)],
-                                 ["keep","answer"])
-                self.assertEqual(send.await_count, 3)
+                history = restored.get_for(TELEGRAM, OWNER.telegram_session)
+                self.assertEqual([t.content for t in history], ["keep", "answer", "new", "reply"])
+                self.assertEqual([t.history_timestamp for t in history if t.role == "user"],
+                                 ["2026-12-10T12:15:00+00:00", "2026-12-10T12:16:00+00:00"])
+                self.assertEqual(send.await_count, 4)
                 self.assertIsNone(ledger.get(legacy["id"])["context_scope"])
                 self.assertIsNone(ledger.get(notice["id"])["context_scope"])
                 restored.clear(DESKTOP_SESSION, identity=DESKTOP)
@@ -290,7 +324,7 @@ class DeliveryEntryPointTests(unittest.IsolatedAsyncioTestCase):
                 ledger.close()
 
     async def test_reopened_context_reaches_actual_writer(self):
-        from unittest.mock import AsyncMock, Mock
+        from unittest.mock import AsyncMock, Mock, patch
         from services.core.chatbot.chat_service import ConversationCoordinator
         from services.core.chatbot.llm.engine import GenerationText
         from services.core.chatbot.web_terms import TurnNeeds
@@ -315,9 +349,10 @@ class DeliveryEntryPointTests(unittest.IsolatedAsyncioTestCase):
             session_state = PersonalSessionState()
             sender = AsyncMock()
             with session_state.admission(allowed=True, send=sender) as (send, settle):
-                reply = await coordinator.handle(identity=TELEGRAM, conversation_key=OWNER.telegram_session,
-                    text="さっきの続き", defer_commit=True,
-                    turn_needs=TurnNeeds(terms=(), memory_scope="none", social_plan=False))
+                with patch("services.core.chatbot.retrieval.time", return_value=1000):
+                    reply = await coordinator.handle(identity=TELEGRAM, conversation_key=OWNER.telegram_session,
+                        text="さっきの続き", defer_commit=True,
+                        turn_needs=TurnNeeds(terms=(), memory_scope="none", social_plan=False))
                 self.assertEqual([event.phase for event in session_state.snapshot()[0]],
                     ["admitted", "recalled", "prepared", "generated", "reviewed", "reply_ready"])
                 await send(reply.text)
@@ -326,6 +361,11 @@ class DeliveryEntryPointTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(active, 0)
             self.assertEqual([event.phase for event in events][-2:], ["transport_ack", "handled"])
             self.assertEqual(len({event.turn_id for event in events}), 1)
-            self.assertEqual(recorded[-1], [("user", "整数論を勉強しています"), ("assistant", "いいわね"),
-                                           ("user", "さっきの続き")])
+            self.assertEqual(reply.user_recorded_at, "1970-01-01T00:16:40+00:00")
+            history = restored.get(DESKTOP_SESSION)
+            self.assertEqual(recorded[-1], [
+                *[(m.role, m.as_history_message().content) for m in history],
+                recorded[-1][-2],
+                ("user", "[Message recorded at: 1970-01-01T00:16:40+00:00]\nさっきの続き")])
+            self.assertTrue(recorded[-1][-2][1].startswith("TURN CONTEXT"))
             self.assertEqual(len(restored.get(DESKTOP_SESSION)), 2)

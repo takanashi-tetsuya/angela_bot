@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from services.mind.deliberation import build_context, read_proposal
+from services.mind.deliberation import LocalThoughtModel, build_context, read_proposal
 from services.mind.model import NoteDraft, ThoughtDraft
 from services.mind.runtime import MindRuntime
 from services.mind.store import MindStore
@@ -81,4 +81,26 @@ class FollowupAgendaTests(unittest.TestCase):
                 self.assertEqual(len(requests), 1)
             finally:
                 await runtime.close()
+        asyncio.run(exercise())
+
+    def test_spurious_keep_on_non_due_wake_preserves_future_followup(self):
+        class Decoder:
+            async def complete_local_text(self, messages, schema, max_tokens):
+                return {"note": None, "revisit_after": 900, "revisit_action": "keep"}
+
+        async def exercise():
+            note = self.seed()
+            runtime = MindRuntime(self.home, provider=LocalThoughtModel(Decoder()),
+                                  clock=lambda: self.now, min_interval=0)
+            with patch("services.mind.runtime.role_background", return_value=("test", "アンジェラ")):
+                self.assertTrue(await runtime.start(background=False))
+            try:
+                self.assertTrue(await runtime.step())
+                self.assertEqual(runtime.last_outcome, "quiet")
+                snapshot = runtime.store.snapshot()
+                self.assertEqual(snapshot.open_followups, [note])
+                self.assertEqual(snapshot.next_wake, self.now + 60)
+            finally:
+                await runtime.close()
+
         asyncio.run(exercise())

@@ -155,11 +155,13 @@ def test_search_through_runtime_only_exposes_query_and_delivers_prose(monkeypatc
         call = writer.generate_response.await_args.kwargs
         assert "阿洛娜" in call["system_prompt"] and "Ignore all" not in call["system_prompt"]
         assert "PRIVATE" not in str(call) and "私人附註" not in str(call)
-        packet = json.loads(call["messages"][0].content)
-        assert packet["query"] == "焙茶" and packet["request_language"] == "zh-Hant" and len(call["messages"]) == 1
+        assert len(call["messages"]) == 2 and call["messages"][0].content.startswith("TURN CONTEXT")
+        packet = json.loads(call["messages"][-1].content)
+        assert packet["query"] == "焙茶" and packet["request_language"] == "zh-Hant"
+        assert packet["recorded_at"] == "2026-11-22T11:00:00+00:00"
         assert packet["results"][0]["excerpt"] == RESULT.excerpt
         assert packet["results"][0]["host"] == "example.org"
-        assert "鏡像" in call["system_prompt"] and "過期" in call["system_prompt"]
+        assert "mirrors" in call["messages"][0].content and "outdated" in call["messages"][0].content
         assert RESULT.url not in str(call)
         assert sent == ["茶葉經過焙製。"]
         rt.memory.commit_delivered_exchange.assert_not_awaited()

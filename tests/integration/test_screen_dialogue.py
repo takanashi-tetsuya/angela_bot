@@ -53,7 +53,7 @@ def test_screen_reply_uses_normal_voice_but_never_enters_chat_model_history(monk
     async def run():
         bus = EventBus()
         sessions = ConversationSessionBuffer()
-        runtime = SimpleNamespace(coordinator=SimpleNamespace(sessions=sessions), process_message=AsyncMock(return_value=True))
+        runtime = SimpleNamespace(coordinator=SimpleNamespace(sessions=sessions), handle_message=AsyncMock(return_value=True))
         factory = AsyncMock(return_value=runtime)
         session = DesktopSession(DesktopChat(factory), Mock(), bus)
         session.tasks.call = AsyncMock()
@@ -96,7 +96,7 @@ def test_screen_reply_uses_normal_voice_but_never_enters_chat_model_history(monk
                            if e["type"] == "voice.playback.begin") == reply
             await session.handle({"type":"chat.send", "payload":{"text":"スクリーンショットの撮り方を教えて。"}})
             await session.turn
-            assert runtime.process_message.await_args.kwargs["text"] == "スクリーンショットの撮り方を教えて。"
+            assert runtime.handle_message.await_args.args[0].text == "スクリーンショットの撮り方を教えて。"
             assert not sessions.get("desktop:local:session:default")
             inspect.assert_awaited_once()
         finally:

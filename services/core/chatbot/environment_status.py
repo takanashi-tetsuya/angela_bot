@@ -45,6 +45,21 @@ def _private(identity, session_key):
         return False
 
 
+def _weather_enabled(private: bool) -> bool:
+    return private and os.getenv("ANGELA_WEATHER_ENABLED") == "1"
+
+
+def weather_capability_context(identity, session_key, text: str) -> str:
+    """Describe the dedicated feature only when its subject is relevant."""
+    if not _WEATHER.search(text):
+        return ""
+    if not _weather_enabled(_private(identity, session_key)):
+        return "The dedicated public-city weather lookup is not enabled for this conversation."
+    return ("The dedicated weather feature is enabled for explicit public-city queries through the application. "
+            "It uses a fixed public weather service and asks for a city if no default is configured. "
+            "Availability of a forecast requires a successful lookup; forecasts are model estimates.")
+
+
 def _clock(private=True, now=None):
     moment = now or datetime.now(timezone.utc)
     if not private:
@@ -242,7 +257,7 @@ async def environment_reply(identity, text, session_key):
             return "Specify a public city name, not an address or URL." if _WEATHER.search(text) else None
         if request is None:
             return None
-        if not private or os.getenv("ANGELA_WEATHER_ENABLED") != "1":
+        if not _weather_enabled(private):
             return "Weather lookup is not authorized in this conversation."
         city = request.city or os.getenv("ANGELA_WEATHER_LOCATION", "").strip()
         if not city:

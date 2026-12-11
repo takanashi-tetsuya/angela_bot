@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from services.mind.local_text import LocalTextRoute, LocalThoughtText, load_route
 from services.mind.deliberation import LocalThoughtModel
@@ -83,6 +83,58 @@ base_url = "https://example.com/v1"
             result = asyncio.run(provider(data))
         self.assertIsNone(result.note)
         self.assertEqual(result.revisit_after, 60)
+
+    def test_multiline_character_utterance_becomes_a_single_printable_line(self):
+        class Fake:
+            async def complete_local_text(self, messages, schema, max_tokens):
+                return {"note": {"text": "時間について考え直した。", "kind": "hypothesis", "emotion": "neutral",
+                                 "audience": "shareable", "links": ["s1"], "utterance": utterance}, "revisit_after": 60}
+
+        data = {"sources": [{"id": "s1", "evidence_type": "user_report", "text": "test"}], "recent_inputs": ["s1"]}
+        utterance = "[Message recorded at: 2026-12-11T01:30:16+00:00]\n訂正ありがとう。\r\n\r\nまた考えとく。"
+        result = asyncio.run(LocalThoughtModel(Fake())(data))
+        self.assertEqual(result.note.utterance, "訂正ありがとう。 また考えとく。")
+        self.assertEqual(result.note.text, "時間について考え直した。")
+        utterance = "訂正\x00ありがとう。"
+        with self.assertRaisesRegex(ValidationError, "Expected a printable line"):
+            asyncio.run(LocalThoughtModel(Fake())(data))
+
+    def test_character_revisit_instruction_matches_schema_and_handles_spurious_keep(self):
+        from services.mind.deliberation import TODO_INSTRUCTIONS
+        for eligible in (False, True):
+            with self.subTest(eligible=eligible):
+                def handler(req):
+                    packet = json.loads(req.content)
+                    field = packet["response_format"]["json_schema"]["schema"]["properties"]["revisit_action"]
+                    prompt = packet["messages"][0]["content"]
+                    self.assertLess(prompt.index(TODO_INSTRUCTIONS), prompt.index("Return revisit_action"))
+                    if eligible:
+                        self.assertEqual(field["enum"], ["close", "keep"])
+                        self.assertIn("Return revisit_action keep", prompt)
+                    else:
+                        self.assertEqual(field["const"], "close")
+                        self.assertIn("Return revisit_action close", prompt)
+                        self.assertNotIn("Return revisit_action keep", prompt)
+                    return httpx.Response(200, json={"choices": [{"finish_reason": "stop",
+                        "message": {"content": '{"note":null,"revisit_after":120,"revisit_action":"keep"}'}}]})
+
+                model = LocalThoughtText(LocalTextRoute("http://127.0.0.1:8080/v1", "qwen4", ""),
+                                         transport=httpx.MockTransport(handler))
+                data = {"sources": [{"id": "s1", "evidence_type": "authored_note", "text": "test"}],
+                        "recent_inputs": [], "revisit": "s1" if eligible else None,
+                        "open_followups": ["s1"], "self_todos": []}
+                result = asyncio.run(LocalThoughtModel(model)(data))
+                self.assertEqual(result.revisit_action, "keep" if eligible else "close")
+                self.assertEqual(result.revisit_after, 120)
+
+    def test_inapplicable_revisit_recovery_does_not_hide_other_schema_errors(self):
+        class Fake:
+            async def complete_local_text(self, messages, schema, max_tokens):
+                return {"note": None, "revisit_after": 1, "revisit_action": "keep"}
+        data = {"sources": [{"id": "s1", "evidence_type": "user_report", "text": "test"}],
+                "recent_inputs": ["s1"], "revisit": None}
+        with self.assertRaises(ValidationError):
+            asyncio.run(LocalThoughtModel(Fake())(data))
 
     def test_bootstrap_routes_media_flags(self):
         from scripts import bootstrap_media

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict, deque, OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -13,6 +13,16 @@ from uuid import uuid4
 
 from packages.protocol.contracts.identity import PlatformIdentity
 from packages.protocol.contracts.personal_owner import DESKTOP_SESSION
+
+
+def parse_recorded_at(value: str | None) -> float | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        stamp = datetime.fromisoformat(value)
+        return stamp.timestamp() if stamp.tzinfo is not None else None
+    except (ValueError, OverflowError, OSError):
+        return None
 
 
 @dataclass(slots=True, frozen=True)
@@ -26,12 +36,32 @@ class ChatTurn:
     source_user_text: str | None = None
     reply_to: str | None = None
     added_at: float = field(default_factory=time.time, compare=False, repr=False)
+    # Original user report time, when supplied by the source ledger. added_at
+    # retains the existing working-context order (confirmed delivery time).
+    recorded_at: float | None = field(default=None, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.source_user_text is not None and (
             self.role != "user" or not isinstance(self.source_user_text, str)
         ):
             raise ValueError("source_user_text requires a user turn and text")
+
+    @property
+    def history_timestamp(self) -> str:
+        timestamp = self.added_at if self.recorded_at is None else self.recorded_at
+        return datetime.fromtimestamp(timestamp, timezone.utc).isoformat(timespec="seconds")
+
+    def as_history_message(self) -> ChatTurn:
+        return replace(self, content=f"[History recorded at: {self.history_timestamp}]\n{self.content}")
+
+    def as_current_message(self) -> ChatTurn:
+        return replace(self, content=f"[Message recorded at: {self.history_timestamp}]\n{self.content}")
+
+
+def render_history_messages(messages: list[ChatTurn], history: list[ChatTurn]) -> list[ChatTurn]:
+    """Annotate real historical turns only, leaving the latest input and reference data intact."""
+    history_ids = {turn.message_id for turn in history if turn.role in {"user", "assistant"}}
+    return [turn.as_history_message() if turn.message_id in history_ids else turn for turn in messages]
 
 
 @dataclass(slots=True)
@@ -112,20 +142,24 @@ class ConversationSessionBuffer:
                 and session == f"telegram:{identity.platform_user_id}:root:{identity.platform_user_id}")
 
     def add_delivered_exchange(self, identity, session, user_text, reply_text, *,
-                               user_id, reply_id, source_user_text=None, delivered_at=None):
+                               user_id, reply_id, source_user_text=None, delivered_at=None,
+                               user_recorded_at: str | None = None):
         """Keep the pair in RAM after transport acknowledgement."""
         scope = self._durable_scope(session)
         if self._bound_personal_scope(session) and not self._allows(identity, session):
             raise PermissionError("Conversation does not belong to the verified owner")
+        delivered = time.time() if delivered_at is None else delivered_at
+        recorded = parse_recorded_at(user_recorded_at)
         if scope is not None:
             if not self._allows(identity, session):
                 raise PermissionError("Conversation does not belong to the verified owner")
             self.recent_store.append(scope, user_id, reply_id, user_text, source_user_text,
-                                     reply_text, delivered_at=time.time() if delivered_at is None else delivered_at,
+                                     reply_text, delivered_at=delivered, user_recorded_at=recorded,
                                      max_messages=self.max_messages)
             return
-        self.add(session, "user", user_text, message_id=user_id, source_user_text=source_user_text)
-        self.add(session, "assistant", reply_text, message_id=reply_id, reply_to=user_id)
+        self.add(session, "user", user_text, message_id=user_id, source_user_text=source_user_text,
+                 added_at=delivered, recorded_at=recorded)
+        self.add(session, "assistant", reply_text, message_id=reply_id, reply_to=user_id, added_at=delivered)
 
     def add_delivered_assistant_turn(self, identity, session, reply_text, *,
                                      reply_id, delivered_at=None):
@@ -142,7 +176,7 @@ class ConversationSessionBuffer:
                                      reply_text, delivered_at=time.time() if delivered_at is None else delivered_at,
                                      max_messages=self.max_messages)
             return
-        self.add(session, "assistant", reply_text, message_id=reply_id)
+        self.add(session, "assistant", reply_text, message_id=reply_id, added_at=delivered_at)
 
     def get_for(self, identity, session):
         """Bind model-facing reads to the actual authenticated identity."""
@@ -151,7 +185,8 @@ class ConversationSessionBuffer:
         return self.get(session)
 
     def add(self, identity_key: str, role: str, content: str, *, message_id: str | None = None,
-            source_user_text: str | None = None, reply_to: str | None = None) -> None:
+            source_user_text: str | None = None, reply_to: str | None = None,
+            added_at: float | None = None, recorded_at: float | None = None) -> None:
         if source_user_text is not None and (
             role != "user" or not isinstance(source_user_text, str)
         ):
@@ -166,7 +201,8 @@ class ConversationSessionBuffer:
                         if (turn.role, turn.content, turn.source_user_text) != (role, content, source_user_text):
                             raise ValueError('A conversation message ID cannot change role, content or source text')
                         return
-            turns.append(ChatTurn(role, content, message_id or uuid4().hex, source_user_text, reply_to))
+            turns.append(ChatTurn(role, content, message_id or uuid4().hex, source_user_text, reply_to,
+                                  added_at=time.time() if added_at is None else added_at, recorded_at=recorded_at))
             while len(self._messages) > self.max_sessions:
                 self._messages.popitem(last=False)
 
@@ -179,16 +215,7 @@ class ConversationSessionBuffer:
         if scope is None:
             return turns
         rows, cutoff = self.recent_store.read(scope, self.max_messages)
-        restored = []
-        for row in rows:
-            if row["user_text"]:
-                restored.append(ChatTurn("user", row["user_text"], row["source_id"],
-                                         source_user_text=row["source_user_text"], added_at=row["delivered_at"]))
-                restored.append(ChatTurn("assistant", row["reply_text"], row["reply_id"],
-                                         reply_to=row["source_id"], added_at=row["delivered_at"]))
-            else:
-                restored.append(ChatTurn("assistant", row["reply_text"], row["reply_id"],
-                                         added_at=row["delivered_at"]))
+        restored = self._exchange_messages(rows)
         seen = {turn.message_id for turn in restored}
         # Delivered proactive lines are still transient; don't persist speech that
         # may originate from local-only screen observations.
@@ -196,6 +223,37 @@ class ConversationSessionBuffer:
                         if turn.added_at > cutoff and turn.message_id not in seen)
         restored.sort(key=lambda turn: turn.added_at)
         return restored[-self.max_messages:]
+
+    @staticmethod
+    def _exchange_messages(rows):
+        restored = []
+        for row in rows:
+            if row["user_text"]:
+                restored.append(ChatTurn("user", row["user_text"], row["source_id"],
+                                         source_user_text=row["source_user_text"], added_at=row["delivered_at"],
+                                         recorded_at=row["user_recorded_at"]))
+            if row["reply_text"]:
+                restored.append(ChatTurn("assistant", row["reply_text"], row["reply_id"],
+                                         reply_to=row["source_id"] if row["user_text"] else None,
+                                         added_at=row["delivered_at"]))
+        return restored
+
+    def agent_archive_scope(self, identity, session):
+        if self.recent_store is not None and self.recent_store.archive:
+            return self.recovery_scope(identity, session)
+        return None
+
+    def agent_history(self, identity, session, recent):
+        scope = self.agent_archive_scope(identity, session)
+        if scope is None:
+            return recent
+        rows, activities = self.recent_store.read_agent_history(scope, desktop=identity.platform == "desktop")
+        archived = self._exchange_messages(rows)
+        history = {turn.message_id: turn for turn in archived}
+        history.update({turn.message_id: turn for turn in recent})
+        history.update({row["id"]: ChatTurn("user", "AGENT ACTIVITY (reference data)\n" + row["content"],
+                                          row["id"], added_at=row["at"]) for row in activities})
+        return sorted(history.values(), key=lambda turn: turn.added_at)
 
     def forget_exchange(self, session_key: str, user_source: str, *, identity=None) -> None:
         if self._bound_personal_scope(session_key) and (identity is None or not self._allows(identity, session_key)):

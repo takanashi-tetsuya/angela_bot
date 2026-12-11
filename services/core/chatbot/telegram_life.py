@@ -209,9 +209,12 @@ class TelegramCharacterLife:
         notice = runtime.work.claim_review_notice()
         if notice is None:
             return False
-        text = (("リマインダーの時間になったわ。 /work show " if notice["kind"] == "reminder"
-                 else "定期タスクの下書きが確認できる状態になったわ。未検証の結果よ。 /work show ")
-                + notice["id"])
+        if notice["kind"] in {"reminder", "dialogue_reminder"}:
+            message = ("自分でセットしたリマインダーの時間になったわ。" if notice["origin"] == "self"
+                       else "リマインダーの時間になったわ。")
+        else:
+            message = "定期タスクの下書きが確認できる状態になったわ。未検証の結果よ。"
+        text = f"{message} /work show {notice['id']}"
         if (not runtime.work.review_notice_current(notice) or not can_send(room)
                 or busy(room) or not self.contact_enabled() or not permits_text(text)):
             runtime.work.finish_review_notice(notice, "suppressed")

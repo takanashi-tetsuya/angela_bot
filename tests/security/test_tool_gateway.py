@@ -21,6 +21,43 @@ def write(gate, name="test_example.py", text="print('hello')"):
     return gate.request("write_file", {"path": name, "content": text})["payload"]
 
 
+def test_full_size_write_round_trips_and_preserves_previous_revision(tmp_path, monkeypatch):
+    from hashlib import sha256
+    from packages.protocol.contracts.tool_limits import WORKSPACE_FILE_BYTES
+    from services.core.event_bus import decode_event, encode_event
+    from services.tool_gateway.client import GatewayClient
+    from services.tool_gateway.policy_engine import load_policy
+
+    monkeypatch.setenv("ANGELA_HOME", str(tmp_path))
+    monkeypatch.delenv("MODEL_CONFIG_PATH", raising=False)
+    # Exercise JSON escaping as well as multibyte text at the UTF-8 byte boundary.
+    content = "界\n" + "\x01" * (WORKSPACE_FILE_BYTES - 4)
+    args = {"path": "notes.md", "content": content}
+    request = {"type": "tool.request", "payload": {"name": "write_file", "arguments": args}}
+    assert decode_event(encode_event(request)) == request
+    with pytest.raises(ValueError, match="64 KiB"):
+        load_policy().command("write_file", {**args, "content": content + "x"})
+
+    gateway = GatewayClient()
+    try:
+        def approve(text):
+            preview = gateway.request("write_file", {**args, "content": text})
+            assert preview["type"] == "tool.approval_requested"
+            assert decode_event(encode_event(preview))["payload"]["argv"][2] == text
+            receipt = gateway.decide(preview["payload"]["request_id"], True)
+            assert receipt["payload"]["status"] == "ok"
+
+        approve(content)
+        workspace = tmp_path / "tool_workspace"
+        target = workspace / args["path"]
+        assert target.read_bytes() == content.encode()
+        approve("replacement")
+        digest = sha256(content.encode()).hexdigest()
+        assert (workspace / ".angela-recovery" / digest).read_bytes() == content.encode()
+    finally:
+        gateway.close()
+
+
 def test_real_granted_file_requires_approval_and_auto_read(gate, tmp_path):
     preview = write(gate, text="private test content")
     assert preview["level"] == "L2" and preview["argv"] == ["write_file", "test_example.py", "private test content", "create"]
@@ -233,11 +270,13 @@ def test_bounded_output_and_runtime(tmp_path):
 def test_review_audit_distinguishes_absent_unavailable_and_denied(tmp_path, monkeypatch):
     from services.tool_gateway import codex_guard
     monkeypatch.setenv("ANGELA_HOME", str(tmp_path))
-    monkeypatch.delenv("ANGELA_GUARDIAN_PORT", raising=False)
+    monkeypatch.delenv("MODEL_CONFIG_PATH", raising=False)
     audit = tmp_path / "audit"
     gate = GatewaySession(workspace=tmp_path / "work", audit_path=audit)
     assert write(gate)["level"] == "L2"
-    monkeypatch.setenv("ANGELA_GUARDIAN_PORT", "12345")
+    (tmp_path / "config.toml").write_text('schema_version = 1\n[models]\nprofile = "models.toml"\n')
+    (tmp_path / "models.toml").write_text(
+        '[engines.chat]\nbase_url = "http://127.0.0.1:12345/v1"\nmodel = "review-test"\n')
     evaluate = Mock(return_value=False)
     monkeypatch.setattr(codex_guard, "_assess", evaluate)
     assert write(gate)["status"] == "denied"

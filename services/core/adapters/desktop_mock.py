@@ -2,24 +2,27 @@
 import asyncio
 
 from packages.protocol.events import validate_event
+from services.core.chatbot.adapter_contract import AdapterDelivery, AdapterMessage
 
 
 class MockRuntime:
-    async def process_message(self, *, text, send_text, on_presentation, **_kwargs) -> bool:
-        command, _, value = text.strip().partition(" ")
+    async def handle_message(self, message: AdapterMessage, delivery: AdapterDelivery) -> bool:
+        command, _, value = message.text.strip().partition(" ")
         await asyncio.sleep(0.2)
         if command in {"/action", "/emotion"}:
             field = command[1:]
             try:
                 validate_event({"type": f"avatar.{field}", "payload": {field: value}})
             except ValueError:
-                await send_text("このコマンドの引数を確認してね。")
+                await delivery.send_text("このコマンドの引数を確認してね。")
                 return True
-            await on_presentation(**{field: value})
-            await send_text(f"「{value}」を試してみたわ。")
+            if delivery.on_presentation:
+                await delivery.on_presentation(**{field: value})
+            await delivery.send_text(f"「{value}」を試してみたわ。")
         else:
-            await on_presentation(emotion="happy")
-            await send_text("こんにちは。こちらはアンジェラ。よく聞こえています。")
+            if delivery.on_presentation:
+                await delivery.on_presentation(emotion="happy")
+            await delivery.send_text("こんにちは。こちらはアンジェラ。よく聞こえています。")
         await asyncio.sleep(0.6)
         return True
 

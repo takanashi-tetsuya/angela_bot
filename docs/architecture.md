@@ -6,6 +6,19 @@
 
 桌面使用 `desktop:local` 身分，在相同 `ANGELA_HOME` 下重新啟動可沿用同一本機使用者資料。預設桌面專用儲存目錄為 `data/desktop/`。各平台保有自己的身分範圍與送達帳本。
 
+### 對話適配器介面
+
+新的對話適配器透過 [`adapter_support`](../services/core/chatbot/adapter_support.py) 使用這組介面：
+
+| 邊界 | 入口 | 責任 |
+| --- | --- | --- |
+| 平台接入 | Telegram、Godot、console 或各聊天平台的適配器 | 驗證來源與存取權限，決定身分與會話範圍，將圖片轉成二進位資料與 MIME 類型。平台專用功能（如 Telegram 私測邀請與群聊發言判斷）仍留在適配器。 |
+| 合併與去重 | `DebouncedDispatcher.submit(...)` 或平台自己的合併器 | 可將短時間內同一身分、同一會話的訊息合併。送入核心時帶上整批已保留的事件識別；已對應到送達紀錄的重試單獨處理。 |
+| 共同對話入口 | `await runtime.handle_message(message, delivery)` | `AdapterMessage` 攜帶身分、會話、文字、附件、事件識別和群聊／語音上下文；`AdapterDelivery` 提供文字回傳及可選的輸入狀態、角色表現回呼。 |
+| 回覆與持久化 | `AdapterRuntime` → `ConversationCoordinator` / `DeliveryOutbox` | 由執行器安排會話順序、指令與模型路由。只有傳送獲平台確認後，才把對話提交至工作上下文與持久化流程。發送結果不確定時不自動重發。 |
+
+`send_text` 須在平台接受訊息後才返回，失敗則拋出例外。`handle_message` 回傳的是本輪是否已處理，而非是否生成了新答案；例如重試遇到已完成的紀錄也會回傳 `True`。原本的 `process_message(...)` 關鍵字介面保留作相容入口，不再由專案內的適配器使用。此介面只用於 Python 內部，不改動 Godot 的事件格式、CLI 參數或資料庫結構。
+
 ## 桌面協議
 
 `angela-desktop` 將 Godot 專案匯入暫存目錄，建立隨機權杖，啟動本機服務和桌寵，視窗關閉時結束兩者。Godot 的 `res://assets` 使用專案內的相對連結，指向根目錄的公開素材。wheel 會把實際素材打入桌面包。可在 Godot 編輯器直接開啟 [project.godot](../apps/desktop/project.godot)。

@@ -33,9 +33,11 @@ def test_desktop_turn_scopes_its_persona():
     async def exercise():
         observed = []
         class Runtime:
-            async def process_message(self, *, identity, text, conversation_key, send_text):
-                observed.append((get_persona_names(), get_speaking_persona_prompt(), conversation_key))
-                await send_text("応答します。")
+            async def handle_message(self, message, delivery):
+                observed.append((get_persona_names(), get_speaking_persona_prompt(), message.session_key))
+                assert message.voice_turn
+                assert delivery.on_presentation is not None
+                await delivery.send_text("応答します。")
                 return True
             async def close(self):
                 pass
@@ -43,11 +45,11 @@ def test_desktop_turn_scopes_its_persona():
             return Runtime()
         desktop, bus = DesktopChat(factory), EventBus()
         try:
-            await desktop.handle("こんにちは", bus, StateManager(bus))
+            await desktop.handle("こんにちは", bus, StateManager(bus), voice_turn=True)
         finally:
             await desktop.close()
         names, prompt, session = observed[0]
-        assert "アンジェラ・バルザック" in names and "日本語" in prompt and "阿洛娜" not in prompt
+        assert "アンジェラ・バルザック" in names and "natural Japanese" in prompt and "阿洛娜" not in prompt
         assert "ディーヴァ" in prompt and "丁戈" not in prompt
         assert session == "desktop:local:session:default"
         assert get_persona_names() == previous

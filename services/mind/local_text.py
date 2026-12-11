@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from services.core.chatbot.config.model_settings import model_routes
 from services.core.chatbot.llm.sse import post_chat_completion
 from services.core.chatbot.utils.logger import record_llm_transcript, setup_logger
 
@@ -51,17 +52,21 @@ def load_route(path: Path, environ=None) -> LocalTextRoute:
         data = tomllib.load(f)
     engines = data.get("engines", {})
     name = "mind" if "mind" in engines else "chat_fast"
-    route = engines.get(name)
-    if isinstance(route, list):
-        if len(route) != 1:
-            raise ValueError("Character text inference requires a single local route")
-        route = route[0]
-    if not isinstance(route, dict):
+    routes = model_routes(data, name)
+    if not routes:
         raise ValueError("Configure a local engines.mind or engines.chat_fast route")
-    cfg = {**data.get("defaults", {}), **data.get("task_defaults", {}).get(name, {}), **route}
+    if len(routes) != 1:
+        raise ValueError("Character text inference requires a single local route")
+    cfg, = routes
     if cfg.get("provider", "openai") != "openai":
         raise ValueError("Character text inference needs an OpenAI-compatible local endpoint")
-    key = str(cfg.get("api_key") or env.get(str(cfg.get("api_key_env", "LOCAL_LLM_API_KEY")), ""))
+    if "providers" in data:
+        key_env = cfg.get("api_key_env")
+        key = env.get(key_env, "").strip() if key_env else ""
+        if key_env and not key:
+            raise ValueError(f"Character text route requires {key_env}")
+    else:
+        key = str(cfg.get("api_key") or env.get(str(cfg.get("api_key_env", "LOCAL_LLM_API_KEY")), ""))
     return LocalTextRoute(str(cfg.get("base_url", "")), str(cfg.get("model", "")), key)
 
 
