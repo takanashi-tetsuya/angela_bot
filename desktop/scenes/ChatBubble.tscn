@@ -28,9 +28,15 @@ theme_override_colors/font_color = Color(0.65, 0.78, 0.83, 1)
 theme_override_font_sizes/font_size = 13
 text = "離線"
 
+[node name="Quit" type="Button" parent="Layout/Header"]
+text = "退出"
+tooltip_text = "退出 Angela 並停止一起啟動的服務"
+accessibility_name = "退出 Angela"
+
 [node name="Close" type="Button" parent="Layout/Header"]
 text = "×"
 tooltip_text = "收起對話框"
+accessibility_name = "收起對話框"
 
 [node name="Message" type="RichTextLabel" parent="Layout"]
 size_flags_vertical = 3

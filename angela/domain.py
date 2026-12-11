@@ -59,10 +59,37 @@ class Inbound:
 
 
 @dataclass(frozen=True, slots=True)
+class Voice:
+    style: str
+    intensity: float
+
+    @classmethod
+    def for_emotion(cls, emotion: str) -> Voice:
+        return cls(emotion, 0.0 if emotion == "neutral" else 0.75)
+
+
+@dataclass(frozen=True, slots=True)
+class VoiceOptions:
+    """Only the choices available to the current listener, independent of avatar expressions."""
+
+    styles: tuple[str, ...]
+
+    def select(self, arguments: dict) -> Voice | None:
+        style = arguments.get("voice")
+        if style not in self.styles:
+            return None
+        strength = arguments.get("voice_intensity")
+        if style != "neutral" and type(strength) in (int, float) and 0 <= strength <= 1:
+            return Voice(style, float(strength))
+        return Voice.for_emotion(style)
+
+
+@dataclass(frozen=True, slots=True)
 class Reply:
     text: str
     emotion: Emotion = Emotion.NEUTRAL
     action: Action = Action.SPEAK
+    voice: Voice | None = None
 
 
 class Channel(Protocol):

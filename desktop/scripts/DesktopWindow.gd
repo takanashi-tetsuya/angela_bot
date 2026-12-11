@@ -61,6 +61,8 @@ func _ready() -> void:
 	_send.pressed.connect(func(): _send_chat(_composer.text))
 	_composer.text_submitted.connect(_send_chat)
 	$ChatBubble/Layout/Header/Close.pressed.connect($ChatBubble.hide)
+	$ChatBubble/Layout/Header/Quit.pressed.connect($QuitDialog.popup_centered)
+	$QuitDialog.confirmed.connect(get_tree().quit)
 	_approval.confirmed.connect(_resolve_approval.bind(true))
 	_approval.canceled.connect(_resolve_approval.bind(false))
 
@@ -69,7 +71,7 @@ func _input(event: InputEvent) -> void:
 	var toggle: bool = event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F3
 	if not toggle and not event.is_action_pressed("ui_cancel"):
 		return
-	if _approval.visible or $MotionDebugPanel.popup_visible():
+	if _approval.visible or $QuitDialog.visible or $MotionDebugPanel.popup_visible():
 		return
 	if toggle:
 		$MotionDebugPanel.visible = not $MotionDebugPanel.visible
@@ -188,6 +190,7 @@ func _queue_approval(data: Dictionary) -> void:
 func _show_approval() -> void:
 	if _approvals.is_empty():
 		return
+	$QuitDialog.hide()
 	var request := _approvals[0]
 	_approval.dialog_text = ""
 	var details: TextEdit = _approval.get_node("Details")

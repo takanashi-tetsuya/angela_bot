@@ -3,9 +3,11 @@ import json
 
 from websockets.asyncio.client import connect
 
+from angela.conversation.commands import run
+from angela.domain import Identity, Inbound, Voice
 from angela.surfaces.desktop.server import DesktopServer
 
-from .conftest import FakeLLM, respond
+from .conftest import FakeLLM, RecordingChannel, call, respond
 from .helpers import build_app
 
 
@@ -78,6 +80,66 @@ async def test_replies_are_spoken_when_reading_aloud(config, memory):
         await ws.close()
     finally:
         await server.close()
+
+
+async def test_core_chooses_each_voice_without_changing_the_face_or_text_only_tools(config):
+    from .test_voice import FakeEngine, wait_for
+
+    llm = FakeLLM(call("respond", text="おやすみ。", emotion="happy", voice="sad", voice_intensity=0.4),
+                  respond("オフライン"), respond("はい"))
+    app = build_app(config, llm)
+    engine = FakeEngine()
+    server = DesktopServer(app.assistant, "secret", engine=engine)
+    port = await server.start()
+    try:
+        ws = await hello(port)
+        await ws.send(json.dumps({"type": "voice.configure", "payload": {"epoch": 2, "enabled": True}}))
+        await ws.send(json.dumps({"type": "chat.send", "payload": {"text": "smile but sound sad"}}))
+        assert await receive_until(ws, "avatar.emotion") == {"emotion": "happy"}
+        performance = (await receive_until(ws, "voice.playback.begin"))["performance"]
+        assert performance["emotion"] == "happy" and performance["intensity"] == 0.75
+        assert engine.spoken == [("おやすみ。", "sad", 0.4)]
+        listing = await run(app.assistant, "/voices", "desktop")
+        assert all(style in listing for style in engine.options().styles)
+        assert len(llm.requests) == 1
+        for tool in llm.requests[0]["tools"]:
+            if tool["function"]["name"] in ("respond", "send_message"):
+                params = tool["function"]["parameters"]
+                assert params["properties"]["voice"]["enum"] == list(engine.options().styles)
+                assert "speaker" not in params["properties"]
+                assert params["properties"]["voice_intensity"]["maximum"] == 1
+                assert "voice" in params["required"]
+        await app.assistant.handle(Inbound(Identity("telegram", "42"), "hi"), RecordingChannel())
+        await ws.send(json.dumps({"type": "voice.configure", "payload": {"epoch": 3, "enabled": False}}))
+        await ws.send(json.dumps({"type": "chat.send", "payload": {"text": "hello"}}))
+        await receive_until(ws, "chat.reply")
+        assert llm.requests[1]["tools"] == llm.requests[2]["tools"]
+        assert "voice_intensity" not in str(llm.requests[1]["tools"])
+        assert len(engine.spoken) == 1
+        await ws.close()
+        await wait_for(lambda: not server.clients)
+        ws = await hello(port)
+        await ws.send(json.dumps({"type": "voice.configure", "payload": {"epoch": 1, "enabled": True}}))
+        await wait_for(lambda: app.assistant.voices == engine.options())
+        await ws.close()
+        await wait_for(lambda: app.assistant.voices is None)
+    finally:
+        await server.close()
+        await app.close()
+
+
+async def test_independent_progress_and_reply_voices(config):
+    from .test_voice import FakeEngine
+
+    llm = FakeLLM(call("send_message", text="待って", voice="surprised", voice_intensity=1),
+                  call("respond", text="できた", emotion="happy", voice="neutral"))
+    app = build_app(config, llm)
+    app.assistant.voices = FakeEngine().options()
+    channel = RecordingChannel("desktop")
+    await app.assistant.handle(Inbound(Identity("desktop", "owner"), "進捗は？"), channel)
+    assert [r.voice for r in channel.presented] == [Voice("surprised", 1), Voice("neutral", 0)]
+    assert llm.requests[0]["tools"] == llm.requests[1]["tools"]
+    await app.close()
 
 
 async def test_microphone_support_is_announced(config, memory):

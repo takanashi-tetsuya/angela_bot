@@ -39,17 +39,19 @@ class DesktopChannel:
 
     def __init__(self, server: DesktopServer) -> None:
         self.server = server
-        self._emotion = "neutral"
+        self._reply: Reply | None = None
 
     async def send(self, text: str) -> None:
         server = self.server
+        reply, self._reply = self._reply, None
+        if reply is None or reply.text != text:
+            reply = Reply(text)
         await server.broadcast("speech.start", {})
         delivered = await server.broadcast("chat.reply", {"text": text})
         await server.broadcast("speech.end", {})
         if not delivered:
             raise ConnectionError("the desktop is not connected")
-        await server.voice.speak(text, self._emotion)
-        self._emotion = "neutral"
+        await server.voice.speak(text, reply.emotion.value, reply.voice)
 
     async def typing(self, active: bool) -> None:
         await self.server.broadcast("avatar.state", {"state": "thinking" if active else "idle"})
@@ -57,10 +59,10 @@ class DesktopChannel:
             await self.server.voice.begin_reply()
 
     async def present(self, reply: Reply) -> None:
-        self._emotion = reply.emotion.value
         await self.server.broadcast("avatar.emotion", {"emotion": reply.emotion.value})
         if reply.action is not Action.SPEAK:
             await self.server.broadcast("avatar.action", {"action": reply.action.value})
+        self._reply = reply
 
 
 class DesktopServer:
@@ -90,6 +92,7 @@ class DesktopServer:
         return self.port
 
     async def close(self) -> None:
+        self.assistant.voices = None
         self.assistant.s.notifier.unregister_push("desktop")
         if self._wander is not None:
             self._wander.cancel()
@@ -151,13 +154,15 @@ class DesktopServer:
             self.clients.discard(websocket)
             if not self.clients:
                 self.assistant.s.notifier.unregister_push("desktop")
-                await self.voice.stop()
+                self.assistant.voices = None
+                await self.voice.close()
 
     async def _on_event(self, websocket: ServerConnection, kind: str, payload: dict[str, Any]) -> None:
         if kind == "chat.send":
             self.submit(str(payload.get("text") or ""))
         elif await self.voice.handle(kind, payload):
-            pass
+            if kind == "voice.configure":
+                self.assistant.voices = self.voice.options
         elif kind == "tool.approval":
             request_id = str(payload.get("request_id") or "")
             decided = await self.assistant.decide_approval(request_id, payload.get("approved") is True)

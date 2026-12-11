@@ -14,10 +14,11 @@ from tempfile import TemporaryDirectory
 from typing import Protocol
 
 from angela.config import Config, VoiceConfig
+from angela.domain import VoiceOptions
 from angela.infra.process import run_process
 from angela.local.media import worker_binary
 
-from .qwen import STYLES, VECTOR, QwenWorker, speaker_vector, vector
+from .qwen import STYLES, VECTOR, QwenWorker, speaker_vector, valid_vector, vector
 
 MAX_TEXT = 1200
 log = logging.getLogger(__name__)
@@ -32,6 +33,9 @@ class SpeechEngine(Protocol):
 
     def problem(self) -> str | None:
         """Why the engine cannot speak right now, or None when it is ready."""
+
+    def options(self) -> VoiceOptions | None:
+        """Selectable voices for this engine and its loaded pack."""
 
     async def synthesize(self, text: str, emotion: str, intensity: float) -> bytes:
         """Return mono PCM16 WAV bytes for one clause."""
@@ -108,6 +112,9 @@ class StellarEngine:
     def manifest(self) -> dict:
         return read_manifest(self.root / "manifest.json")
 
+    def options(self) -> VoiceOptions | None:
+        return None
+
     def problem(self) -> str | None:
         try:
             data = self.manifest()
@@ -164,6 +171,12 @@ class QwenEngine:
     name: str = "qwen"
     worker: QwenWorker | None = None
 
+    def options(self) -> VoiceOptions | None:
+        if not self.speaker or not self.speaker.is_dir():
+            return None
+        styles = (name for name in STYLES if valid_vector(self.speaker / f"{name}.bin"))
+        return VoiceOptions(("neutral", *styles))
+
     def problem(self) -> str | None:
         if not self.binary.is_file() or not os.access(self.binary, os.X_OK):
             return f"找不到 qwen_tts：{self.binary}"
@@ -176,8 +189,7 @@ class QwenEngine:
         if self.speaker:
             try:
                 if self.speaker.is_dir():
-                    for name in {"base", *STYLES.values()}:
-                        vector(self.speaker / f"{name}.bin")
+                    vector(self.speaker / "base.bin")
                 elif self.speaker.suffix.lower() == ".qvoice":
                     if not self.speaker.is_file():
                         return f"找不到聲線檔案：{self.speaker}"
@@ -190,7 +202,11 @@ class QwenEngine:
     def _speaker(self, emotion: str, intensity: float) -> bytes:
         if self.speaker:
             if self.speaker.is_dir():
-                return speaker_vector(self.speaker, emotion, intensity)
+                try:
+                    return speaker_vector(self.speaker, emotion, intensity)
+                except (OSError, ValueError):
+                    log.warning("Voice %s unavailable, using the neutral vector", emotion)
+                    return VECTOR.pack(*vector(self.speaker / "base.bin"))
             return VECTOR.pack(*vector(self.speaker))
         preset, _ = QWEN_EMOTIONS.get(emotion, (None, 0.0))
         if not preset or not intensity:

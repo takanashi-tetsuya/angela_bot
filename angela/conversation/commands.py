@@ -22,6 +22,7 @@ HELP = """使えるコマンド:
 /approve <ID> ・ /deny <ID> 操作を許可・拒否
 /mind on|off 自分から話しかけるかどうか
 /mind status 気分と関係を見る ・ /mind reset 気分と関係をリセット
+/voices デスクトップで使える声を見る
 /screen on|off ときどき画面をのぞくかどうか
 /status 状態"""
 
@@ -33,6 +34,11 @@ async def run(assistant: Assistant, line: str, platform: str) -> str:
     s = assistant.s
     if name in ("/help", "/start"):
         return HELP + ("\n/knowledge <検索語> 資料を検索" if s.config.memory.libraries else "")
+    if name == "/voices":
+        voices = assistant.voices
+        if not voices:
+            return "切り替えられる声色がないよ。デスクトップの読み上げ設定と音声パックを確認してね。"
+        return "声色　" + "、".join(voices.styles) + "\n強さ　0（自然な声）〜 1（最大）"
     if name == "/knowledge":
         if "search_knowledge" not in s.tools.tools:
             return "資料庫が登録されていないよ。"

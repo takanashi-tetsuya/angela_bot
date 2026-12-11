@@ -35,7 +35,7 @@ Linux x86-64 或 ARM64 需要 Python 3.10 以上。從原始碼目錄執行
 
 在桌面開啟「朗讀」即可播放日語回覆。預設的 CPU 版 Qwen3-TTS 會隨桌面常駐，透過程序間管道接收文字，不開網路埠。第一次編譯需要 Make、GCC 和 OpenBLAS 開發檔。無法編譯時會提示原因，並改成逐句啟動。只有聊天平台的 `./start --bot` 不載入語音。
 
-若已有本機情緒包，將 `base.bin`、`happy.bin`、`angry.bin`、`sad.bin`、`surprised.bin` 放在同一目錄。每份是 1024 個小端序 float32。可在 `config.toml` 設定如下，留空 `qwen_speaker` 則使用預設聲線。
+若已有 Luna 情緒包，將中性聲線 `base.bin` 和其他情緒權重放在同一目錄。支援 `happy.bin`、`sad.bin`、`angry.bin`、`surprised.bin`，每份是 1024 個小端序 float32。只有 `base.bin` 是必需的。可在 `config.toml` 設定如下，留空 `qwen_speaker` 則使用預設聲線。
 
 ```toml
 [voice]
@@ -44,7 +44,13 @@ qwen_resident = true
 qwen_speaker = "assets/voice/luna-emotion-v1"
 ```
 
-在啟動的終端機按一次 `Ctrl+C` 即可關閉。請等候程式寫完待處理記憶並釋放 Qdrant 資料庫鎖，再執行 `./start`。
+開啟朗讀後，輸入 `/voices` 可查看可用聲線。使用 Luna 時，核心只從已通過檢查的 Luna 聲線選擇，每則訊息分別決定語氣和強度（0 到 1），可以和角色表情不同。例如「笑著用有點難過的聲音說晚安」。模型沒有選擇時，會沿用表情對應的語氣。更換權重後，關閉再開啟朗讀即可更新清單。
+
+### 關閉 Angela
+
+點角色打開對話框，按右上角的「退出」並確認。這會一起停止桌面、這次啟動的聊天機器人和本機模型。「×」只會收起對話框。
+
+也可以在啟動的終端機按一次 `Ctrl+C`，適用於桌面和 `./start --bot`。請等候程式寫完待處理記憶並釋放 Qdrant 資料庫鎖，再執行 `./start`。
 
 ### 日誌
 

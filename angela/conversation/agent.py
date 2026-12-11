@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from angela.config import Task
-from angela.domain import Action, Emotion, Reply, ToolResult
+from angela.domain import Action, Emotion, Reply, ToolResult, VoiceOptions
 from angela.llm import LLM, ToolCall
 from angela.tools import Tool, ToolContext, ToolRegistry
 from angela.tools.base import params
@@ -23,6 +23,26 @@ from .events import INTERRUPTED, NOT_RUN_BUDGET, RESULT_ID, Journal, pair_tool_c
 log = logging.getLogger(__name__)
 
 
+def _extend(schema: dict, fields: dict, *, required: tuple[str, ...] = ()) -> dict:
+    """Keep the shared tool definition intact when adding turn-specific parameters."""
+    function = schema["function"]
+    parameters = function["parameters"]
+    extended = {**parameters, "properties": {**parameters["properties"], **fields},
+                "required": [*parameters["required"], *required]}
+    return {**schema, "function": {**function, "parameters": extended}}
+
+
+def _with_voice(schema: dict, voices: VoiceOptions) -> dict:
+    fields = {
+        "voice": {"type": "string", "enum": list(voices.styles),
+                  "description": "Choose the spoken tone for this message independently of facial emotion."},
+        "voice_intensity": {"type": "number", "minimum": 0, "maximum": 1,
+                            "description": "0 is neutral, 1 is full expression. Default 0.75."},
+    }
+    required = ("voice",) if schema["function"]["name"] in ("respond", "send_message") else ()
+    return _extend(schema, fields, required=required)
+
+
 @dataclass(frozen=True, slots=True)
 class FinalTool:
     name: str
@@ -30,11 +50,7 @@ class FinalTool:
     nudge: str
 
     def optional(self, **fields: dict) -> FinalTool:
-        """Extend one turn's schema, keeping the shared definition and required fields intact."""
-        function = self.schema["function"]
-        parameters = function["parameters"]
-        extended = {**parameters, "properties": {**parameters["properties"], **fields}}
-        return FinalTool(self.name, {**self.schema, "function": {**function, "parameters": extended}}, self.nudge)
+        return FinalTool(self.name, _extend(self.schema, fields), self.nudge)
 
 
 RESPOND = FinalTool("respond", {
@@ -61,7 +77,8 @@ async def _send(args: dict, context: ToolContext) -> ToolResult:
         return ToolResult("unavailable")
     if not isinstance(args["text"], str):
         return ToolResult("error: expected message text")
-    return ToolResult(await context.send(args["text"].strip()))
+    voice = context.voices.select(args) if context.voices else None
+    return ToolResult(await context.send(Reply(args["text"].strip(), voice=voice)))
 
 
 SEND_MESSAGE = Tool("send_message", "Send a distinct progress message now, then continue working.",
@@ -109,6 +126,7 @@ class AgentResult:
     text: str = ""
     tool_calls: list[str] = field(default_factory=list)
     pending_approvals: list[str] = field(default_factory=list)
+    voices: VoiceOptions | None = None
 
     @property
     def silent(self) -> bool:
@@ -116,10 +134,18 @@ class AgentResult:
 
     @property
     def reply(self) -> Reply:
-        return reply_from(self.final or {"text": self.text})
+        return reply_from(self.final or {"text": self.text}, self.voices)
+
+    @property
+    def outreach(self) -> Reply | None:
+        text = str(self.final.get("message") or "").strip()
+        if not text:
+            return None
+        voice = self.voices.select(self.final) if self.voices else None
+        return Reply(text, Emotion.SOFT, voice=voice)
 
 
-def reply_from(arguments: dict[str, Any]) -> Reply:
+def reply_from(arguments: dict[str, Any], voices: VoiceOptions | None = None) -> Reply:
     text = str(arguments.get("text") or "").strip()
     # Some small models spell out a reply in plain text. Decode only the display string,
     # never execute a tool or accept private state fields from prose.
@@ -139,7 +165,8 @@ def reply_from(arguments: dict[str, Any]) -> Reply:
         action = Action(arguments.get("action") or "speak")
     except ValueError:
         action = Action.SPEAK
-    return Reply(text=text, emotion=emotion, action=action)
+    voice = voices.select(arguments) if voices else None
+    return Reply(text=text, emotion=emotion, action=action, voice=voice)
 
 
 class AgentLoop:
@@ -154,11 +181,16 @@ class AgentLoop:
             tools.append({"type": "function", "function": {
                 "name": END_TURN, "description": "End silently when no further reply is needed. Call alone.",
                 "parameters": params({})}})
-        return [*tools, final.schema]
+        tools.append(final.schema)
+        if context.voices:
+            for index, schema in enumerate(tools):
+                if schema["function"]["name"] in (SEND_MESSAGE.name, final.name):
+                    tools[index] = _with_voice(schema, context.voices)
+        return tools
 
     async def run(self, messages: list[dict[str, Any]], context: ToolContext, *, task: Task = "chat",
                   final: FinalTool = RESPOND, journal: Journal | None = None, fit: Fit | None = None) -> AgentResult:
-        result = AgentResult()
+        result = AgentResult(voices=context.voices)
         replay = journal.replay() if journal else None
         if replay and replay.final is not None:
             result.final = replay.final

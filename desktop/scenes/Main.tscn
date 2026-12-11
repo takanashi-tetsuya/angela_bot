@@ -92,6 +92,15 @@ script = ExtResource("Caption")
 
 [node name="ApprovalDialog" parent="." instance=ExtResource("4")]
 
+[node name="QuitDialog" type="ConfirmationDialog" parent="."]
+title = "退出 Angela？"
+min_size = Vector2i(294, 135)
+unresizable = true
+dialog_autowrap = true
+dialog_text = "桌面和一起啟動的機器人都會停止。只想收起對話框，請按右上角的 ×。"
+ok_button_text = "退出"
+cancel_button_text = "取消"
+
 [node name="EventClient" type="Node" parent="."]
 script = ExtResource("5")
 

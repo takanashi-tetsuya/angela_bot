@@ -1,7 +1,7 @@
 import asyncio
 from datetime import timedelta
 
-from angela.domain import Identity, Inbound, Reply
+from angela.domain import Identity, Inbound, Reply, Voice, VoiceOptions
 from angela.infra import clock
 from angela.mind.store import GIVE_UP_AFTER
 from angela.tools.schedule import parse_when
@@ -42,6 +42,28 @@ async def test_reminder_uses_the_exact_text_without_a_model(config, memory):
     task = app.assistant.s.mind.add_task("reminder", "drink water", clock.utcnow())
     await app.mind.run_task(task)
     assert inbox.replies[0].text == "drink water"
+
+
+async def test_proactive_voice_and_retried_research_keep_the_selected_tone(tmp_path):
+    config = make_config(tmp_path, mind={"quiet_hours": ""})
+    llm = FakeLLM(call("reflect", thought="考え事", message="元気？", voice="happy", voice_intensity=0.3),
+                  call("respond", text="調べたよ", emotion="happy", voice="surprised"))
+    app = build_app(config, llm)
+    app.assistant.voices = VoiceOptions(("neutral", "happy", "surprised"))
+    inbox = Inbox()
+    app.assistant.s.notifier.register_push("desktop", inbox)
+    store = app.assistant.s.mind
+    store.ensure_system_task("reflection", 120, clock.utcnow())
+    await app.mind.run_task(store.system_task("reflection"))
+    assert inbox.replies[0].voice == Voice("happy", 0.3)
+    inbox.fail = True
+    task = store.add_task("research", "news", clock.utcnow())
+    await app.mind.run_task(task)
+    inbox.fail = False
+    await app.mind.run_task(store.task(task.id))
+    assert inbox.replies[1].voice == Voice("surprised", 0.75)
+    assert len(llm.requests) == 2
+    await app.close()
 
 
 async def test_undelivered_reminder_waits_and_keeps_its_message(config, memory):

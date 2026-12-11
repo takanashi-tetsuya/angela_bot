@@ -10,8 +10,8 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 VECTOR = struct.Struct("<1024f")
-STYLES = {"angry": "angry", "happy": "happy", "excited": "happy", "sad": "sad",
-          "surprised": "surprised", "curious": "surprised", "confused": "surprised"}
+STYLES = ("happy", "sad", "angry", "surprised")
+ALIASES = {"excited": "happy", "curious": "surprised", "confused": "surprised"}
 
 
 def vector(path: Path) -> tuple[float, ...]:
@@ -25,14 +25,23 @@ def vector(path: Path) -> tuple[float, ...]:
     return values
 
 
+def valid_vector(path: Path) -> bool:
+    try:
+        vector(path)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def speaker_vector(folder: Path, emotion: str, intensity: float) -> bytes:
     """Interpolate between the neutral voice and a learned emotion at constant magnitude."""
     if not 0 <= intensity <= 1:
         raise ValueError("Voice intensity must be between 0 and 1")
     base = vector(folder / "base.bin")
+    emotion = ALIASES.get(emotion, emotion)
     if not intensity or emotion not in STYLES:
         return VECTOR.pack(*base)
-    target = vector(folder / (STYLES[emotion] + ".bin"))
+    target = vector(folder / (emotion + ".bin"))
     if intensity == 1:
         return VECTOR.pack(*target)
     mixed = [a + (b - a) * intensity for a, b in zip(base, target, strict=True)]

@@ -212,6 +212,13 @@ class EventStore:
         return pair_tool_calls(messages)
 
     # ---- looking up old results ----------------------------------------------------
+    def task_final(self, task_id: int) -> dict[str, Any]:
+        """The last completed final call, including how to read a saved draft on retry."""
+        row = self.db.one("SELECT e.payload FROM turns t JOIN events e ON e.turn_id = t.id "
+                          "WHERE t.task_id = ? AND t.status = 'completed' AND e.type = 'final' "
+                          "ORDER BY e.id DESC LIMIT 1", (task_id,))
+        return json.loads(row["payload"]) if row else {}
+
     def result(self, event_id: int) -> tuple[str, str, str] | None:
         """(tool name, time, full text) of one recorded tool result."""
         row = self.db.one("SELECT name, at, payload FROM events WHERE id = ? AND type = 'tool_result'", (event_id,))

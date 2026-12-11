@@ -220,7 +220,7 @@ class Mind:
         minutes = int(result.final.get("next_minutes") or 0)
         now = clock.utcnow()
         revisit = now + timedelta(minutes=max(5, min(10080, minutes))) if minutes > 0 else None
-        message = str(result.final.get("message") or "").strip()
+        message = result.outreach
         status = "progress saved"
         if message and mind_enabled(self.assistant):
             status += await self._reach_out(message)
@@ -237,7 +237,10 @@ class Mind:
                 self._drop(task)
                 return
         emotion, action = (Emotion.NEUTRAL, Action.REMIND) if task.kind == "reminder" else (Emotion.HAPPY, Action.SPEAK)
-        platform = await self.assistant.deliver(Reply(draft, emotion, action), task_id=task.id)
+        voice = None
+        if task.kind == "research" and self.assistant.voices:
+            voice = self.assistant.voices.select(self.s.events.task_final(task.id))
+        platform = await self.assistant.deliver(Reply(draft, emotion, action, voice), task_id=task.id)
         now = clock.utcnow()
         if platform:
             self.s.mind.complete(task, f"delivered via {platform}", now, checkpoint=draft)
@@ -282,10 +285,10 @@ class Mind:
             screen.remember(self.s.mind, note, now)
         return "noted"
 
-    async def reflect(self, task: ScheduledTask | None = None) -> tuple[str, str]:
+    async def reflect(self, task: ScheduledTask | None = None) -> tuple[str, Reply | None]:
         """Run a reflection turn. Returns the result line and a message for the owner, if any."""
         if not mind_enabled(self.assistant):
-            return "skipped: mind off", ""
+            return "skipped: mind off", None
         now = clock.utcnow()
         last = self._last_reflection()
         spoke = self.s.history.last_owner_message_at()
@@ -296,20 +299,20 @@ class Mind:
             result = await self.assistant.background_turn(instruction, task_id=task.id if task else None,
                                                           final=REFLECT)
         except LLMError as exc:
-            return f"error: {exc}", ""
+            return f"error: {exc}", None
         self.s.mind.set_setting(LAST_REFLECTION_KEY, clock.iso(now))
         thought = str(result.final.get("thought") or result.text or "").strip()
         if thought:
             self.s.mind.add_thought(thought)
-        return "thought", str(result.final.get("message") or "").strip()
+        return "thought", result.outreach
 
-    async def _reach_out(self, message: str) -> str:
+    async def _reach_out(self, message: Reply) -> str:
         now = clock.utcnow()
         if not mind_enabled(self.assistant) or not self.outreach_allowed(now):
             return "; message held by outreach limits"
-        platform = await self.assistant.deliver(Reply(message, Emotion.SOFT, Action.SPEAK))
+        platform = await self.assistant.deliver(message)
         if platform:
-            self.s.mind.record_outreach(message, now)
+            self.s.mind.record_outreach(message.text, now)
             return f"; message sent via {platform}"
         return "; message undelivered"
 

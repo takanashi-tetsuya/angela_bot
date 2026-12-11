@@ -5,6 +5,7 @@ import struct
 
 import pytest
 
+from angela.domain import Voice, VoiceOptions
 from angela.surfaces.desktop.voice import DesktopVoice
 from angela.voice import prepare_clip, speech_clauses
 from angela.voice.audio import MAX_CLAUSE, pcm16_wav
@@ -88,6 +89,9 @@ class FakeEngine:
 
     def problem(self):
         return None
+
+    def options(self):
+        return VoiceOptions(("neutral", "happy", "sad", "angry", "surprised"))
 
     async def synthesize(self, text, emotion, intensity):
         self.spoken.append((text, emotion, intensity))
@@ -213,3 +217,38 @@ while header := sys.stdin.buffer.read(12):
     finally:
         await worker.close()
     assert proc.returncode == 0 and worker.process is None
+
+
+def test_qwen_proposes_only_usable_pack_styles(tmp_path):
+    from angela.voice.engines import QWEN_MODEL_FILES
+    from angela.voice.qwen import VECTOR
+
+    for name in QWEN_MODEL_FILES:
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("model")
+    binary = tmp_path / "qwen_tts"
+    binary.touch(mode=0o700)
+    (tmp_path / "config.json").write_text('{"talker_config":{"spk_id":{"ryan":3061}}}')
+    base = VECTOR.pack(1, *([0] * 1023))
+    sad = VECTOR.pack(0, 1, *([0] * 1022))
+    (tmp_path / "base.bin").write_bytes(base)
+    (tmp_path / "sad.bin").write_bytes(sad)
+    (tmp_path / "ryan.bin").write_bytes(sad)
+    (tmp_path / "angry.bin").write_bytes(b"broken")
+    engine = QwenEngine(binary, tmp_path, tmp_path, tmp_path)
+    assert engine.problem() is None
+    options = engine.options()
+    assert options == VoiceOptions(("neutral", "sad"))
+    assert options.select({"voice": "angry"}) is None
+    assert options.select({"voice": "../../other"}) is None
+    assert options.select({"speaker": "ryan", "voice": "ryan"}) is None
+    assert options.select({"voice": "sad", "voice_intensity": 0.4}) == Voice("sad", 0.4)
+    for invalid in (None, "nan", [], False, float("nan"), 2, -1):
+        assert options.select({"voice": "sad", "voice_intensity": invalid}) == Voice("sad", 0.75)
+    output = tmp_path / "out.wav"
+    assert "--load-voice" in engine.argv("はい", "sad", 1, output)
+    assert (tmp_path / "speaker.bin").read_bytes() == sad
+    (tmp_path / "sad.bin").unlink()
+    assert engine._speaker("sad", 1) == base
+    assert engine.options().styles == ("neutral",)

@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from angela.domain import ToolResult
+from angela.domain import Reply, ToolResult, VoiceOptions
 
 log = logging.getLogger(__name__)
 
@@ -18,9 +18,10 @@ class ToolContext:
     # The owner's words that started this run; the Guardian judges authorization from them.
     owner_request: str
     background: bool = False
-    send: Callable[[str], Awaitable[str]] | None = None
+    send: Callable[[Reply], Awaitable[str]] | None = None
     blocked: frozenset[str] = frozenset()
     message_id: int | None = None
+    voices: VoiceOptions | None = None
 
 
 Handler = Callable[[dict[str, Any], ToolContext], Awaitable[ToolResult]]

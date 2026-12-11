@@ -17,6 +17,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from angela.domain import Voice, VoiceOptions
 from angela.voice import Clip, Recognizer, SpeechEngine, SpeechError, prepare_clip, speech_clauses
 from angela.voice.engines import MAX_TEXT
 from angela.voice.live import CHUNK_BYTES, Utterance
@@ -29,10 +30,6 @@ ACK_SECONDS = 10
 MAX_SPOKEN_SECONDS = 120
 
 
-def intensity_for(emotion: str) -> float:
-    return 0.0 if emotion == "neutral" else 0.75
-
-
 class DesktopVoice:
     def __init__(self, broadcast: Broadcast, engine: SpeechEngine | None, recognizer: Recognizer | None,
                  submit: Callable[[str], None], interrupt: Callable[[], None]) -> None:
@@ -40,6 +37,7 @@ class DesktopVoice:
         self.submit, self.interrupt = submit, interrupt
         self.epoch = 0
         self.read_aloud = False
+        self.options: VoiceOptions | None = None
         self._job: asyncio.Task | None = None
         self._utterance: Utterance | None = None
         self._ack = asyncio.Event()
@@ -68,6 +66,7 @@ class DesktopVoice:
             if epoch > self.epoch:
                 self.epoch = epoch
                 await self.stop()
+                self.options = None
                 self.read_aloud = payload.get("enabled") is True
                 log.info("Desktop read-aloud %s", "enabled" if self.read_aloud else "disabled")
                 if self.read_aloud:
@@ -76,6 +75,10 @@ class DesktopVoice:
                     if problem:
                         self.read_aloud = False
                         await self._send("voice.error", message=problem)
+                    elif self.engine:
+                        self.options = self.engine.options()
+                        if self.options:
+                            log.info("Available voices: %s", ", ".join(self.options.styles))
         elif kind == "voice.playback.ack":
             if epoch == self.epoch and payload.get("offset") == self._expected_ack:
                 self._ack.set()
@@ -140,32 +143,34 @@ class DesktopVoice:
             await self.stop()
             await self._send("voice.playback.reset")
 
-    async def speak(self, text: str, emotion: str) -> None:
+    async def speak(self, text: str, emotion: str, voice: Voice | None = None) -> None:
         if not self.active:
             return
         await self.stop()
         await self._send("voice.playback.reset")
-        self._job = asyncio.create_task(self._render(text[:MAX_TEXT], emotion, len(text) > MAX_TEXT))
+        selection = voice or Voice.for_emotion(emotion)
+        self._job = asyncio.create_task(self._render(text[:MAX_TEXT], emotion, selection, len(text) > MAX_TEXT))
 
     async def finish_reply(self) -> None:
         """A turn ended without speech (an error, for example): release the client's wait."""
         if self.active and not self.speaking:
             await self._send("voice.playback.done", truncated=False)
 
-    async def _render(self, text: str, emotion: str, truncated: bool) -> None:
+    async def _render(self, text: str, emotion: str, voice: Voice, truncated: bool) -> None:
         assert self.engine is not None
-        intensity = intensity_for(emotion)
+        intensity = Voice.for_emotion(emotion).intensity
         clauses = speech_clauses(text)
         pending: asyncio.Task | None = None
         seconds = 0.0
         try:
             if clauses:
-                log.info("Synthesizing %d clause(s) with %s (%s)", len(clauses), self.engine.name, emotion)
-                pending = asyncio.create_task(self.engine.synthesize(clauses[0], emotion, intensity))
+                log.info("Synthesizing %d clause(s) with %s (voice=%s, intensity=%.2f, face=%s)",
+                         len(clauses), self.engine.name, voice.style, voice.intensity, emotion)
+                pending = asyncio.create_task(self.engine.synthesize(clauses[0], voice.style, voice.intensity))
             for index, clause in enumerate(clauses):
                 wav = await pending
                 # Synthesize the next clause while this one is being delivered.
-                pending = (asyncio.create_task(self.engine.synthesize(clauses[index + 1], emotion, intensity))
+                pending = (asyncio.create_task(self.engine.synthesize(clauses[index + 1], voice.style, voice.intensity))
                            if index + 1 < len(clauses) else None)
                 clip = await asyncio.to_thread(prepare_clip, wav)
                 seconds += clip.seconds
@@ -222,4 +227,6 @@ class DesktopVoice:
 
     async def close(self) -> None:
         self.read_aloud = False
+        self.epoch = 0
+        self.options = None
         await self.stop()

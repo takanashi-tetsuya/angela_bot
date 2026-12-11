@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from angela.config import Config
-from angela.domain import Action, Channel, Emotion, Image, Inbound, Reply
+from angela.domain import Action, Channel, Emotion, Image, Inbound, Reply, VoiceOptions
 from angela.infra import clock
 from angela.infra.slot import InferenceSlot
 from angela.llm import LLM, ContextTooLarge, LLMError
@@ -81,6 +81,7 @@ class Assistant:
         self.system = prompt.system_prompt(services.persona, services.config.owner.name)
         self.agent = AgentLoop(services.llm, services.tools, services.config.conversation.max_tool_steps)
         self.respond = RESPOND.optional(feeling=FEELING, **RELATIONSHIP) if services.psychology else RESPOND
+        self.voices: VoiceOptions | None = None
         self.lock = asyncio.Lock()
         # Called after every owner turn that reached the owner (the Mind listens).
         self.turn_listeners: list[Callable[[], None]] = []
@@ -215,22 +216,25 @@ class Assistant:
         live = self._turn_context(platform, skip=skip, memories=tuple(memories), notices=notices.lines)
         current = prompt.turn_message(line, live, images, vision=self.s.llm.supports_vision("chat"))
 
-        async def send(progress: str) -> str:
-            if not progress or self.s.history.sent(turn.id, progress):
+        async def send(progress: Reply) -> str:
+            if not progress.text or self.s.history.sent(turn.id, progress.text):
                 return "skipped: empty or already sent"
-            if not await self._allowed(platform, text, progress):
+            if not await self._allowed(platform, text, progress.text):
                 return "withheld by platform review"
             if channel:
-                await channel.send(progress)
+                if progress.voice:
+                    await channel.present(progress)
+                await channel.send(progress.text)
                 target = platform
             else:
-                target = await self.s.notifier.deliver(Reply(progress), prefer=platform)
+                target = await self.s.notifier.deliver(progress, prefer=platform)
                 if not target:
                     return "delivery failed"
-            self.s.history.append("assistant", progress, target, turn_id=turn.id)
+            self.s.history.append("assistant", progress.text, target, turn_id=turn.id)
             return "sent"
 
         context = ToolContext(platform, text, send=send, message_id=message_id,
+                              voices=self.voices if platform == "desktop" else None,
                               blocked=RECALL_TOOLS if skip else frozenset())
         final = RESPOND if skip else self.respond
         schemas = self.agent.schemas(context, final)
@@ -339,7 +343,8 @@ class Assistant:
         if self.s.psychology and progress_key:
             final = final.optional(feeling=FEELING)
         try:
-            result = await self.agent.run(messages, ToolContext("background", owner_request="", background=True),
+            context = ToolContext("background", owner_request="", background=True, voices=self.voices)
+            result = await self.agent.run(messages, context,
                                           final=final, journal=Journal(self.s.events, turn.id),
                                           fit=self.s.context.fit)
         except LLMError:
