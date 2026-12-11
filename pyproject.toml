@@ -52,6 +52,7 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "-q"
+markers = ["e2e: talks to a real model server; skipped unless ANGELA_E2E_BASE_URL is set"]
 
 [tool.ruff]
 line-length = 110

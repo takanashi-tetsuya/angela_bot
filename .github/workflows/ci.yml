@@ -7,10 +7,21 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The core alone: every optional import must stay optional.
+          - name: core
+            extras: dev
+          # The extras the owner runs: real Pillow, Telegram and the desktop D-Bus bridge.
+          - name: extras
+            extras: dev,telegram,desktop,perception
+    name: test (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv venv -p 3.12
-      - run: uv pip install -e ".[dev,telegram]"
+      - run: uv pip install -e ".[${{ matrix.extras }}]"
       - run: .venv/bin/ruff check angela tests
-      - run: .venv/bin/python -m pytest -q
+      - run: .venv/bin/python -m pytest -q -m "not e2e"

@@ -50,7 +50,7 @@ def schedule_tools(store: MindStore, zone: ZoneInfo) -> list[Tool]:
                      "when": {"type": "string", "description": "ISO 8601 local time, or +N for N minutes from now."},
                      "every_minutes": {"type": "integer", "minimum": 0,
                                        "description": "Repeat interval; 0 or absent for once."}},
-                    required=["kind", "text", "when"]), schedule),
+                    required=["kind", "text", "when"]), schedule, side_effects=True),
         Tool("list_tasks", "List active reminders and scheduled research.", params({}), list_tasks),
-        Tool("cancel_task", "Cancel a scheduled task by id.", params({"id": {"type": "integer"}}), cancel),
+        Tool("cancel_task", "Cancel a scheduled task by id.", params({"id": {"type": "integer"}}), cancel, side_effects=True),
     ]

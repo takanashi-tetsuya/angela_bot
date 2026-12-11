@@ -19,17 +19,20 @@ base_url = "https://api.openai.com/v1"
 model = "gpt-5.1"
 api_key_env = "OPENAI_API_KEY"
 vision = true
+context_window = 400000
 
 [models.routes.local]
 base_url = "http://127.0.0.1:8080/v1"
 model = "local"
 timeout_seconds = 300
+context_window = 131072     # what llama-server was started with (-c 131072)
+tokenize_url = "http://127.0.0.1:8080/tokenize"   # exact token counts; leave out to estimate
 
 # Each task lists routes in order; the next is tried when one fails.
 # Tasks left out fall back to the chat list.
 [models.tasks]
 chat = ["main", "local"]
-fast = ["main"]          # QQ outbound review
+fast = ["main"]          # memory lookup planning, conversation summaries, QQ outbound review
 memory = ["main"]        # Mem0 fact extraction
 guardian = ["main"]      # sandbox risk review
 vision = ["main"]        # screen perception; only routes with vision = true are used
@@ -38,6 +41,9 @@ vision = ["main"]        # screen perception; only routes with vision = true are
 [memory]
 recall_limit = 6
 min_score = 0.3
+plan_recall = true       # the fast model writes up to 3 searches from the recent conversation each turn
+batch_size = 6           # the owner's words go to Mem0 in batches, when no owner turn is running
+batch_seconds = 90
 
 [memory.embedder]
 base_url = "https://api.openai.com/v1"
@@ -46,14 +52,19 @@ dims = 1536
 api_key_env = "OPENAI_API_KEY"
 
 [conversation]
-history_messages = 40
 max_tool_steps = 8
 debounce_seconds = 2.0
+compact_at = 0.7         # summarize older messages once the prompt passes 70% of the context window
+keep_recent_messages = 12
+tool_trace_turns = 3     # recent turns whose tool calls and results stay visible
+notes_tokens = 1500      # budget for working notes in every prompt
+resume_minutes = 30      # a turn cut off by a restart continues if it started less than this ago
 
 # ---- Angela's own time ---------------------------------------------------
 [mind]
 enabled = true
-reflection_minutes = 120
+reflection_minutes = 120     # reflect at least this often
+idle_minutes = 20            # and once you have been quiet this long after talking
 quiet_hours = "23:00-08:00"
 max_daily_outreach = 3
 outreach_cooldown_minutes = 180
@@ -78,7 +89,8 @@ cpus = 1.0
 host = "127.0.0.1"
 port = 41321
 godot = "godot"
-avatar = ""                 # a .glb or .vrm file; empty uses local_assets/Angela-Balzac.vrm when present
+avatar = ""                 # the Angela .pmx, a .glb or a .vrm file; empty tries assets/characters/.../アンジェラ.pmx,
+                            # then local_assets/Angela-Balzac.vrm
 overlay = true              # transparent overlay on a Wayland session (KDE adds keep-above, gaze and walking);
                             # falls back to a normal window elsewhere or when the native extension cannot be built
 screen_gaze = true          # follow the pointer with her eyes (KDE only)

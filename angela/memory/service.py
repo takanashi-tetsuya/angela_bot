@@ -1,7 +1,8 @@
 """Long-term memory about the owner, kept by Mem0.
 
-Mem0 extracts facts from finished exchanges, merges or updates them, and
-answers similarity searches. Angela keeps no other long-term memory store.
+Mem0 extracts facts from the owner's own words, merges or updates them (keeping
+its own revision history), and answers similarity searches. Writes go through
+``MemoryWriter``'s persistent queue. Short always-visible notes live in ``notes``.
 """
 from __future__ import annotations
 
@@ -32,11 +33,11 @@ class MemoryService(Protocol):
 
     async def list(self, limit: int = 100) -> list[MemoryItem]: ...
 
-    async def ingest(self, messages: list[dict[str, str]]) -> None:
-        """Let the memory model extract and merge facts from a finished exchange."""
+    async def ingest(self, messages: list[dict[str, str]], metadata: dict[str, Any] | None = None) -> None:
+        """Let the memory model extract and merge facts from the owner's own words."""
 
-    async def remember(self, fact: str) -> None:
-        """Store a fact the owner or Angela stated explicitly."""
+    async def remember(self, fact: str, metadata: dict[str, Any] | None = None) -> None:
+        """Store one fact the owner stated or asked Angela to keep."""
 
     async def forget(self, memory_id: str) -> bool: ...
 
@@ -112,13 +113,14 @@ class Mem0Memory:
         result = await asyncio.to_thread(self._memory.get_all, filters={"user_id": OWNER}, top_k=limit)
         return _items(result)
 
-    async def ingest(self, messages: list[dict[str, str]]) -> None:
+    async def ingest(self, messages: list[dict[str, str]], metadata: dict[str, Any] | None = None) -> None:
         async with self._lock:
-            await asyncio.to_thread(self._memory.add, messages, user_id=OWNER)
+            await asyncio.to_thread(self._memory.add, messages, user_id=OWNER, metadata=metadata or None)
 
-    async def remember(self, fact: str) -> None:
+    async def remember(self, fact: str, metadata: dict[str, Any] | None = None) -> None:
         async with self._lock:
-            await asyncio.to_thread(self._memory.add, [{"role": "user", "content": fact}], user_id=OWNER)
+            await asyncio.to_thread(self._memory.add, [{"role": "user", "content": fact}], user_id=OWNER,
+                                    metadata=metadata or None)
 
     async def forget(self, memory_id: str) -> bool:
         async with self._lock:

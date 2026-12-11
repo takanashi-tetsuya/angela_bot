@@ -24,8 +24,9 @@ async def test_turn_replies_and_records_history(config, memory):
     system = llm.requests[0]["messages"][0]["content"]
     assert "owner likes tea" in system and "Japanese" in system
     assert [m.role for m in app.assistant.s.history.recent(10)] == ["user", "assistant"]
-    assert memory.ingested == [[{"role": "user", "content": "tea time?"},
-                                {"role": "assistant", "content": "こんにちは！"}]]
+    # Only the owner's own words go to long-term memory, with when and where they were said.
+    assert memory.ingested == [[{"role": "user", "content": "tea time?"}]]
+    assert memory.metadata[-1]["source"] == "owner_words" and memory.metadata[-1]["platforms"] == "telegram"
 
 
 async def test_model_failure_gets_a_gentle_reply(config, memory):

@@ -14,6 +14,9 @@ from typing import Any
 import httpx
 
 from angela.config import ModelsConfig, RouteConfig, Task
+from angela.infra.slot import InferenceSlot
+
+from .tokens import estimate_messages, plain_text
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +38,8 @@ class Completion:
     content: str
     tool_calls: list[ToolCall] = field(default_factory=list)
     route: str = ""
+    # What the server reports it read, when it reports usage.
+    prompt_tokens: int | None = None
 
     def as_message(self) -> dict[str, Any]:
         message: dict[str, Any] = {"role": "assistant", "content": self.content or None}
@@ -68,13 +73,51 @@ def _parse_tool_calls(raw: list[dict[str, Any]] | None) -> list[ToolCall]:
     return calls
 
 
+UNCALIBRATED_MARGIN = 1.15
+CALIBRATED_MARGIN = 1.05
+
+
 class LLM:
-    def __init__(self, config: ModelsConfig, client: httpx.AsyncClient | None = None) -> None:
+    def __init__(self, config: ModelsConfig, client: httpx.AsyncClient | None = None,
+                 slot: InferenceSlot | None = None) -> None:
         self.config = config
+        self.slot = slot or InferenceSlot()
         self._client = client or httpx.AsyncClient(follow_redirects=False)
+        # Reported prompt tokens divided by our raw estimate, per model.
+        self._ratio: dict[str, float] = {}
 
     def supports_vision(self, task: Task = "chat") -> bool:
         return any(route.vision for route in self.config.chain(task))
+
+    def context_window(self, task: Task = "chat") -> int:
+        """The smallest window among the task's routes: a fallback must fit the same prompt."""
+        return min(route.context_window for route in self.config.chain(task) or self.config.chain("chat"))
+
+    async def count_tokens(self, task: Task, messages: list[dict[str, Any]],
+                           tools: list[dict[str, Any]] | None = None) -> int:
+        route = (self.config.chain(task) or self.config.chain("chat"))[0]
+        if route.tokenize_url:
+            try:
+                response = await self._client.post(route.tokenize_url, json={"content": plain_text(messages, tools)},
+                                                   timeout=30)
+                response.raise_for_status()
+                # Chat templates add a few tokens per message around the text itself.
+                return len(response.json()["tokens"]) + 8 * len(messages)
+            except (httpx.HTTPError, KeyError, ValueError) as exc:
+                log.info("tokenize at %s failed, estimating instead: %s", route.tokenize_url, exc)
+        raw = estimate_messages(messages, tools)
+        ratio = self._ratio.get(route.model)
+        return int(raw * ratio * CALIBRATED_MARGIN) if ratio else int(raw * UNCALIBRATED_MARGIN)
+
+    def _calibrate(self, model: str, messages, tools, prompt_tokens: int | None) -> None:
+        if not prompt_tokens:
+            return
+        raw = estimate_messages(messages, tools)
+        if raw < 200:
+            return
+        observed = min(4.0, max(0.25, prompt_tokens / raw))
+        previous = self._ratio.get(model)
+        self._ratio[model] = observed if previous is None else 0.7 * previous + 0.3 * observed
 
     async def complete(
         self,
@@ -89,7 +132,10 @@ class LLM:
         errors: list[str] = []
         for route in self.config.chain(task):
             try:
-                return await self._call(route, messages, tools, json_schema, max_tokens, temperature)
+                async with self.slot.request():
+                    completion = await self._call(route, messages, tools, json_schema, max_tokens, temperature)
+                self._calibrate(route.model, messages, tools, completion.prompt_tokens)
+                return completion
             except (httpx.HTTPError, LLMError, ValueError) as exc:
                 log.warning("route %s failed for %s: %s", route.model, task, exc)
                 errors.append(f"{route.model}: {exc}")
@@ -139,8 +185,10 @@ class LLM:
         content = message.get("content") or ""
         if isinstance(content, list):
             content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
+        usage = data.get("usage") or {}
+        prompt_tokens = usage.get("prompt_tokens") if isinstance(usage, dict) else None
         return Completion(content=str(content), tool_calls=_parse_tool_calls(message.get("tool_calls")),
-                          route=route.model)
+                          route=route.model, prompt_tokens=prompt_tokens if isinstance(prompt_tokens, int) else None)
 
     async def close(self) -> None:
         await self._client.aclose()

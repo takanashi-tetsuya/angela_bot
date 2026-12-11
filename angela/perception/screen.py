@@ -92,14 +92,18 @@ def shrink(png: bytes, max_width: int) -> bytes:
         from PIL import Image
     except ImportError:
         return png
-    with Image.open(io.BytesIO(png)) as image:
-        if image.width <= max_width:
-            return png
-        height = max(1, round(image.height * max_width / image.width))
-        smaller = image.convert("RGB").resize((max_width, height), Image.Resampling.LANCZOS)
-        buffer = io.BytesIO()
-        smaller.save(buffer, "PNG", optimize=True)
-        return buffer.getvalue()
+    try:
+        with Image.open(io.BytesIO(png)) as image:
+            if image.width <= max_width:
+                return png
+            height = max(1, round(image.height * max_width / image.width))
+            smaller = image.convert("RGB").resize((max_width, height), Image.Resampling.LANCZOS)
+    except (OSError, ValueError) as exc:
+        log.warning("could not shrink the screenshot, sending it as it is: %s", exc)
+        return png
+    buffer = io.BytesIO()
+    smaller.save(buffer, "PNG", optimize=True)
+    return buffer.getvalue()
 
 
 # ---- the latest note -----------------------------------------------------------

@@ -31,6 +31,9 @@ class Tool:
     handler: Handler
     # Background runs (Mind) only get tools marked safe for them.
     background: bool = True
+    # Changes something outside the turn (runs a command, writes a file, schedules, saves a memory).
+    # Such a call is never repeated after a restart if it had already started.
+    side_effects: bool = False
 
     def schema(self) -> dict[str, Any]:
         return {
@@ -63,6 +66,10 @@ class ToolRegistry:
 
     def schemas(self, *, background: bool = False) -> list[dict[str, Any]]:
         return [tool.schema() for tool in self.tools.values() if tool.background or not background]
+
+    def has_side_effects(self, name: str) -> bool:
+        tool = self.tools.get(name)
+        return tool is None or tool.side_effects
 
     async def call(self, name: str, arguments: dict[str, Any], context: ToolContext) -> ToolResult:
         tool = self.tools.get(name)

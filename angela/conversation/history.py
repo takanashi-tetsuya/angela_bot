@@ -1,37 +1,80 @@
 """The owner's conversation with Angela: one history across every surface."""
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from angela.domain import StoredMessage
 from angela.infra.clock import iso, parse, utcnow
 from angela.infra.db import Database
+
+
+@dataclass(frozen=True, slots=True)
+class Row:
+    id: int
+    message: StoredMessage
+    turn_id: str | None
+
+
+def _row(r) -> Row:
+    return Row(int(r["id"]), StoredMessage(r["role"], r["text"], r["platform"], parse(r["at"])), r["turn_id"])
 
 
 class History:
     def __init__(self, db: Database) -> None:
         self.db = db
 
-    def append(self, role: str, text: str, platform: str) -> int:
+    def append(self, role: str, text: str, platform: str, *, turn_id: str | None = None) -> int:
         cursor = self.db.execute(
-            "INSERT INTO messages (role, text, platform, at) VALUES (?, ?, ?, ?)",
-            (role, text, platform, iso(utcnow())),
+            "INSERT INTO messages (role, text, platform, at, turn_id) VALUES (?, ?, ?, ?, ?)",
+            (role, text, platform, iso(utcnow()), turn_id),
         )
         return int(cursor.lastrowid)
 
-    def recent(self, limit: int) -> list[StoredMessage]:
+    def floor(self) -> int:
+        """Messages at or below this id were cleared from the conversation by /clear."""
         start = self.db.one("SELECT message_id FROM context_start WHERE id = 1")
-        floor = int(start["message_id"]) if start else 0
-        rows = self.db.all(
-            "SELECT role, text, platform, at FROM messages WHERE id > ? ORDER BY id DESC LIMIT ?",
-            (floor, limit),
-        )
-        return [StoredMessage(r["role"], r["text"], r["platform"], parse(r["at"])) for r in reversed(rows)]
+        return int(start["message_id"]) if start else 0
 
-    def since(self, message_id: int, limit: int = 200) -> list[StoredMessage]:
+    def rows(self, after: int, before: int | None = None) -> list[Row]:
+        """Every message with after < id < before, oldest first."""
         rows = self.db.all(
-            "SELECT role, text, platform, at FROM messages WHERE id > ? ORDER BY id LIMIT ?",
-            (message_id, limit),
+            "SELECT id, role, text, platform, at, turn_id FROM messages WHERE id > ? AND id < ? ORDER BY id",
+            (after, before if before is not None else 2**62),
         )
-        return [StoredMessage(r["role"], r["text"], r["platform"], parse(r["at"])) for r in rows]
+        return [_row(r) for r in rows]
+
+    def rows_before(self, before: int, limit: int) -> list:
+        """The last ``limit`` messages before a message id, within the current conversation."""
+        rows = self.db.all(
+            "SELECT id, role, text, platform, at, turn_id FROM messages WHERE id > ? AND id < ? ORDER BY id DESC LIMIT ?",
+            (self.floor(), before, limit),
+        )
+        return [_row(r).message for r in reversed(rows)]
+
+    def owner_message_id(self, turn_id: str) -> int | None:
+        row = self.db.one("SELECT id FROM messages WHERE turn_id = ? AND role = 'user' ORDER BY id LIMIT 1",
+                          (turn_id,))
+        return int(row["id"]) if row else None
+
+    def recent(self, limit: int) -> list[StoredMessage]:
+        rows = self.db.all(
+            "SELECT id, role, text, platform, at, turn_id FROM messages WHERE id > ? ORDER BY id DESC LIMIT ?",
+            (self.floor(), limit),
+        )
+        return [_row(r).message for r in reversed(rows)]
+
+    def search(self, terms: list[str], limit: int = 10) -> list[Row]:
+        """Messages containing every term, newest first, across the whole history (cleared parts too)."""
+        terms = [term for term in terms if term.strip()][:5]
+        if not terms:
+            return []
+        where = " AND ".join("text LIKE ? ESCAPE '\\'" for _ in terms)
+        values = [f"%{_escape(term.strip())}%" for term in terms]
+        rows = self.db.all(
+            f"SELECT id, role, text, platform, at, turn_id FROM messages WHERE {where} ORDER BY id DESC LIMIT ?",
+            (*values, limit),
+        )
+        return [_row(r) for r in rows]
 
     def last_id(self) -> int:
         row = self.db.one("SELECT MAX(id) AS id FROM messages")
@@ -59,3 +102,7 @@ class History:
 
     def forget_event(self, platform: str, event_id: str) -> None:
         self.db.execute("DELETE FROM seen_events WHERE platform = ? AND event_id = ?", (platform, event_id))
+
+
+def _escape(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

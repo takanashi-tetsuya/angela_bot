@@ -33,8 +33,12 @@ class Notifier:
             self._order.remove(channel.platform)
         self._order.append(channel.platform)
 
-    def candidates(self) -> list[tuple[str, Push]]:
+    def candidates(self, prefer: str | None = None) -> list[tuple[str, Push]]:
         routes: list[tuple[str, Push]] = []
+        if prefer in self.pushes:
+            routes.append((prefer, self.pushes[prefer]))
+        if prefer in self.recent:
+            routes.append((prefer, _channel_push(self.recent[prefer])))
         if "desktop" in self.pushes:
             routes.append(("desktop", self.pushes["desktop"]))
         if self.preferred in self.pushes:
@@ -47,8 +51,9 @@ class Notifier:
         seen: set[str] = set()
         return [(p, push) for p, push in routes if not (p in seen or seen.add(p))]
 
-    async def deliver(self, reply: Reply) -> str | None:
-        for platform, push in self.candidates():
+    async def deliver(self, reply: Reply, *, prefer: str | None = None) -> str | None:
+        """Try every app that can reach the owner, the preferred one first. Returns the one that took it."""
+        for platform, push in self.candidates(prefer):
             try:
                 await push(reply)
             except Exception as exc:  # noqa: BLE001 - try the next route

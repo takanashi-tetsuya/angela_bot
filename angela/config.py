@@ -56,6 +56,11 @@ class RouteConfig(_Model):
     api_key_env: str = ""
     timeout_seconds: float = 120.0
     vision: bool = False
+    # The context size the server was started with (llama-server -c). Prompts are kept under it.
+    context_window: int = Field(default=32768, ge=2048, le=2_000_000)
+    # Optional exact token counting, e.g. llama-server's http://127.0.0.1:8080/tokenize.
+    # Without it Angela estimates with a margin and calibrates from the usage the server reports.
+    tokenize_url: str = ""
     # Extra request fields passed through unchanged (reasoning_effort, chat_template_kwargs, ...).
     params: dict[str, object] = Field(default_factory=dict)
 
@@ -103,12 +108,26 @@ class MemoryConfig(_Model):
     embedder: EmbedderConfig
     recall_limit: int = Field(default=6, ge=0, le=30)
     min_score: float = Field(default=0.3, ge=0, le=1)
+    # Before each turn the fast model writes up to three searches from the recent conversation.
+    plan_recall: bool = True
+    # The owner's words are written to Mem0 in batches of this many, or after this many seconds.
+    batch_size: int = Field(default=6, ge=1, le=50)
+    batch_seconds: float = Field(default=90.0, ge=0, le=3600)
 
 
 class ConversationConfig(_Model):
-    history_messages: int = Field(default=40, ge=4, le=400)
     max_tool_steps: int = Field(default=8, ge=1, le=32)
     debounce_seconds: float = Field(default=2.0, ge=0, le=30)
+    # Fold older conversation into a summary when the prompt passes this share of the context window.
+    compact_at: float = Field(default=0.7, ge=0.3, le=0.95)
+    # Messages always kept word for word, however full the context is.
+    keep_recent_messages: int = Field(default=12, ge=2, le=200)
+    # Recent turns whose tool calls and results are shown again in the next prompts.
+    tool_trace_turns: int = Field(default=3, ge=0, le=20)
+    # Token budget for the working notes injected into every prompt.
+    notes_tokens: int = Field(default=1500, ge=0, le=20000)
+    # An owner turn cut off by a restart continues by itself when it started less than this long ago.
+    resume_minutes: int = Field(default=30, ge=0, le=1440)
 
 
 def _clock(value: str) -> time:
@@ -118,7 +137,9 @@ def _clock(value: str) -> time:
 
 class MindConfig(_Model):
     enabled: bool = True
+    # Reflect at least this often, and also once the owner has been quiet for idle_minutes after talking.
     reflection_minutes: int = Field(default=120, ge=10)
+    idle_minutes: int = Field(default=20, ge=0, le=1440)
     quiet_hours: str = "23:00-08:00"
     max_daily_outreach: int = Field(default=3, ge=0, le=24)
     outreach_cooldown_minutes: int = Field(default=180, ge=0)
@@ -160,7 +181,7 @@ class SandboxConfig(_Model):
 class DesktopConfig(_Model):
     host: str = "127.0.0.1"
     port: int = Field(default=41321, ge=0, le=65535)
-    # Godot 4 editor binary, and an optional GLB or VRM avatar file.
+    # Godot 4 editor binary, and an optional avatar: the Angela PMX, a GLB or a VRM file.
     godot: str = "godot"
     avatar: str = ""
     # On KDE Plasma Wayland: a borderless, click-through overlay that stays on top

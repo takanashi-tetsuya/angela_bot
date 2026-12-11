@@ -49,3 +49,26 @@ async def test_budget_forces_an_answer():
     result = await AgentLoop(llm, ToolRegistry(), 2).run([], ToolContext("x", ""))
     assert result.reply.text == "おしまい"
     assert "respond" in llm.requests[-1]["messages"][-1]["content"]
+
+
+async def test_respond_with_other_tools_runs_them_and_asks_again():
+    """A `respond` mixed with other calls is not sent: the tools run, then the model answers with their results."""
+    from angela.llm import Completion, ToolCall
+
+    seen = []
+
+    async def lookup(args, context):
+        seen.append(args["q"])
+        return ToolResult("the shop opens at 10")
+
+    tools = ToolRegistry()
+    tools.add(Tool("lookup", "Look up.", params({"q": {"type": "string"}}), lookup))
+    mixed = Completion("", [ToolCall("c1", "lookup", {"q": "hours"}, '{"q": "hours"}'),
+                            ToolCall("c2", "respond", {"text": "たぶん9時"}, '{"text": "たぶん9時"}')])
+    llm = FakeLLM(mixed, respond("10時に開くよ"))
+    result = await AgentLoop(llm, tools, 4).run([{"role": "user", "content": "x"}], ToolContext("test", "x"))
+    assert seen == ["hours"]
+    assert result.reply.text == "10時に開くよ"
+    second = llm.requests[1]["messages"]
+    assert second[-2] == {"role": "tool", "tool_call_id": "c1", "content": "the shop opens at 10"}
+    assert second[-1]["tool_call_id"] == "c2" and second[-1]["content"].startswith("Not sent")

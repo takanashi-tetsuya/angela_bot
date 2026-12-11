@@ -27,10 +27,12 @@ def sandbox_tools(sandbox: Sandbox) -> list[Tool]:
         Tool("run_command",
              "Run a shell command in your Linux sandbox container. /workspace persists between commands; "
              "nothing else does. Each command is reviewed for risk and may wait for the owner's approval.",
-             params({"command": {"type": "string"}, "reason": reason}), run_command, background=False),
+             params({"command": {"type": "string"}, "reason": reason}), run_command, background=False,
+             side_effects=True),
         Tool("write_file", "Write a text file under /workspace in your sandbox. Reviewed like run_command.",
              params({"path": {"type": "string", "description": "Path relative to /workspace."},
-                     "content": {"type": "string"}, "reason": reason}), write_file, background=False),
+                     "content": {"type": "string"}, "reason": reason}), write_file, background=False,
+             side_effects=True),
         Tool("read_file", "Read a file, or list a directory, under /workspace.",
              params({"path": {"type": "string"}}, required=[]), read_file),
     ]

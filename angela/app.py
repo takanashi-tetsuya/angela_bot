@@ -9,12 +9,17 @@ from dataclasses import dataclass
 
 from angela.config import Config
 from angela.conversation.assistant import Assistant, Services
+from angela.conversation.context import ContextManager
+from angela.conversation.events import EventStore
 from angela.conversation.history import History
 from angela.conversation.notifier import Notifier
 from angela.infra.db import Database
+from angela.infra.slot import InferenceSlot
 from angela.llm import LLM
 from angela.memory import MemoryService
+from angela.memory.notes import NotesStore
 from angela.memory.service import Mem0Memory
+from angela.memory.writer import MemoryWriter
 from angela.mind.scheduler import Mind
 from angela.mind.store import MindStore
 from angela.perception import build_screen_reader, screen_tools
@@ -25,7 +30,7 @@ from angela.sandbox.podman import PodmanRunner
 from angela.sandbox.service import Sandbox, Workspace
 from angela.sandbox.tools import sandbox_tools
 from angela.tools import ToolRegistry
-from angela.tools.memory_tools import memory_tools
+from angela.tools.memory_tools import history_tools, memory_tools, note_tools
 from angela.tools.schedule import schedule_tools
 from angela.tools.weather import weather_tools
 from angela.tools.web import web_tools
@@ -42,19 +47,26 @@ class App:
     mind: Mind
 
     async def close(self) -> None:
-        await self.assistant.close()
+        await self.assistant.close()  # flushes queued memory writes
         await self.llm.close()
         self.db.close()
 
 
 def build(config: Config, *, memory: MemoryService | None = None, llm: LLM | None = None) -> App:
     db = Database(config.data_dir / "angela.sqlite")
-    llm = llm or LLM(config.models)
+    slot = getattr(llm, "slot", None) or InferenceSlot()
+    llm = llm or LLM(config.models, slot=slot)
     memory = memory or Mem0Memory(config)
     store = MindStore(db)
     zone = config.owner.zone
+    history = History(db)
+    events = EventStore(db)
+    notes = NotesStore(db)
+    writer = MemoryWriter(db, memory, slot, config.memory)
     tools = ToolRegistry()
-    tools.extend(memory_tools(memory))
+    tools.extend(memory_tools(memory, writer))
+    tools.extend(note_tools(notes))
+    tools.extend(history_tools(history, zone))
     tools.extend(schedule_tools(store, zone))
     if config.tools.web:
         tools.extend(web_tools())
@@ -72,8 +84,9 @@ def build(config: Config, *, memory: MemoryService | None = None, llm: LLM | Non
             log.warning("screen perception is on but cannot work: %s", problem)
         tools.extend(screen_tools(screen, store))
     services = Services(config=config, persona=load_persona(config.persona), llm=llm, memory=memory,
-                        history=History(db), mind=store, tools=tools,
-                        notifier=Notifier(config.mind.notify_platform), sandbox=sandbox, screen=screen)
+                        history=history, mind=store, tools=tools, notifier=Notifier(config.mind.notify_platform),
+                        events=events, context=ContextManager(db, llm, history, events, config.conversation, zone),
+                        notes=notes, writer=writer, slot=slot, sandbox=sandbox, screen=screen)
     assistant = Assistant(services)
     return App(config, db, llm, assistant, Mind(assistant))
 
@@ -93,7 +106,8 @@ async def serve(app: App, *, console: bool = False, desktop: bool = False) -> in
     from angela.surfaces.platforms.registry import starter
 
     runtime = AdapterRuntime(app.assistant)
-    tasks: list[asyncio.Task] = [asyncio.create_task(app.mind.run(), name="mind")]
+    tasks: list[asyncio.Task] = [asyncio.create_task(app.mind.run(), name="mind"),
+                                 asyncio.create_task(app.assistant.s.writer.run(), name="memory-writer")]
     for name in app.config.platforms.enabled:
         tasks.append(asyncio.create_task(_supervise(name, starter(name)(runtime)), name=name))
     exit_code = 0

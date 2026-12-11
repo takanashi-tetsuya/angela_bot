@@ -182,6 +182,8 @@ class DesktopServer:
 
     def interrupt(self) -> None:
         """The owner started talking again: drop the replies still being prepared."""
+        if self._turns:
+            self.assistant.abandon_current()
         for task in list(self._turns):
             task.cancel()
 

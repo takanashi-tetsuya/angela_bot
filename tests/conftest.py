@@ -9,6 +9,7 @@ import pytest
 from angela.config import Config
 from angela.domain import Reply
 from angela.llm import Completion, LLMError, ToolCall
+from angela.llm.tokens import estimate_messages
 from angela.memory import MemoryItem
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,6 +23,8 @@ def make_config(tmp_path: Path, **overrides: Any) -> Config:
         "memory": {"embedder": {"base_url": "http://model.invalid/v1", "model": "embed", "dims": 8}},
         "conversation": {"debounce_seconds": 0},
     }
+    # Recall planning adds a fast-model call per turn; tests that need it turn it on.
+    data["memory"]["plan_recall"] = False
     for key, value in overrides.items():
         data[key] = {**data.get(key, {}), **value} if isinstance(value, dict) else value
     return Config(home=tmp_path, **data)
@@ -44,8 +47,16 @@ class FakeLLM:
         self.script = list(script)
         self.requests: list[dict[str, Any]] = []
 
+    window = 32768
+
     def supports_vision(self, task: str = "chat") -> bool:
         return False
+
+    def context_window(self, task: str = "chat") -> int:
+        return self.window
+
+    async def count_tokens(self, task, messages, tools=None) -> int:
+        return estimate_messages(messages, tools)
 
     def _next(self) -> Any:
         if not self.script:
@@ -75,6 +86,7 @@ class FakeMemory:
     def __init__(self) -> None:
         self.items: list[MemoryItem] = []
         self.ingested: list[list[dict[str, str]]] = []
+        self.metadata: list[dict | None] = []
 
     async def search(self, query: str, limit: int) -> list[MemoryItem]:
         return [item for item in self.items if any(word in item.text for word in query.split())][:limit]
@@ -82,11 +94,13 @@ class FakeMemory:
     async def list(self, limit: int = 100) -> list[MemoryItem]:
         return self.items[:limit]
 
-    async def ingest(self, messages: list[dict[str, str]]) -> None:
+    async def ingest(self, messages: list[dict[str, str]], metadata=None) -> None:
         self.ingested.append(messages)
+        self.metadata.append(metadata)
 
-    async def remember(self, fact: str) -> None:
+    async def remember(self, fact: str, metadata=None) -> None:
         self.items.append(MemoryItem(f"m{len(self.items) + 1:08d}", fact))
+        self.metadata.append(metadata)
 
     async def forget(self, memory_id: str) -> bool:
         before = len(self.items)

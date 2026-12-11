@@ -1,5 +1,8 @@
+import io
 import sys
 from datetime import timedelta
+
+import pytest
 
 from angela.conversation import commands
 from angela.domain import Identity, Inbound
@@ -9,9 +12,9 @@ from angela.perception import ScreenReader, screen
 from angela.tools import ToolContext
 
 from .conftest import FakeLLM, RecordingChannel, make_config, respond
-from .helpers import build_app
+from .helpers import build_app, png
 
-PNG = b"\x89PNG\r\n\x1a\nfake"
+PNG = png(4, 3)
 
 
 class VisionLLM(FakeLLM):
@@ -27,6 +30,27 @@ def perception_config(tmp_path, **extra):
                                           "eyes": {"base_url": "http://model.invalid/v1", "model": "vl",
                                                    "vision": True}},
                                "tasks": {"chat": ["main"], "vision": ["main", "eyes"]}})
+
+
+def test_png_test_data_is_a_real_image():
+    image = pytest.importorskip("PIL.Image")
+    with image.open(io.BytesIO(PNG)) as opened:
+        opened.load()
+        assert opened.size == (4, 3)
+
+
+def test_wide_screenshots_are_shrunk_with_pillow():
+    image = pytest.importorskip("PIL.Image")
+    wide = png(64, 8)
+    smaller = screen.shrink(wide, 16)
+    with image.open(io.BytesIO(smaller)) as opened:
+        assert opened.size == (16, 2)
+    assert screen.shrink(PNG, 16) == PNG  # already narrow: untouched
+
+
+def test_unreadable_screenshot_is_passed_on_unchanged():
+    data = b"\x89PNG\r\n\x1a\nbroken"
+    assert screen.shrink(data, 16) == data
 
 
 def test_vision_task_uses_only_vision_routes(tmp_path):

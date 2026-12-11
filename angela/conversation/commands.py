@@ -12,6 +12,7 @@ HELP = """使えるコマンド:
 /clear 会話の流れをリセット（記憶は残るよ）
 /memory [検索語] 覚えていることを見る
 /forget <ID> 記憶を消す
+/notes メモを見る ・ /notes delete <番号> メモを消す
 /tasks 予定とリマインダー
 /cancel <ID> 予定を取り消す
 /approvals 確認待ちの操作
@@ -51,6 +52,17 @@ async def run(assistant: Assistant, line: str, platform: str) -> str:
             return "その ID の記憶が見つからないよ。" if not matches else "ID が短すぎて一つに絞れないよ。"
         await s.memory.forget(matches[0].id)
         return f"忘れたよ：{matches[0].text}"
+    if name == "/notes":
+        sub, _, number = arg.partition(" ")
+        if sub in ("delete", "del", "rm"):
+            if not number.lstrip("#").isdigit():
+                return "消したいメモの番号を付けてね。例：/notes delete 3"
+            return "消したよ。" if s.notes.delete(int(number.lstrip("#")), by="owner") else "その番号のメモはないよ。"
+        notes = s.notes.active()
+        if not notes:
+            return "メモはまだないよ。"
+        return "\n".join(f"#{n.id} {'（あなたが言ったこと）' if n.source == 'owner' else '（わたしの推測）'} {n.text}"
+                         for n in notes)
     if name == "/tasks":
         tasks = s.mind.active_tasks()
         if not tasks:
