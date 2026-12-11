@@ -75,7 +75,7 @@ func _ready() -> void:
 	local_pose.model = model
 	local_pose.set_performance(motion)
 	model.skeleton.add_child(local_pose)
-	local_pose.suit_lights = SuitLights.new(model.meshes)
+	local_pose.suit_lights = SuitLights.new(model.meshes, model.pmx_materials)
 	_sync_behavior()
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--action="):

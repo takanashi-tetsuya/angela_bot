@@ -38,11 +38,17 @@ def project_source(config: Config) -> Path:
     return source
 
 
+# The original Angela PMX, loaded by desktop/scripts/AngelaPmx.gd straight from its own folder.
+ANGELA_PMX = Path("assets/characters/05)アンジェラ・バルザック/アンジェラ・バルザック/アンジェラ.pmx")
+AVATAR_SUFFIXES = {".glb", ".vrm", ".pmx"}
+
+
 def avatar_file(config: Config) -> Path | None:
     candidates = [config.path(config.desktop.avatar)] if config.desktop.avatar else [
-        config.home / "local_assets" / "Angela-Balzac.vrm", config.home / "local_assets" / "Angela.glb"]
+        config.home / ANGELA_PMX, config.home / "local_assets" / "Angela-Balzac.vrm",
+        config.home / "local_assets" / "Angela.glb"]
     for path in candidates:
-        if path.is_file() and path.suffix.lower() in {".glb", ".vrm"}:
+        if path.is_file() and path.suffix.lower() in AVATAR_SUFFIXES:
             return path
     return None
 

@@ -127,3 +127,21 @@ async def test_godot_opens_a_window_outside_wayland(tmp_path, monkeypatch):
     imported, opened = record.read_text().splitlines()
     assert "--import" in imported and "--single-window" in opened and "--display-driver" not in opened
     assert "window/size/borderless=false" in opened
+
+
+def test_the_pmx_model_is_preferred_and_other_formats_still_load(tmp_path):
+    config = make_config(tmp_path)
+    assert launcher.avatar_file(config) is None
+    vrm = tmp_path / "local_assets" / "Angela-Balzac.vrm"
+    vrm.parent.mkdir(parents=True)
+    vrm.write_bytes(b"vrm")
+    assert launcher.avatar_file(config) == vrm
+    pmx = tmp_path / launcher.ANGELA_PMX
+    pmx.parent.mkdir(parents=True)
+    pmx.write_bytes(b"Pmx ")
+    assert launcher.avatar_file(config) == pmx
+    chosen = tmp_path / "other.PMX"
+    chosen.write_bytes(b"Pmx ")
+    assert launcher.avatar_file(make_config(tmp_path, desktop={"avatar": "other.PMX"})) == chosen
+    (tmp_path / "model.fbx").write_bytes(b"fbx")
+    assert launcher.avatar_file(make_config(tmp_path, desktop={"avatar": "model.fbx"})) is None
