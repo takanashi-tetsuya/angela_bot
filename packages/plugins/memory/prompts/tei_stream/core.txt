@@ -1,9 +1,0 @@
-TASK core: Return stages and concepts only, never links. version_notes stays []. Partition current records once, in order, at coherent functional transitions. Keep distinct communicative functions locatable.
-
-Use short Japanese functional titles and actions describing only what their own records establish. Preserve questions, requests, proposals, and reports as such; never presuppose completion, absence, self-identification, or continuation. Summaries retain supported propositions and their operators.
-
-Create typed retrieval entries for people, groups, organizations, places, objects, categories, and topics. Topics include locally expressed states, concerns, intentions, reasons, conditions, and expectations, even when expressed by a clause rather than a noun. Keeping a statement in an episode summary does not make its topic separately retrievable. Distinguish a topic about a participant from that participant, and a location from its event. Do not turn local states into permanent traits or possible outcomes into achieved facts.
-
-Descriptions copy minimal identifying Japanese source expressions, including a qualifying phrase when needed to identify a scoped topic. They are quotations, not definitions or episode synopses. Resolve descriptive mentions to their identified referent; a generic headword alone does not establish a distinct category.
-
-List ALL supported current record/language occurrences across stages, including speakers and uniquely resolved references. Aliases designate the same referent, type, scope, and granularity; exclude related predicates, parts, broader labels, and bare pronouns. The program checks locators and literal aliases and derives associations from evidence intersections.

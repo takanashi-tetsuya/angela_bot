@@ -1,37 +1,87 @@
-schema_version = 1
+# Angela configuration. Secrets (API keys, bot tokens) go in .env, never here.
 
-[models]
-mode = "auto"
-# For GPT-5.4 → GPT-5.4 mini with OPENAI_API_KEY in .env:
-# mode = "configured"
-# profile = "config/openai.toml"
-# For desktop without cloud models, use mode = "local".
-# For an existing local llama-server, use these instead:
-# mode = "configured"
-# profile = "qwen4.local.toml"
-# Copy services/core/chatbot/config/qwen4_loopback.example.toml to that path.
+persona = "angela"          # built-in persona name, or a path to a .toml persona file
 
-[memory]
-# Local lexical vectors need neither model weights nor credentials.
-embedding = "lexical"
-# embedding = "bge-m3"
+[owner]
+name = ""                   # what Angela calls you; empty lets the persona decide
 timezone = "Asia/Tokyo"
+# Your own account ID on each platform. Messages from anyone else are ignored.
+# QQ IDs include the scene, for example "c2c:YOUR_OPENID".
+[owner.ids]
+telegram = []
+# qq = ["c2c:..."]
+# discord = ["123456789012345678"]
 
-# [memory.libraries.my_documents]
-# path = "data/libraries/my_documents.jsonl"
-# readers = ["telegram:123456789", "desktop:local"]
+# ---- models -------------------------------------------------------------
+# Every route speaks the OpenAI-compatible /chat/completions protocol with tool calls.
+[models.routes.main]
+base_url = "https://api.openai.com/v1"
+model = "gpt-5.1"
+api_key_env = "OPENAI_API_KEY"
+vision = true
 
-[platforms.telegram]
+[models.routes.local]
+base_url = "http://127.0.0.1:8080/v1"
+model = "local"
+timeout_seconds = 300
+
+# Each task lists routes in order; the next is tried when one fails.
+# Tasks left out fall back to the chat list.
+[models.tasks]
+chat = ["main", "local"]
+fast = ["main"]          # QQ outbound review
+memory = ["main"]        # Mem0 fact extraction
+guardian = ["main"]      # sandbox risk review
+
+# ---- memory (Mem0 with an embedded Qdrant under data/memory) -------------
+[memory]
+recall_limit = 6
+min_score = 0.3
+
+[memory.embedder]
+base_url = "https://api.openai.com/v1"
+model = "text-embedding-3-small"
+dims = 1536
+api_key_env = "OPENAI_API_KEY"
+
+[conversation]
+history_messages = 40
+max_tool_steps = 8
+debounce_seconds = 2.0
+
+# ---- Angela's own time ---------------------------------------------------
+[mind]
+enabled = true
+reflection_minutes = 120
+quiet_hours = "23:00-08:00"
+max_daily_outreach = 3
+outreach_cooldown_minutes = 180
+notify_platform = "telegram"   # where proactive messages go when the desktop is closed
+
+[tools]
+web = true
+weather = true
+default_location = ""
+
+# ---- sandbox: commands and files run in rootless Podman, reviewed by Guardian
+[sandbox]
 enabled = false
-bot_token_env = "TELEGRAM_BOT_TOKEN"
-whitelist_enabled = true
-# For single-owner Core, set allowed_users = ["123456789"] and
-# ANGELA_TELEGRAM_MIND_USER_ID=123456789 in .env (your actual numeric ID).
-allowed_users = []
+image = "docker.io/library/python:3.12-slim"
+workspace = "data/workspace"
+network = false
+timeout_seconds = 120
+memory = "1g"
+cpus = 1.0
 
-[platforms.qq]
-enabled = false
-app_id_env = "QQ_APP_ID"
-client_secret_env = "QQ_CLIENT_SECRET"
-whitelist_enabled = true
-allowed_users = []
+[desktop]
+host = "127.0.0.1"
+port = 41321
+godot = "godot"
+avatar = ""                 # a .glb or .vrm file; empty uses local_assets/Angela-Balzac.vrm when present
+
+[platforms]
+enabled = ["telegram"]
+# Messages on these platforms are checked for listed sensitive topics first.
+restricted = ["qq", "wecom", "dingtalk", "lark"]
+# Replies on these platforms are reviewed by a model before they are sent.
+reviewed = ["qq"]

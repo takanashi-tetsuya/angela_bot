@@ -1,0 +1,117 @@
+"""Composition root: builds every part once and runs the chosen surfaces."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import secrets
+from contextlib import AsyncExitStack
+from dataclasses import dataclass
+
+from angela.config import Config
+from angela.conversation.assistant import Assistant, Services
+from angela.conversation.history import History
+from angela.conversation.notifier import Notifier
+from angela.infra.db import Database
+from angela.llm import LLM
+from angela.memory import MemoryService
+from angela.memory.service import Mem0Memory
+from angela.mind.scheduler import Mind
+from angela.mind.store import MindStore
+from angela.persona.persona import load_persona
+from angela.sandbox.approvals import ApprovalStore
+from angela.sandbox.guardian import Guardian
+from angela.sandbox.podman import PodmanRunner
+from angela.sandbox.service import Sandbox, Workspace
+from angela.sandbox.tools import sandbox_tools
+from angela.tools import ToolRegistry
+from angela.tools.memory_tools import memory_tools
+from angela.tools.schedule import schedule_tools
+from angela.tools.weather import weather_tools
+from angela.tools.web import web_tools
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(slots=True)
+class App:
+    config: Config
+    db: Database
+    llm: LLM
+    assistant: Assistant
+    mind: Mind
+
+    async def close(self) -> None:
+        await self.assistant.close()
+        await self.llm.close()
+        self.db.close()
+
+
+def build(config: Config, *, memory: MemoryService | None = None, llm: LLM | None = None) -> App:
+    db = Database(config.data_dir / "angela.sqlite")
+    llm = llm or LLM(config.models)
+    memory = memory or Mem0Memory(config)
+    store = MindStore(db)
+    zone = config.owner.zone
+    tools = ToolRegistry()
+    tools.extend(memory_tools(memory))
+    tools.extend(schedule_tools(store, zone))
+    if config.tools.web:
+        tools.extend(web_tools())
+    if config.tools.weather:
+        tools.extend(weather_tools(config.tools.default_location))
+    sandbox = None
+    if config.sandbox.enabled:
+        workspace = config.path(config.sandbox.workspace)
+        sandbox = Sandbox(PodmanRunner(config.sandbox, workspace), Guardian(llm, config.sandbox),
+                          ApprovalStore(db), Workspace(workspace))
+        tools.extend(sandbox_tools(sandbox))
+    services = Services(config=config, persona=load_persona(config.persona), llm=llm, memory=memory,
+                        history=History(db), mind=store, tools=tools,
+                        notifier=Notifier(config.mind.notify_platform), sandbox=sandbox)
+    assistant = Assistant(services)
+    return App(config, db, llm, assistant, Mind(assistant))
+
+
+async def _supervise(name: str, coroutine) -> None:
+    """A platform that fails is logged; Angela keeps running on the others."""
+    try:
+        await coroutine
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        log.exception("%s stopped", name)
+
+
+async def serve(app: App, *, console: bool = False, desktop: bool = False) -> int:
+    from angela.surfaces.platforms._support import AdapterRuntime
+    from angela.surfaces.platforms.registry import starter
+
+    runtime = AdapterRuntime(app.assistant)
+    tasks: list[asyncio.Task] = [asyncio.create_task(app.mind.run(), name="mind")]
+    for name in app.config.platforms.enabled:
+        tasks.append(asyncio.create_task(_supervise(name, starter(name)(runtime)), name=name))
+    exit_code = 0
+    async with AsyncExitStack() as stack:
+        stack.push_async_callback(app.close)
+        try:
+            if desktop:
+                from angela.surfaces.desktop.launcher import run_godot
+                from angela.surfaces.desktop.server import DesktopServer
+
+                token = secrets.token_urlsafe(32)
+                server = DesktopServer(app.assistant, token, app.config.desktop.host, app.config.desktop.port)
+                port = await server.start()
+                stack.push_async_callback(server.close)
+                exit_code = await run_godot(app.config, port, token)
+            elif console:
+                from angela.surfaces.console import run_console
+
+                await run_console(app.assistant)
+            else:
+                log.info("Angela is running with %s", ", ".join(app.config.platforms.enabled) or "no platforms")
+                await asyncio.gather(*tasks)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+    return exit_code

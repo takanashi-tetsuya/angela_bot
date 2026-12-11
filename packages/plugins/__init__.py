@@ -1,1 +1,0 @@
-"""Independent Angela application plugins."""

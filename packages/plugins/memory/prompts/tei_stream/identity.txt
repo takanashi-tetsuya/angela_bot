@@ -1,9 +1,0 @@
-TASK identity: Return only [{keep, merge, reason}], or []. Keep one existing ID and list existing IDs for the same source referent, compatible type, and scope.
-
-For every entry, resolve its cited Japanese referring expressions before comparing generated names or descriptions. Generated labels and kind choices are fallible; do not treat them as evidence that two entities exist. Different predicates, wording, or scenes do not themselves create different participants or objects.
-
-Actively inspect definite descriptions, demonstratives, shortened names, and repeated named speakers for a continuous antecedent. A descriptive argument subsequently identified by a specific name denotes that referent unless Japanese establishes a contrast or separate generic discussion. Retain the most identifying entry and merge the other referring uses. No verbatim assertion of sameness or additional unique identifier is necessary when the source chain is unambiguous.
-
-Keep source-distinct people, organizations, classes, parts, instances, and differently scoped topics separate. Mere headword similarity, shared aliases, cooccurrence, or shared participants never proves identity. Conversely, a generic headword does not create a class distinct from the particular thing being discussed. A class itself and the same setting can continue across references.
-
-Leave genuinely ambiguous alternatives separate. Give source-grounded reasons without inventing facts. Never rewrite entries or links. The program unions evidence and aliases and recomputes associations after validating the delta.

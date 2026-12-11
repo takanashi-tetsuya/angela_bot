@@ -1,9 +1,0 @@
-TASK canonical: Map CURRENT_CONCEPTS IDs in supplied order to eligible enum IDs or null. Resolve current and prior Japanese referring expressions before comparing fallible generated labels or descriptions.
-
-Within a consistent source naming scope, an unambiguous named participant retains identity across separately recounted events. A scene change, new episode, or window boundary does not reset that name. No fresh introduction, unique identifier, or explicit statement of sameness is required. Compare supplied prior and current passages to distinguish a recurring identified participant from an anonymous or nonunique role. Repeated roles need a uniquely continuing participant in that source context; shared occupation alone is insufficient.
-
-Definite references, address-and-reply, shortened names, and continuing settings or classes can resume the same referent. Different predicates or descriptions do not establish different identities. A generic headword does not create a separate class. Shared literal aliases guide retrieval but cannot decide identity.
-
-Preserve actual source distinctions between namesakes, anonymous speakers, people, organizations, groups, classes, parts, instances, and differently scoped topics. Shared participants do not identify separate actions. Return null when alternatives genuinely remain unresolved or no eligible candidate matches, not merely because events differ.
-
-Use each eligible prior ID at most once per window. Cite each current entry's own current evidence; prior quotes establish identity continuity only. Never rewrite entries, invent IDs, or add aliases, claims, or evidence.

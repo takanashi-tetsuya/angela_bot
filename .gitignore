@@ -1,63 +1,38 @@
-# Private configuration and application state
+# Private configuration and runtime state
 .env
-.env.*
-!.env.example
 /config.toml
-/config.migrated.toml
-/.agents/
-/.aws/
-/.codex/
-*.local.toml
-*.pem
-*.key
-*.p12
-*.pfx
 data/
-/tool_workspace/
 logs/
-/cache/
-/.cache/
-packages/plugins/memory/config/model_config.toml
 *.sqlite*
 *.db
-*.db-wal
-*.db-shm
+
+# Model weights
+*.gguf
+*.safetensors
+*.bin
+*.onnx
 *.pt
 *.pth
-*.safetensors
-*.gguf
-*.onnx
-*.ckpt
 
-# Local environments, build output and tooling
+# Python
 .venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
-.mypy_cache/
 *.egg-info/
 build/
 dist/
 
-# Godot import cache and locally supplied character/audio assets
+# Godot
 .godot/
+desktop/override.cfg
+desktop/native/build/
+
+# Private character and audio assets
 /assets/characters/*
 !/assets/characters/placeholder/
-/assets/characters/placeholder/*
-!/assets/characters/placeholder/icon.png
-!/assets/characters/placeholder/icon.png.import
-!/assets/characters/placeholder/observatory.glb
-!/assets/characters/placeholder/observatory.glb.import
 /assets/audio/*
 !/assets/audio/.gitkeep
 /local_assets/*
 !/local_assets/.gitkeep
-/infra/codex_guardian/target/
-
-# Private voice model weights
-/packages/plugins/voice/assets/luna-emotion-ranked/*.bin
-/packages/plugins/voice/assets/luna-emotion-v1/*.bin
-/packages/plugins/voice/assets/luna-ja-training/*.bin
-
-.env~
