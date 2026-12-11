@@ -3,7 +3,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from angela.infra import clock
 from angela.perception import screen
+from angela.tools import ToolContext
+from angela.tools.schedule import manage
 
 if TYPE_CHECKING:
     from .assistant import Assistant
@@ -11,13 +14,14 @@ if TYPE_CHECKING:
 HELP = """使えるコマンド:
 /clear 会話の流れをリセット（記憶は残るよ）
 /memory [検索語] 覚えていることを見る
-/forget <ID> 記憶を消す
+/sources <ID> 記憶の元になった発言の候補を見る\n/forget <ID> 記憶を消す
 /notes メモを見る ・ /notes delete <番号> メモを消す
-/tasks 予定とリマインダー
+/tasks 予定とリマインダー\n/work show|pause|resume|cancel <ID> 進捗・一時停止・再開・取消
 /cancel <ID> 予定を取り消す
 /approvals 確認待ちの操作
 /approve <ID> ・ /deny <ID> 操作を許可・拒否
 /mind on|off 自分から話しかけるかどうか
+/mind status 気分と関係を見る ・ /mind reset 気分と関係をリセット
 /screen on|off ときどき画面をのぞくかどうか
 /status 状態"""
 
@@ -28,7 +32,14 @@ async def run(assistant: Assistant, line: str, platform: str) -> str:
     arg = rest.strip()
     s = assistant.s
     if name in ("/help", "/start"):
-        return HELP
+        return HELP + ("\n/knowledge <検索語> 資料を検索" if s.config.memory.libraries else "")
+    if name == "/knowledge":
+        if "search_knowledge" not in s.tools.tools:
+            return "資料庫が登録されていないよ。"
+        if not arg:
+            return "/knowledge <検索語>"
+        result = await s.tools.call("search_knowledge", {"query": arg}, ToolContext(platform, line))
+        return result.content
     if name == "/clear":
         s.history.clear_context()
         return "会話の流れをリセットしたよ。覚えていることはそのままだからね。"
@@ -40,9 +51,9 @@ async def run(assistant: Assistant, line: str, platform: str) -> str:
         if not items:
             return "まだ何も覚えていないよ。" if not arg else "それに関することは覚えていないみたい。"
         return "\n".join(f"{item.id[:8]}  {item.text}" for item in items)
-    if name == "/forget":
+    if name in ("/forget", "/sources"):
         if not arg:
-            return "消したい記憶の ID を教えてね（/memory で見られるよ）。"
+            return "記憶の ID を教えてね（/memory で見られるよ）。"
         try:
             items = await s.memory.list(500)
         except Exception:  # noqa: BLE001
@@ -50,7 +61,12 @@ async def run(assistant: Assistant, line: str, platform: str) -> str:
         matches = [item for item in items if item.id.startswith(arg)]
         if len(matches) != 1:
             return "その ID の記憶が見つからないよ。" if not matches else "ID が短すぎて一つに絞れないよ。"
-        await s.memory.forget(matches[0].id)
+        if name == "/sources":
+            rows = [s.history.message(i) for i in matches[0].source_ids[:6]]
+            excerpts = [f"#{r.id} {r.message.text[:180]}" for r in rows if r and r.message.role == "user"]
+            return "同じ処理に含まれた発言の候補だよ。\n" + "\n".join(excerpts) if excerpts else "参照できる発言はないよ。"
+        if not await s.memory.forget(matches[0].id):
+            return "今はその記憶を消せなかったよ。もう一度試してね。"
         return f"忘れたよ：{matches[0].text}"
     if name == "/notes":
         sub, _, number = arg.partition(" ")
@@ -63,8 +79,13 @@ async def run(assistant: Assistant, line: str, platform: str) -> str:
             return "メモはまだないよ。"
         return "\n".join(f"#{n.id} {'（あなたが言ったこと）' if n.source == 'owner' else '（わたしの推測）'} {n.text}"
                          for n in notes)
-    if name == "/tasks":
-        tasks = s.mind.active_tasks()
+    if name in ("/work", "/task") and arg not in ("", "list"):
+        action, _, number = arg.partition(" ")
+        if not number.lstrip("#").isdigit():
+            return "/work show|pause|resume|cancel <ID>"
+        return manage(s.mind, s.config.owner.zone, action, int(number.lstrip("#")))
+    if name in ("/tasks", "/work", "/task"):
+        tasks = s.mind.active_tasks(include_paused=True)
         if not tasks:
             return "予定もリマインダーもないよ。"
         return "\n".join(task.describe(s.config.owner.zone) for task in tasks)
@@ -91,6 +112,13 @@ async def run(assistant: Assistant, line: str, platform: str) -> str:
         label = "できたよ" if outcome.status == "ok" else "うまくいかなかった"
         return f"{label}（{approval.id}）\n{outcome.output[:3000]}"
     if name == "/mind":
+        if arg in ("status", "reset"):
+            if not s.psychology:
+                return "心理機能は設定でオフになっているよ。"
+            if arg == "reset":
+                s.psychology.reset()
+                return "気分と関係の記録をリセットしたよ。記憶や予定はそのままだよ。"
+            return s.psychology.status(clock.utcnow())
         if arg in ("on", "off"):
             s.mind.set_setting("mind_enabled", "1" if arg == "on" else "0")
             return "自分からも話しかけるね。" if arg == "on" else "しばらく自分からは話しかけないでおくね。"

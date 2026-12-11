@@ -7,7 +7,7 @@ from angela.mind.store import GIVE_UP_AFTER
 from angela.tools.schedule import parse_when
 
 from .conftest import FakeLLM, RecordingChannel, call, make_config, respond
-from .helpers import build_app
+from .helpers import build_app, live_context
 
 
 class Inbox:
@@ -22,20 +22,20 @@ class Inbox:
 
 
 async def test_reminder_is_delivered_and_finished(config, memory):
-    llm = FakeLLM(respond("お茶の時間だよ！"))
+    llm = FakeLLM(respond("tea"))
     app = build_app(config, llm, memory)
     inbox = Inbox()
     app.assistant.s.notifier.register_push("telegram", inbox)
     store = app.assistant.s.mind
     task = store.add_task("reminder", "tea", clock.utcnow() - timedelta(seconds=1))
     await app.mind.step()
-    assert [r.text for r in inbox.replies] == ["お茶の時間だよ！"]
+    assert [r.text for r in inbox.replies] == ["tea"]
     assert store.active_tasks() == []
     finished = store.task(task.id)
     assert finished.status == "completed" and finished.last_result == "delivered via telegram"
 
 
-async def test_reminder_falls_back_to_its_text_when_the_model_is_down(config, memory):
+async def test_reminder_uses_the_exact_text_without_a_model(config, memory):
     app = build_app(config, FakeLLM(), memory)
     inbox = Inbox()
     app.assistant.s.notifier.register_push("desktop", inbox)
@@ -45,24 +45,24 @@ async def test_reminder_falls_back_to_its_text_when_the_model_is_down(config, me
 
 
 async def test_undelivered_reminder_waits_and_keeps_its_message(config, memory):
-    llm = FakeLLM(respond("薬の時間だよ"))
+    llm = FakeLLM(respond("medicine"))
     app = build_app(config, llm, memory)
     store = app.assistant.s.mind
     task = store.add_task("reminder", "medicine", clock.utcnow() - timedelta(seconds=1))
     await app.mind.step()  # no app is connected
     waiting = store.task(task.id)
-    assert waiting.status == "waiting" and waiting.attempts == 1 and waiting.draft == "薬の時間だよ"
+    assert waiting.status == "waiting" and waiting.attempts == 1 and waiting.draft == "medicine"
     assert timedelta(seconds=50) < waiting.next_run_at - clock.utcnow() <= timedelta(minutes=1)
     inbox = Inbox()
     app.assistant.s.notifier.register_push("telegram", inbox)
     await app.mind.run_task(waiting)  # retry: delivered, and the model is not asked again
-    assert [r.text for r in inbox.replies] == ["薬の時間だよ"]
-    assert len(llm.requests) == 1
+    assert [r.text for r in inbox.replies] == ["medicine"]
+    assert llm.requests == []
     assert store.task(task.id).status == "completed"
 
 
 async def test_delivery_retries_back_off_then_fail_and_are_reported(config, memory):
-    app = build_app(config, FakeLLM(respond("x"), respond("ごめん、昨日のリマインダーが届かなかったの。")), memory)
+    app = build_app(config, FakeLLM(respond("ごめん、昨日のリマインダーが届かなかったの。")), memory)
     store = app.assistant.s.mind
     app.assistant.s.notifier.register_push("telegram", Inbox(fail=True))
     task = store.add_task("reminder", "call the bank", clock.utcnow() - timedelta(seconds=1))
@@ -80,7 +80,7 @@ async def test_delivery_retries_back_off_then_fail_and_are_reported(config, memo
     # The next owner turn is told about it, once.
     llm = app.assistant.s.llm
     await app.assistant.handle(Inbound(Identity("telegram", "42"), "おはよう"), RecordingChannel())
-    assert "call the bank" in llm.requests[-1]["messages"][0]["content"]
+    assert "call the bank" in live_context(llm.requests[-1])
     assert store.unreported_failures() == []
 
 
@@ -219,6 +219,6 @@ def test_migrations_keep_tasks_and_add_states(tmp_path):
     assert [(r["text"], r["status"]) for r in rows] == [("call mom", "pending"), ("done", "completed")]
     db.execute("INSERT INTO tasks(kind, text, next_run_at, created_by, created_at) "
                "VALUES ('glance', 'glance', '2026-12-12T00:00:00+00:00', 'system', '2026-12-11T00:00:00+00:00')")
-    assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 5
+    assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 6
     db.close()
 

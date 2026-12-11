@@ -7,7 +7,7 @@ from angela.llm import LLMError
 from angela.surfaces.platforms._support import AdapterRuntime, DebouncedDispatcher
 
 from .conftest import FakeLLM, RecordingChannel, call, make_config, respond
-from .helpers import build_app
+from .helpers import build_app, live_context
 
 OWNER = Identity("telegram", "42", "owner")
 
@@ -22,7 +22,7 @@ async def test_turn_replies_and_records_history(config, memory):
     assert channel.sent == ["こんにちは！"]
     assert channel.typing_states == [True, False]
     system = llm.requests[0]["messages"][0]["content"]
-    assert "owner likes tea" in system and "Japanese" in system
+    assert "owner likes tea" in live_context(llm.requests[0]) and "Japanese" in system
     assert [m.role for m in app.assistant.s.history.recent(10)] == ["user", "assistant"]
     # Only the owner's own words go to long-term memory, with when and where they were said.
     assert memory.ingested == [[{"role": "user", "content": "tea time?"}]]

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from angela.domain import StoredMessage
 from angela.infra.clock import iso, parse, utcnow
@@ -23,10 +24,11 @@ class History:
     def __init__(self, db: Database) -> None:
         self.db = db
 
-    def append(self, role: str, text: str, platform: str, *, turn_id: str | None = None) -> int:
+    def append(self, role: str, text: str, platform: str, *, turn_id: str | None = None,
+               at: datetime | None = None) -> int:
         cursor = self.db.execute(
             "INSERT INTO messages (role, text, platform, at, turn_id) VALUES (?, ?, ?, ?, ?)",
-            (role, text, platform, iso(utcnow()), turn_id),
+            (role, text, platform, iso(at or utcnow()), turn_id),
         )
         return int(cursor.lastrowid)
 
@@ -55,15 +57,19 @@ class History:
         )
         return [_row(r).message for r in reversed(rows)]
 
+    def sent(self, turn_id: str, text: str | None = None) -> bool:
+        return self.db.one("SELECT 1 FROM messages WHERE turn_id = ? AND role = 'assistant' AND (? IS NULL OR text = ?)",
+                           (turn_id, text, text)) is not None
+
     def owner_message_id(self, turn_id: str) -> int | None:
         row = self.db.one("SELECT id FROM messages WHERE turn_id = ? AND role = 'user' ORDER BY id LIMIT 1",
                           (turn_id,))
         return int(row["id"]) if row else None
 
-    def recent(self, limit: int) -> list[StoredMessage]:
+    def recent(self, limit: int, *, after: int = 0) -> list[StoredMessage]:
         rows = self.db.all(
             "SELECT id, role, text, platform, at, turn_id FROM messages WHERE id > ? ORDER BY id DESC LIMIT ?",
-            (self.floor(), limit),
+            (max(after, self.floor()), limit),
         )
         return [_row(r).message for r in reversed(rows)]
 
@@ -96,16 +102,13 @@ class History:
         )
 
     def seen(self, platform: str, event_id: str) -> bool:
-        """Record an event; return True when it was already handled."""
+        return self.db.one("SELECT 1 FROM seen_events WHERE platform = ? AND event_id = ?",
+                           (platform, event_id)) is not None
 
-        cursor = self.db.execute(
-            "INSERT OR IGNORE INTO seen_events (platform, event_id, at) VALUES (?, ?, ?)",
-            (platform, event_id, iso(utcnow())),
-        )
-        return cursor.rowcount == 0
-
-    def forget_event(self, platform: str, event_id: str) -> None:
-        self.db.execute("DELETE FROM seen_events WHERE platform = ? AND event_id = ?", (platform, event_id))
+    def accept(self, platform: str, events: tuple[str, ...]) -> None:
+        for event in events:
+            self.db.execute("INSERT INTO seen_events (platform, event_id, at) VALUES (?, ?, ?)",
+                            (platform, event, iso(utcnow())))
 
 
 def _escape(term: str) -> str:

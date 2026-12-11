@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import Any
 
 from angela.llm import LLM, LLMError
@@ -17,6 +18,10 @@ from angela.memory import MemoryItem, MemoryService
 log = logging.getLogger(__name__)
 
 MAX_QUERIES = 3
+SKIP_RECALL = re.compile(
+    r"(?:不要|別|别|不用|請勿|请勿).{0,6}(?:記憶|记忆|歷史|历史)|"
+    r"(?:記憶|履歴).{0,10}(?:ないで|せず)|(?:don't|do not|without) .{0,20}(?:memory|history|memories)", re.I)
+RECALL_TOOLS = frozenset({"recall_memory", "search_history", "search_tool_results", "read_full"})
 
 PLAN_SCHEMA = {
     "type": "object",

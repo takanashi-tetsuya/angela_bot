@@ -11,7 +11,7 @@ from angela.infra.slot import InferenceSlot
 from angela.llm import LLM, Completion
 
 from .conftest import FakeLLM, RecordingChannel, call, make_config, respond
-from .helpers import build_app
+from .helpers import build_app, live_context
 
 OWNER = Identity("telegram", "42")
 
@@ -40,9 +40,9 @@ async def test_long_conversation_is_compacted_into_a_stored_summary(tmp_path, me
     assert "京都旅行の相談 その0" in first["messages"][1]["content"]
     assert "EARLIER SUMMARY:\n- Owner talked about Kyoto." in second["messages"][1]["content"]
     messages = chat["messages"]
-    assert "Owner is planning a trip to Kyoto in May." in messages[0]["content"]
+    assert "Owner is planning a trip to Kyoto in May." in messages[1]["content"]
     assert "その0 " not in "".join(str(m["content"]) for m in messages)  # folded away
-    assert len(messages) == 1 + 4 + 1  # system, the kept messages, the new one
+    assert len(messages) == 2 + 4 + 1  # system, summary, kept messages, current request
     assert await llm.count_tokens("chat", messages) <= 8192 * 0.7
     # The raw messages are still there for search_history.
     result = await app.assistant.s.tools.call("search_history", {"terms": ["その0 "]}, _ctx())
@@ -59,9 +59,9 @@ async def test_summary_failure_still_frees_room(tmp_path, memory):
     for index in range(30):
         app.assistant.s.history.append("user", f"msg {index} " + "x" * 400, "telegram")
     await say(app, "hi")
-    system = llm.requests[-1]["messages"][0]["content"]
-    assert "search_history" in system and "were left out" in system
-    assert len(llm.requests[-1]["messages"]) == 1 + 2 + 1
+    summary = llm.requests[-1]["messages"][1]["content"]
+    assert "search_history" in summary and "were left out" in summary
+    assert len(llm.requests[-1]["messages"]) == 2 + 2 + 1
 
 
 async def test_recent_tool_work_is_shown_in_the_next_turns(config, memory):
@@ -110,16 +110,19 @@ async def test_tokens_come_from_the_server_tokenizer_when_configured():
     assert await llm.count_tokens("chat", [{"role": "user", "content": "hello"}]) == 108
 
 
-async def test_estimate_calibrates_from_reported_usage():
+async def test_estimate_calibrates_from_full_usage_including_cache(caplog):
+    caplog.set_level("DEBUG", logger="angela.llm.client")
+
     def handler(request):
         return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}],
-                                         "usage": {"prompt_tokens": 2000}})
+                                         "usage": {"prompt_tokens": 2000, "prompt_tokens_details": {"cached_tokens": 1750}}})
 
     llm = LLM(models(), httpx.AsyncClient(transport=httpx.MockTransport(handler)))
     messages = [{"role": "user", "content": "word " * 1000}]
     before = await llm.count_tokens("chat", messages)
     completion = await llm.complete("chat", messages)
-    assert completion.prompt_tokens == 2000
+    assert completion.prompt_tokens == 2000 and completion.cached_tokens == 1750
+    assert "cached 1750/2000 prompt tokens" in caplog.text and "word word" not in caplog.text
     after = await llm.count_tokens("chat", messages)
     assert before < 2000 <= after <= 2000 * 1.1
 
@@ -134,9 +137,9 @@ async def test_notes_are_in_every_prompt_within_budget_and_keep_versions(tmp_pat
     old = notes.add("Owner's exam is on 12-20", "owner", by="angela")
     notes.revise(old.id, "Owner's exam moved to 12-22", by="angela")
     await say(app, "おはよう")
-    system = llm.requests[0]["messages"][0]["content"]
-    assert "[owner said] Owner's exam moved to 12-22" in system
-    assert "older note(s) not shown" in system
+    live = live_context(llm.requests[0])
+    assert "[owner said] Owner's exam moved to 12-22" in live
+    assert "older note(s) not shown" in live
     assert [v[0] for v in notes.versions(old.id)] == ["added", "revised"]
     listing = await commands.run(app.assistant, "/notes", "telegram")
     assert "あなたが言ったこと" in listing and "わたしの推測" in listing
@@ -163,8 +166,8 @@ async def test_recall_is_planned_from_the_recent_conversation(tmp_path, memory):
     await say(app, "彼女どこに住んでたっけ？")
     plan, chat = llm.requests
     assert plan["task"] == "fast" and "妹のミオが遊びに来る" in plan["messages"][1]["content"]
-    system = chat["messages"][0]["content"]
-    assert "Mio lives in Osaka" in system and "likes tea" not in system
+    live = live_context(chat)
+    assert "Mio lives in Osaka" in live and "likes tea" not in live
 
 
 async def test_recall_falls_back_to_the_message_when_planning_fails(tmp_path, memory):
@@ -174,7 +177,7 @@ async def test_recall_falls_back_to_the_message_when_planning_fails(tmp_path, me
     llm = FakeLLM(Completion("not json"), respond("紅茶ね"))
     app = build_app(config, llm, memory)
     await say(app, "tea")
-    assert "Owner likes tea" in llm.requests[-1]["messages"][0]["content"]
+    assert "Owner likes tea" in live_context(llm.requests[-1])
 
 
 # ---- memory writes ------------------------------------------------------------

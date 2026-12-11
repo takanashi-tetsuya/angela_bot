@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import inspect
 import os
-import re
 from typing import Any
 
 from ._support import (
@@ -27,14 +26,6 @@ except ModuleNotFoundError:  # Keep policy helpers importable without the extra.
     _discord = None  # type: ignore[assignment]
     _DiscordClient = object  # type: ignore[assignment,misc]
     _DISCORD_AVAILABLE = False
-
-
-def _csv_env(name: str) -> set[str]:
-    return {
-        value.strip()
-        for value in os.getenv(name, "").split(",")
-        if value.strip()
-    }
 
 
 def _positive_int_env(name: str, default: str, *, maximum: int | None = None) -> int:
@@ -62,36 +53,6 @@ def discord_identity(user: Any) -> PlatformIdentity:
     return PlatformIdentity("discord", user_id, display_name)
 
 
-def discord_message_allows(
-    *, is_direct: bool, mentioned: bool, replied_to_bot: bool, mode: str
-) -> bool:
-    """Apply the configured server/guild response policy.
-
-    Direct messages are always eligible.  ``mentions`` is the conservative
-    default for guilds and works without broad access to unrelated messages.
-    """
-
-    normalized = mode.strip().casefold()
-    if normalized not in {"direct", "mentions", "all"}:
-        raise ValueError("DISCORD_GUILD_MODE must be direct, mentions, or all")
-    if is_direct:
-        return True
-    if normalized == "direct":
-        return False
-    if normalized == "mentions":
-        return mentioned or replied_to_bot
-    return True
-
-
-def strip_discord_bot_mention(text: str, bot_user_id: str) -> str:
-    """Remove Discord's structured ``<@id>``/``<@!id>`` bot mention."""
-
-    if not bot_user_id:
-        return text.strip()
-    pattern = rf"<@!?{re.escape(str(bot_user_id))}>"
-    return re.sub(pattern, "", text, flags=re.IGNORECASE).lstrip(" :,-\t")
-
-
 def discord_conversation_key(
     identity: PlatformIdentity, channel_id: str | int
 ) -> str:
@@ -101,7 +62,7 @@ def discord_conversation_key(
 
 
 class DiscordAdapter(_DiscordClient):  # type: ignore[misc]
-    """Discord Gateway transport for DMs and conservatively-triggered guild chat."""
+    """Discord Gateway transport for direct messages."""
 
     def __init__(self, runtime: AdapterRuntime, *, intents: Any | None = None):
         if not _DISCORD_AVAILABLE:
@@ -109,27 +70,15 @@ class DiscordAdapter(_DiscordClient):  # type: ignore[misc]
                 "Discord adapter requires discord.py; install discord.py>=2.7,<3"
             )
 
-        self.guild_mode = os.getenv("DISCORD_GUILD_MODE", "mentions").strip().casefold()
-        # Validate at startup even if the first event happens to be a DM.
-        discord_message_allows(
-            is_direct=True,
-            mentioned=False,
-            replied_to_bot=False,
-            mode=self.guild_mode,
-        )
         if intents is None:
             intents = _discord.Intents.default()
             intents.messages = True
-            # DMs and messages that mention the app are content-intent exceptions.
-            # Listening to every guild message is the only MVP mode that needs it.
-            intents.message_content = self.guild_mode == "all"
         super().__init__(intents=intents)
 
         self.runtime = runtime
         self.dispatcher = DebouncedDispatcher(runtime)
         self.allowed_users = whitelist_values("discord", "DISCORD_ALLOWED_USERS")
         self.allowed_channels = whitelist_values("discord", "DISCORD_ALLOWED_CHANNELS")
-        self.allowed_guilds = whitelist_values("discord", "DISCORD_ALLOWED_GUILDS")
         self.message_limit = _positive_int_env(
             "DISCORD_MESSAGE_LIMIT", "1900", maximum=2000
         )
@@ -137,15 +86,6 @@ class DiscordAdapter(_DiscordClient):  # type: ignore[misc]
 
     async def on_ready(self) -> None:
         logger.info("Discord Adapter 已登录：%s", self.user)
-
-    def _is_reply_to_bot(self, message: Any, bot_user_id: str) -> bool:
-        reference = getattr(message, "reference", None)
-        resolved = getattr(reference, "resolved", None)
-        author = getattr(resolved, "author", None)
-        return bool(
-            bot_user_id
-            and str(getattr(author, "id", "") or "") == bot_user_id
-        )
 
     async def on_message(self, message: Any) -> None:
         author = getattr(message, "author", None)
@@ -164,22 +104,7 @@ class DiscordAdapter(_DiscordClient):  # type: ignore[misc]
         if not channel_id:
             logger.warning("忽略缺少 channel ID 的 Discord 消息")
             return
-        guild = getattr(message, "guild", None)
-        guild_id = str(getattr(guild, "id", "") or "")
-        is_direct = guild is None
-
-        mentions = getattr(message, "mentions", None) or []
-        mentioned = any(
-            str(getattr(user, "id", "") or "") == bot_user_id
-            for user in mentions
-        )
-        replied_to_bot = self._is_reply_to_bot(message, bot_user_id)
-        if not discord_message_allows(
-            is_direct=is_direct,
-            mentioned=mentioned,
-            replied_to_bot=replied_to_bot,
-            mode=self.guild_mode,
-        ):
+        if getattr(message, "guild", None) is not None or getattr(channel, "recipients", None):
             return
 
         identity = discord_identity(author)
@@ -188,12 +113,8 @@ class DiscordAdapter(_DiscordClient):  # type: ignore[misc]
             return
         if self.allowed_channels and channel_id not in self.allowed_channels:
             return
-        if guild is not None and self.allowed_guilds and guild_id not in self.allowed_guilds:
-            return
 
         body = str(getattr(message, "content", "") or "").strip()
-        if mentioned:
-            body = strip_discord_bot_mention(body, bot_user_id)
         if not body:
             return
 
@@ -280,7 +201,6 @@ async def start_discord_adapter(runtime: AdapterRuntime | None = None) -> None:
         "discord",
         "DISCORD_ALLOWED_USERS",
         "DISCORD_ALLOWED_CHANNELS",
-        "DISCORD_ALLOWED_GUILDS",
     )
 
     owns_runtime = runtime is None

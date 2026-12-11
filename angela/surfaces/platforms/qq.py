@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections import OrderedDict
 from contextlib import AsyncExitStack
 from typing import Any
 
@@ -29,14 +28,7 @@ try:
 
     _QQ_AVAILABLE = True
 
-    class QQWebSocket(_SDKQQWebSocket):
-        def _handle_dispatch(self, event_type: str, data: dict[str, Any]) -> None:
-            if event_type != "GROUP_MESSAGE_CREATE":
-                return super()._handle_dispatch(event_type, data)
-            # SDK 1.2 omits the authorized full-group event from its dispatch table.
-            msg_id = data.get("id") if isinstance(data, dict) else None
-            if isinstance(msg_id, str) and msg_id and not self._is_duplicate(msg_id):
-                self._dispatch_to_main(self._cb.on_message_event(event_type, data))
+    QQWebSocket = _SDKQQWebSocket
 
     class QQApiClient(_SDKQQApiClient):
         @staticmethod
@@ -69,22 +61,6 @@ def qq_identity(user_id: str, chat_scope: str, display_name: str = "") -> Platfo
     return PlatformIdentity("qq", stable_id, display_name.strip() or opaque_id)
 
 
-def qq_message_allows(
-    *, chat_scope: str, event_type: str, group_mode: str, addressed: bool = False,
-) -> bool:
-    mode = group_mode.strip().casefold()
-    if mode not in {"mentions", "all", "disabled"}:
-        raise ValueError("QQ_GROUP_MODE must be mentions, all, or disabled")
-    scope = chat_scope.strip().casefold()
-    if scope in {"c2c", "dm"}:
-        return True
-    if mode == "all":
-        return True
-    if mode == "disabled":
-        return False
-    return "_AT_MESSAGE_CREATE" in event_type.upper() or (scope == "group" and addressed)
-
-
 class QQAdapter:
     """QQ official-bot event parser and REST sender."""
 
@@ -97,52 +73,9 @@ class QQAdapter:
         self.runtime = runtime
         self.parser = parser or EventParser()
         self.dispatcher = DebouncedDispatcher(runtime)
-        self.sent_group_refs: OrderedDict[tuple[str, str], None] = OrderedDict()
-        self.group_mode = os.getenv("QQ_GROUP_MODE", "mentions").casefold()
-        qq_message_allows(
-            chat_scope="c2c", event_type="C2C_MESSAGE_CREATE", group_mode=self.group_mode
-        )
         self.allowed_users = whitelist_values("qq", "QQ_ALLOWED_USERS")
         self.allowed_chats = whitelist_values("qq", "QQ_ALLOWED_CHATS")
-        self.allowed_scopes = _csv_env("QQ_ALLOWED_SCOPES") or {
-            "c2c",
-            "group",
-            "guild",
-        }
-
-    def _group_turn(self, event: Any) -> str | None:
-        scope = str(event.chat_scope).casefold()
-        user_id = str(event.user_id or "")
-        chat_id = str(event.chat_id or "")
-        if not user_id or not chat_id or scope not in self.allowed_scopes:
-            return None
-        if self.allowed_users and user_id not in self.allowed_users:
-            return None
-        if self.allowed_chats and chat_id not in self.allowed_chats:
-            return None
-        target = self._full_event_target(event)
-        accepted = qq_message_allows(chat_scope=scope, event_type=str(event.event_type),
-                                     group_mode=self.group_mode, addressed=target == "self")
-        return "normal" if accepted else None
-
-    def _full_event_target(self, event: Any) -> str | None:
-        if event.event_type != "GROUP_MESSAGE_CREATE":
-            return None
-        raw = event.raw
-        mentions = raw.get("mentions")
-        if isinstance(mentions, list) and any(
-            isinstance(mention, dict) and mention.get("is_you") is True for mention in mentions
-        ):
-            return "self"
-        scene = raw.get("message_scene")
-        ext = scene.get("ext") if isinstance(scene, dict) else None
-        if not isinstance(ext, list):
-            ext = []
-        refs = [entry.removeprefix("ref_msg_idx=") for entry in ext
-                if isinstance(entry, str) and entry.startswith("ref_msg_idx=")]
-        if any((event.chat_id, ref) in self.sent_group_refs for ref in refs):
-            return "self"
-        return "other" if mentions or refs or event.message_type == 103 else None
+        self.allowed_scopes = _csv_env("QQ_ALLOWED_SCOPES") or {"c2c", "dm"}
 
     async def _send_text(self, event: Any, text: str) -> None:
         reply_to = str(event.message_id or "").strip()
@@ -150,7 +83,7 @@ class QQAdapter:
             raise ValueError("QQ passive delivery requires the incoming message ID")
         limit = int(os.getenv("QQ_MESSAGE_LIMIT", "4000"))
         for chunk in split_message(text, limit):
-            receipt = await self.api.send_text(
+            await self.api.send_text(
                 str(event.chat_scope),
                 str(event.chat_id),
                 chunk,
@@ -158,15 +91,6 @@ class QQAdapter:
                 markdown=False,
                 max_length=limit,
             )
-            if event.chat_scope == "group" and isinstance(receipt, dict):
-                info = receipt.get("ext_info")
-                ref = info.get("ref_idx") if isinstance(info, dict) else None
-                if isinstance(ref, str) and ref:
-                    key = (event.chat_id, ref)
-                    self.sent_group_refs[key] = None
-                    self.sent_group_refs.move_to_end(key)
-                    if len(self.sent_group_refs) > 512:
-                        self.sent_group_refs.popitem(last=False)
 
     async def _set_typing(self, event: Any, active: bool) -> None:
         if active and str(event.chat_scope).casefold() == "c2c":
@@ -175,26 +99,14 @@ class QQAdapter:
     async def on_message_event(self, event_type: str, raw: dict[str, Any]) -> None:
         """Parse and enqueue only; returning quickly releases the WS callback."""
 
-        if event_type in {"GROUP_MESSAGE_CREATE", "GROUP_AT_MESSAGE_CREATE"} and isinstance(raw, dict):
-            author = raw.get("author")
-            if isinstance(author, dict) and author.get("bot") is True:
-                return
-        if event_type == "GROUP_MESSAGE_CREATE":
-            if not isinstance(raw, dict) or not isinstance(raw.get("id"), str) or not raw["id"]:
-                return
-            # The two official event schemas share group identity fields. Keep the
-            # original full-mode text (including any mentions of other members).
-            event = self.parser.parse("GROUP_AT_MESSAGE_CREATE", raw)
-            if event is not None:
-                event.event_type = event_type
-                event.content = raw.get("content") if isinstance(raw.get("content"), str) else ""
-        else:
-            event = self.parser.parse(event_type, raw)
-        if (event is None or not str(event.message_id or "").strip()
-                or not str(event.content or "").strip()):
+        event = self.parser.parse(event_type, raw)
+        if not event or event.chat_scope not in {"c2c", "dm"} or event.chat_scope not in self.allowed_scopes:
             return
-        decision = self._group_turn(event)
-        if decision is None:
+        if not event.message_id or not event.user_id or not event.chat_id or not str(event.content or "").strip():
+            return
+        if self.allowed_users and str(event.user_id) not in self.allowed_users:
+            return
+        if self.allowed_chats and str(event.chat_id) not in self.allowed_chats:
             return
         identity = qq_identity(
             str(event.user_id),

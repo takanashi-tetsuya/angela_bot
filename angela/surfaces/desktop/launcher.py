@@ -105,7 +105,7 @@ def named_engine(executable: str, directory: Path) -> Path:
     return target
 
 
-async def run_godot(config: Config, port: int, token: str) -> int:
+async def run_godot(config: Config, port: int, token: str, *, frames: int | None = None) -> int:
     executable = shutil.which(config.desktop.godot)
     if executable is None:
         raise FileNotFoundError(f"Godot executable {config.desktop.godot!r} not found")
@@ -119,7 +119,7 @@ async def run_godot(config: Config, port: int, token: str) -> int:
         source = project_source(config)
         prepare_project(source, project)
         overlay = False
-        if config.desktop.overlay and wayland_session(env):
+        if frames is None and config.desktop.overlay and wayland_session(env):
             try:
                 await asyncio.to_thread(build_input_region, executable, project, source / "native",
                                         microphone=microphone)
@@ -127,13 +127,15 @@ async def run_godot(config: Config, port: int, token: str) -> int:
             except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
                 log.warning("overlay unavailable (%s); opening a window instead", exc)
                 shutil.rmtree(project / "addons" / "angela_input", ignore_errors=True)
-        elif config.desktop.overlay:
+        elif frames is None and config.desktop.overlay:
             log.info("the overlay needs a Wayland session; opening a window instead")
         write_overrides(project, windowed=not overlay, microphone=microphone)
         base = ["--path", str(project)]
         imported = await _run(executable, [*base, "--headless", "--import", "--quiet"], env)
         if imported:
             return imported
+        if frames is not None:
+            return await _run(executable, [*base, "--headless", "--quit-after", str(frames)], env)
         arguments = [*base, "--single-window"]
         if not overlay:
             return await _run(executable, arguments, env)

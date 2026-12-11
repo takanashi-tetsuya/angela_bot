@@ -44,6 +44,8 @@ class Completion:
     route: str = ""
     # What the server reports it read, when it reports usage.
     prompt_tokens: int | None = None
+    # A subset of prompt_tokens. Cached tokens still occupy the context window.
+    cached_tokens: int | None = None
 
     def as_message(self) -> dict[str, Any]:
         message: dict[str, Any] = {"role": "assistant", "content": self.content or None}
@@ -159,6 +161,9 @@ class LLM:
                 async with self.slot.request():
                     completion = await self._call(route, messages, tools, json_schema, cap, temperature)
                 self._calibrate(route.model, messages, tools, completion.prompt_tokens)
+                if completion.cached_tokens is not None:
+                    log.debug("%s %s: cached %d/%d prompt tokens", task, route.model,
+                              completion.cached_tokens, completion.prompt_tokens)
                 return completion
             except (httpx.HTTPError, LLMError, ValueError) as exc:
                 log.warning("route %s failed for %s: %s", route.model, task, exc)
@@ -210,10 +215,17 @@ class LLM:
         content = message.get("content") or ""
         if isinstance(content, list):
             content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
-        usage = data.get("usage") or {}
-        prompt_tokens = usage.get("prompt_tokens") if isinstance(usage, dict) else None
+        usage = data.get("usage")
+        if not isinstance(usage, dict):
+            usage = {}
+        prompt_tokens = usage.get("prompt_tokens")
+        details = usage.get("prompt_tokens_details")
+        cached = details.get("cached_tokens") if isinstance(details, dict) else None
+        if not isinstance(prompt_tokens, int) or not isinstance(cached, int) or not 0 <= cached <= prompt_tokens:
+            cached = None
         return Completion(content=str(content), tool_calls=_parse_tool_calls(message.get("tool_calls")),
-                          route=route.model, prompt_tokens=prompt_tokens if isinstance(prompt_tokens, int) else None)
+                          route=route.model, prompt_tokens=prompt_tokens if isinstance(prompt_tokens, int) else None,
+                          cached_tokens=cached)
 
     async def close(self) -> None:
         await self._client.aclose()

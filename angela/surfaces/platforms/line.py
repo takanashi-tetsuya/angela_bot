@@ -43,10 +43,6 @@ except ModuleNotFoundError:  # Signature and policy helpers remain importable.
     _LINE_AVAILABLE = False
 
 
-def _csv_env(name: str) -> set[str]:
-    return {item.strip() for item in os.getenv(name, "").split(",") if item.strip()}
-
-
 def verify_line_signature(body: bytes, signature: str, channel_secret: str) -> bool:
     """Verify LINE's base64(HMAC-SHA256(raw request body)) signature."""
 
@@ -63,53 +59,6 @@ def line_identity(user_id: str, display_name: str = "") -> PlatformIdentity:
 
     stable_id = user_id.strip()
     return PlatformIdentity("line", stable_id, display_name.strip() or stable_id)
-
-
-def line_message_allows(
-    *, source_type: str, mentioned_bot: bool, group_mode: str
-) -> bool:
-    mode = group_mode.strip().casefold()
-    if mode not in {"mentions", "all", "disabled"}:
-        raise ValueError("LINE_GROUP_MODE must be mentions, all, or disabled")
-    if source_type.strip().casefold() == "user":
-        return True
-    if mode == "all":
-        return True
-    if mode == "disabled":
-        return False
-    return bool(mentioned_bot)
-
-
-def _line_target(source: Any) -> str:
-    source_type = str(getattr(source, "type", "") or "").casefold()
-    if source_type == "group":
-        return str(getattr(source, "group_id", "") or "")
-    if source_type == "room":
-        return str(getattr(source, "room_id", "") or "")
-    return str(getattr(source, "user_id", "") or "")
-
-
-def _line_bot_mentioned(message: Any) -> bool:
-    mention = getattr(message, "mention", None)
-    mentionees = getattr(mention, "mentionees", []) or []
-    return any(bool(getattr(row, "is_self", False)) for row in mentionees)
-
-
-def _strip_line_bot_mentions(text: str, message: Any) -> str:
-    mention = getattr(message, "mention", None)
-    rows = [
-        row
-        for row in (getattr(mention, "mentionees", []) or [])
-        if bool(getattr(row, "is_self", False))
-    ]
-    # LINE indexes are offsets into the message string. Remove backwards so
-    # multiple mentions do not shift later ranges.
-    for row in sorted(rows, key=lambda item: int(getattr(item, "index", 0)), reverse=True):
-        start = int(getattr(row, "index", 0) or 0)
-        end = start + int(getattr(row, "length", 0) or 0)
-        if 0 <= start <= end <= len(text):
-            text = text[:start] + text[end:]
-    return text.lstrip(" :,-\t")
 
 
 @dataclass(slots=True)
@@ -138,31 +87,19 @@ class LineAdapter:
         self.runtime = runtime
         self.parser = parser or WebhookParser(channel_secret)
         self.dispatcher = DebouncedDispatcher(runtime)
-        self.group_mode = os.getenv("LINE_GROUP_MODE", "mentions").casefold()
-        line_message_allows(
-            source_type="user", mentioned_bot=False, group_mode=self.group_mode
-        )
         self.allowed_users = whitelist_values("line", "LINE_ALLOWED_USERS")
         self.allowed_chats = whitelist_values("line", "LINE_ALLOWED_CHATS")
         self._tasks: set[asyncio.Task[None]] = set()
 
     def _accept(self, event: Any) -> bool:
         source = getattr(event, "source", None)
-        message = getattr(event, "message", None)
         source_type = str(getattr(source, "type", "") or "")
         user_id = str(getattr(source, "user_id", "") or "")
-        target = _line_target(source)
-        if not user_id or not target:
+        if source_type != "user" or not self.runtime.assistant.is_owner("line", user_id):
             return False
         if self.allowed_users and user_id not in self.allowed_users:
             return False
-        if self.allowed_chats and target not in self.allowed_chats:
-            return False
-        if not line_message_allows(
-            source_type=source_type,
-            mentioned_bot=_line_bot_mentioned(message),
-            group_mode=self.group_mode,
-        ):
+        if self.allowed_chats and user_id not in self.allowed_chats:
             return False
         return True
 
@@ -189,7 +126,7 @@ class LineAdapter:
 
     def _reply_context(self, event: Any) -> _LineReplyContext:
         return _LineReplyContext(
-            target=_line_target(event.source),
+            target=str(event.source.user_id),
             reply_token=str(getattr(event, "reply_token", "") or ""),
         )
 
@@ -201,23 +138,20 @@ class LineAdapter:
         images: list[tuple[bytes, str]] | None = None,
     ) -> None:
         user_id = str(event.source.user_id)
-        target = _line_target(event.source)
         identity = line_identity(user_id)
         context = self._reply_context(event)
         self.dispatcher.submit(
-            conversation_key=f"{target}:{identity.key}",
+            conversation_key=f"{user_id}:{identity.key}",
             identity=identity,
             text=text,
             images=images,
             send_text=lambda value: self._send_text(context, value),
             event_id=str(getattr(event, "webhook_event_id", "") or "") or None,
-            event_scope=target,
+            event_scope=user_id,
         )
 
     def _dispatch_text(self, event: Any) -> None:
         text = str(getattr(event.message, "text", "") or "").strip()
-        if str(getattr(event.source, "type", "")) != "user":
-            text = _strip_line_bot_mentions(text, event.message)
         if text:
             self._submit(event, text=text)
 

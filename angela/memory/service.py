@@ -26,6 +26,7 @@ class MemoryItem:
     text: str
     score: float | None = None
     updated_at: str = ""
+    source_ids: tuple[int, ...] = ()
 
 
 class MemoryService(Protocol):
@@ -51,6 +52,8 @@ def _items(result: Any) -> list[MemoryItem]:
                 id=str(row.get("id", "")),
                 text=str(row.get("memory", "")),
                 score=row.get("score"),
+                source_ids=tuple(int(i) for i in str((row.get("metadata") or {}).get("source_message_ids", "")).split(",")
+                                 if i.isdecimal() and len(i) < 19),
                 updated_at=str(row.get("updated_at") or row.get("created_at") or ""),
             )
         )

@@ -135,9 +135,9 @@ class XMPPAdapter(_ClientXMPP):  # type: ignore[misc]
             logger.warning("忽略缺少发送者 JID 的 XMPP 消息")
             return
         identity = xmpp_identity(sender)
-        if identity.platform_user_id == str(self.boundjid.bare).casefold():
+        if identity.user_id == str(self.boundjid.bare).casefold():
             return
-        if self.allowed_jids and identity.platform_user_id not in self.allowed_jids:
+        if self.allowed_jids and identity.user_id not in self.allowed_jids:
             logger.warning("忽略不在 XMPP_ALLOWED_JIDS 中的消息：%s", identity.key)
             return
 

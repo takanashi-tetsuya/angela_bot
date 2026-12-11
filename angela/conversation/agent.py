@@ -1,11 +1,12 @@
 """The one agent loop: the model calls tools until it calls the turn's final tool.
 
 Every model route, surface and background job uses this loop. Owner turns end
-with ``respond``; reflection ends with ``reflect``. Each step goes to the turn's
+with ``respond`` or ``end_turn``. Reflection ends with ``reflect``. Each step goes to the turn's
 journal when one is given, so the loop can pick a turn up again where it stopped.
 """
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -14,7 +15,8 @@ from typing import Any
 from angela.config import Task
 from angela.domain import Action, Emotion, Reply, ToolResult
 from angela.llm import LLM, ToolCall
-from angela.tools import ToolContext, ToolRegistry
+from angela.tools import Tool, ToolContext, ToolRegistry
+from angela.tools.base import params
 
 from .events import INTERRUPTED, NOT_RUN_BUDGET, RESULT_ID, Journal, pair_tool_calls
 
@@ -26,6 +28,13 @@ class FinalTool:
     name: str
     schema: dict[str, Any]
     nudge: str
+
+    def optional(self, **fields: dict) -> FinalTool:
+        """Extend one turn's schema, keeping the shared definition and required fields intact."""
+        function = self.schema["function"]
+        parameters = function["parameters"]
+        extended = {**parameters, "properties": {**parameters["properties"], **fields}}
+        return FinalTool(self.name, {**self.schema, "function": {**function, "parameters": extended}}, self.nudge)
 
 
 RESPOND = FinalTool("respond", {
@@ -45,6 +54,30 @@ RESPOND = FinalTool("respond", {
         },
     },
 }, "Tool budget used up. Call `respond` now with your best answer from what you have.")
+
+
+async def _send(args: dict, context: ToolContext) -> ToolResult:
+    if not context.send:
+        return ToolResult("unavailable")
+    if not isinstance(args["text"], str):
+        return ToolResult("error: expected message text")
+    return ToolResult(await context.send(args["text"].strip()))
+
+
+SEND_MESSAGE = Tool("send_message", "Send a distinct progress message now, then continue working.",
+                    params({"text": {"type": "string"}}), _send, background=False, side_effects=True)
+END_TURN = "end_turn"
+END_WAKE = FinalTool("end_wake", {
+    "type": "function",
+    "function": {
+        "name": "end_wake",
+        "description": "Save progress. Leave message empty to stay quiet, next_minutes zero to stop or follow the schedule.",
+        "parameters": params({"checkpoint": {"type": "string", "maxLength": 1000},
+                              "message": {"type": "string"},
+                              "next_minutes": {"type": "integer", "minimum": 0, "maximum": 10080}}),
+    },
+}, "Save your progress now with end_wake.")
+
 
 REFLECT = FinalTool("reflect", {
     "type": "function",
@@ -78,12 +111,26 @@ class AgentResult:
     pending_approvals: list[str] = field(default_factory=list)
 
     @property
+    def silent(self) -> bool:
+        return self.final.get("_silent") is True
+
+    @property
     def reply(self) -> Reply:
-        return reply_from(self.final) if self.final else Reply(text=self.text.strip())
+        return reply_from(self.final or {"text": self.text})
 
 
 def reply_from(arguments: dict[str, Any]) -> Reply:
     text = str(arguments.get("text") or "").strip()
+    # Some small models spell out a reply in plain text. Decode only the display string,
+    # never execute a tool or accept private state fields from prose.
+    if arguments.keys() == {"text"} and text.startswith('respond "'):
+        try:
+            line = text.removeprefix("respond ").splitlines()[0]
+            spoken, end = json.JSONDecoder().raw_decode(line)
+            emotion = Emotion(line[end:].strip() or "neutral")
+            return Reply(spoken.strip(), emotion)
+        except ValueError:
+            pass
     try:
         emotion = Emotion(arguments.get("emotion", "neutral"))
     except ValueError:
@@ -101,6 +148,14 @@ class AgentLoop:
         self.tools = tools
         self.max_steps = max_steps
 
+    def schemas(self, context: ToolContext, final: FinalTool = RESPOND) -> list[dict[str, Any]]:
+        tools = self.tools.schemas(background=context.background, blocked=context.blocked)
+        if context.send:
+            tools.append({"type": "function", "function": {
+                "name": END_TURN, "description": "End silently when no further reply is needed. Call alone.",
+                "parameters": params({})}})
+        return [*tools, final.schema]
+
     async def run(self, messages: list[dict[str, Any]], context: ToolContext, *, task: Task = "chat",
                   final: FinalTool = RESPOND, journal: Journal | None = None, fit: Fit | None = None) -> AgentResult:
         result = AgentResult()
@@ -108,7 +163,8 @@ class AgentLoop:
         if replay and replay.final is not None:
             result.final = replay.final
             return result
-        schemas = self.tools.schemas(background=context.background) + [final.schema]
+        schemas = self.schemas(context, final)
+        endings = {final.name, END_TURN} if context.send else {final.name}
         messages = list(messages)
         step = 0
         if replay:
@@ -126,7 +182,7 @@ class AgentLoop:
         while True:
             final_step = step >= self.max_steps
             # On the last step only the final tool is offered, so the turn cannot end on an unanswered call.
-            offered = [final.schema] if final_step else schemas
+            offered = schemas[-len(endings):] if final_step else schemas
             request = messages if not final_step else [*messages, {"role": "user", "content": final.nudge}]
             request = pair_tool_calls(request)
             if fit is not None:
@@ -134,23 +190,21 @@ class AgentLoop:
             completion = await self.llm.complete(task, request, tools=offered)
             step += 1
             calls = completion.tool_calls
-            finals = [call for call in calls if call.name == final.name]
-            if finals and len(finals) == len(calls):
-                if journal:
-                    journal.model(completion.as_message())
-                    journal.final(finals[0].arguments)
-                result.final = finals[0].arguments
-                return result
-            if not calls or final_step:
+            finals = [call for call in calls if call.name in endings]
+            answer = {}
+            if finals:
+                answer = ({"_silent": True} if finals[0].name == END_TURN else
+                          {k: v for k, v in finals[0].arguments.items() if not k.startswith("_")})
+            if not calls or final_step or len(finals) == len(calls):
                 message = completion.as_message()
                 if journal:
                     journal.model(message)
                     # Calls the model made anyway on the last step are answered, never left open.
                     for call in calls:
-                        if call.name != final.name:
+                        if call.name not in endings:
                             journal.tool_finished(call.id, call.name, NOT_RUN_BUDGET)
                 if finals:
-                    result.final = finals[0].arguments
+                    result.final = answer
                 else:
                     result.text = completion.content
                 if journal:
@@ -165,8 +219,8 @@ class AgentLoop:
 
     async def _call(self, call: ToolCall, context: ToolContext, final: FinalTool, result: AgentResult,
                     messages: list[dict[str, Any]], journal: Journal | None) -> None:
-        if call.name == final.name:
-            outcome = ToolResult(NOT_SENT.format(name=final.name))
+        if call.name == final.name or (context.send and call.name == END_TURN):
+            outcome = ToolResult(NOT_SENT.format(name=call.name))
         else:
             if journal and self.tools.has_side_effects(call.name):
                 journal.tool_started(call.id, call.name)

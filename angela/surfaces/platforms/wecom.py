@@ -28,30 +28,11 @@ except ModuleNotFoundError:  # Parsers and policy helpers remain independently t
     _WECOM_AVAILABLE = False
 
 
-def _csv_env(name: str) -> set[str]:
-    return {item.strip() for item in os.getenv(name, "").split(",") if item.strip()}
-
-
 def wecom_identity(user_id: str, display_name: str = "") -> PlatformIdentity:
     """Enterprise member userid is the official stable identity in one tenant."""
 
     stable_id = user_id.strip()
     return PlatformIdentity("wecom", stable_id, display_name.strip() or stable_id)
-
-
-def wecom_message_allows(
-    *, chat_type: str, mentioned_bot: bool, group_mode: str
-) -> bool:
-    mode = group_mode.strip().casefold()
-    if mode not in {"mentions", "all", "disabled"}:
-        raise ValueError("WECOM_GROUP_MODE must be mentions, all, or disabled")
-    if chat_type.strip().casefold() in {"single", "private", "direct", "dm"}:
-        return True
-    if mode == "all":
-        return True
-    if mode == "disabled":
-        return False
-    return bool(mentioned_bot)
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,7 +43,6 @@ class WeComInbound:
     chat_id: str
     chat_type: str
     text: str
-    mentioned_bot: bool
     image_refs: tuple[tuple[str, str], ...]
 
 
@@ -76,7 +56,7 @@ def parse_wecom_frame(frame: dict[str, Any]) -> WeComInbound | None:
     user_id = str(sender.get("userid") or sender.get("user_id") or "").strip()
     if not user_id:
         return None
-    chat_type = str(body.get("chattype") or "single").strip().casefold()
+    chat_type = str(body.get("chattype") or "").strip().casefold()
     chat_id = str(body.get("chatid") or user_id).strip()
     message_type = str(body.get("msgtype") or "").casefold()
     text_parts: list[str] = []
@@ -102,12 +82,6 @@ def parse_wecom_frame(frame: dict[str, Any]) -> WeComInbound | None:
     else:
         consume(body)
 
-    explicit_mention = body.get("mentioned_bot")
-    if explicit_mention is None:
-        explicit_mention = body.get("is_at")
-    # In group chat the intelligent-robot platform only routes messages aimed at
-    # the bot; older payload revisions do not include an explicit mention flag.
-    mentioned_bot = True if explicit_mention is None else bool(explicit_mention)
     return WeComInbound(
         message_id=str(body.get("msgid") or ""),
         user_id=user_id,
@@ -115,7 +89,6 @@ def parse_wecom_frame(frame: dict[str, Any]) -> WeComInbound | None:
         chat_id=chat_id,
         chat_type=chat_type,
         text="\n".join(text_parts),
-        mentioned_bot=mentioned_bot,
         image_refs=tuple(image_refs),
     )
 
@@ -127,10 +100,6 @@ class WeComAdapter:
         self.client = client
         self.runtime = runtime
         self.dispatcher = DebouncedDispatcher(runtime)
-        self.group_mode = os.getenv("WECOM_GROUP_MODE", "mentions").casefold()
-        wecom_message_allows(
-            chat_type="single", mentioned_bot=False, group_mode=self.group_mode
-        )
         self.allowed_users = whitelist_values("wecom", "WECOM_ALLOWED_USERS")
         self.allowed_chats = whitelist_values("wecom", "WECOM_ALLOWED_CHATS")
         self._tasks: set[asyncio.Task[None]] = set()
@@ -142,13 +111,8 @@ class WeComAdapter:
             return False
         if self.allowed_chats and message.chat_id not in self.allowed_chats:
             return False
-        if not wecom_message_allows(
-            chat_type=message.chat_type,
-            mentioned_bot=message.mentioned_bot,
-            group_mode=self.group_mode,
-        ):
-            return False
-        return True
+        return (message.chat_type in {"single", "private", "direct", "dm"}
+                and self.runtime.assistant.is_owner("wecom", message.user_id))
 
     def _schedule_frame(self, frame: dict[str, Any]) -> None:
         """Return immediately to the SDK while media work continues asynchronously."""

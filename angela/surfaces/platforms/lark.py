@@ -26,32 +26,11 @@ except ModuleNotFoundError:  # Pure policy helpers stay importable without the S
     _LARK_AVAILABLE = False
 
 
-def _csv_env(name: str) -> set[str]:
-    return {item.strip() for item in os.getenv(name, "").split(",") if item.strip()}
-
-
 def lark_identity(open_id: str, display_name: str = "") -> PlatformIdentity:
     """Use the app-scoped open_id, never a mutable Feishu display name."""
 
     stable_id = open_id.strip()
     return PlatformIdentity("lark", stable_id, display_name.strip() or stable_id)
-
-
-def lark_message_allows(
-    *, chat_type: str, mentioned_bot: bool, group_mode: str
-) -> bool:
-    """Apply a conservative, structured-mention group policy."""
-
-    mode = group_mode.strip().casefold()
-    if mode not in {"mentions", "all", "disabled"}:
-        raise ValueError("LARK_GROUP_MODE must be mentions, all, or disabled")
-    if chat_type.strip().casefold() == "p2p":
-        return True
-    if mode == "all":
-        return True
-    if mode == "disabled":
-        return False
-    return bool(mentioned_bot)
 
 
 class LarkAdapter:
@@ -61,10 +40,6 @@ class LarkAdapter:
         self.channel = channel
         self.runtime = runtime
         self.dispatcher = DebouncedDispatcher(runtime)
-        self.group_mode = os.getenv("LARK_GROUP_MODE", "mentions").casefold()
-        lark_message_allows(
-            chat_type="p2p", mentioned_bot=False, group_mode=self.group_mode
-        )
         self.allowed_users = whitelist_values("lark", "LARK_ALLOWED_USERS")
         self.allowed_chats = whitelist_values("lark", "LARK_ALLOWED_CHATS")
         self._unsubscribe = channel.on("message", self._on_message)
@@ -81,13 +56,7 @@ class LarkAdapter:
             return False
         if self.allowed_chats and chat_id not in self.allowed_chats:
             return False
-        if not lark_message_allows(
-            chat_type=chat_type,
-            mentioned_bot=bool(getattr(message, "mentioned_bot", False)),
-            group_mode=self.group_mode,
-        ):
-            return False
-        return True
+        return chat_type.casefold() == "p2p"
 
     async def _send_text(self, chat_id: str, reply_to: str, text: str) -> None:
         limit = int(os.getenv("LARK_MESSAGE_LIMIT", "4000"))
@@ -145,18 +114,11 @@ async def start_lark_adapter(runtime: AdapterRuntime | None = None) -> None:
         raise RuntimeError("LARK_APP_ID and LARK_APP_SECRET are required")
     require_access_policy("lark", "LARK_ALLOWED_USERS", "LARK_ALLOWED_CHATS")
 
-    group_mode = os.getenv("LARK_GROUP_MODE", "mentions").casefold()
-    lark_message_allows(chat_type="p2p", mentioned_bot=False, group_mode=group_mode)
     users = sorted(whitelist_values("lark", "LARK_ALLOWED_USERS"))
-    chats = sorted(whitelist_values("lark", "LARK_ALLOWED_CHATS"))
     policy = PolicyConfig(
         dm_policy="allowlist" if users else "open",
-        group_policy=(
-            "disabled" if group_mode == "disabled" else "allowlist" if chats else "open"
-        ),
-        require_mention=group_mode == "mentions",
+        group_policy="disabled",
         allow_from=users or None,
-        group_allowlist=chats or None,
     )
     kwargs: dict[str, Any] = {
         "app_id": app_id,

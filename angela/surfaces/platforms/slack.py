@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import re
 from typing import Any
 
 from ._support import (
@@ -28,14 +27,6 @@ except ModuleNotFoundError:  # Keep identity/event policy testable without extra
     _AsyncApp = None  # type: ignore[assignment]
     _AsyncSocketModeHandler = None  # type: ignore[assignment]
     _SLACK_AVAILABLE = False
-
-
-def _csv_env(name: str) -> set[str]:
-    return {
-        value.strip()
-        for value in os.getenv(name, "").split(",")
-        if value.strip()
-    }
 
 
 def _positive_int_env(name: str, default: str, *, maximum: int | None = None) -> int:
@@ -66,25 +57,6 @@ def slack_identity(
         f"{normalized_team}:{normalized_user}",
         display_name or normalized_user,
     )
-
-
-def slack_event_allows(*, event_type: str, channel_type: str) -> bool:
-    """Only direct messages and explicit app mentions enter the chatbot."""
-
-    return event_type == "app_mention" or (
-        event_type == "message" and channel_type == "im"
-    )
-
-
-def strip_slack_bot_mention(text: str, bot_user_id: str) -> str:
-    if not bot_user_id:
-        return text.strip()
-    return re.sub(
-        rf"<@{re.escape(str(bot_user_id))}>",
-        "",
-        text,
-        flags=re.IGNORECASE,
-    ).lstrip(" :,-\t")
 
 
 def slack_conversation_key(
@@ -122,7 +94,7 @@ def _team_id_from_body(body: dict[str, Any]) -> str:
 
 
 class SlackAdapter:
-    """Slack Bolt Socket Mode transport for DMs and ``app_mention`` events."""
+    """Slack Bolt Socket Mode transport for direct messages."""
 
     def __init__(self, app: Any, runtime: AdapterRuntime, *, bot_user_id: str):
         normalized_bot_id = str(bot_user_id or "").strip()
@@ -138,25 +110,9 @@ class SlackAdapter:
         self.message_limit = _positive_int_env(
             "SLACK_MESSAGE_LIMIT", "3900", maximum=40000
         )
-        self.reply_in_thread = (
-            os.getenv("SLACK_REPLY_IN_THREAD", "true").strip().casefold() == "true"
-        )
         self._adapter_closed = False
 
-        # These are the official Bolt decorator APIs, invoked directly so the
-        # transport can remain an injectable/testable object.
-        app.event("app_mention")(self._on_app_mention)
         app.event("message")(self._on_message)
-
-    async def _on_app_mention(
-        self, event: dict[str, Any], body: dict[str, Any], client: Any
-    ) -> None:
-        await self.handle_event(
-            event=event,
-            body=body,
-            client=client,
-            event_type="app_mention",
-        )
 
     async def _on_message(
         self, event: dict[str, Any], body: dict[str, Any], client: Any
@@ -177,9 +133,7 @@ class SlackAdapter:
         event_type: str,
     ) -> None:
         channel_type = str(event.get("channel_type") or "")
-        if not slack_event_allows(
-            event_type=event_type, channel_type=channel_type
-        ):
+        if event_type != "message" or channel_type != "im":
             return
         if event.get("subtype") is not None or event.get("bot_id") or event.get("hidden"):
             return
@@ -201,7 +155,7 @@ class SlackAdapter:
         identity = slack_identity(team_id, user_id)
         if self.allowed_users and not {
             user_id,
-            identity.platform_user_id,
+            identity.user_id,
         }.intersection(self.allowed_users):
             logger.warning("忽略不在 SLACK_ALLOWED_USERS 中的事件：%s", identity.key)
             return
@@ -210,14 +164,10 @@ class SlackAdapter:
         if self.allowed_teams and team_id not in self.allowed_teams:
             return
         text = str(event.get("text") or "").strip()
-        if event_type == "app_mention":
-            text = strip_slack_bot_mention(text, self.bot_user_id)
         if not text:
             return
 
         thread_ts = str(event.get("thread_ts") or "").strip()
-        if event_type == "app_mention" and self.reply_in_thread and not thread_ts:
-            thread_ts = str(event.get("ts") or "").strip()
 
         async def send_text(reply: str) -> None:
             for chunk in split_message(reply, self.message_limit):

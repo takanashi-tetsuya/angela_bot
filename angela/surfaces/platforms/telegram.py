@@ -40,7 +40,7 @@ class TelegramAdapter:
         chat = update.effective_chat
         if message is None or user is None or chat is None or user.is_bot:
             return
-        if chat.type != ChatType.PRIVATE:
+        if chat.type != ChatType.PRIVATE or not self.runtime.assistant.is_owner("telegram", str(user.id)):
             return
         text = message.text or message.caption or ""
         images: list[tuple[bytes, str]] = []

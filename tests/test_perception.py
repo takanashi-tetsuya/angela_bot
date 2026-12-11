@@ -12,7 +12,7 @@ from angela.perception import ScreenReader, screen
 from angela.tools import ToolContext
 
 from .conftest import FakeLLM, RecordingChannel, make_config, respond
-from .helpers import build_app, png
+from .helpers import build_app, live_context, png
 
 PNG = png(4, 3)
 
@@ -103,8 +103,8 @@ async def test_glance_keeps_a_note_that_reaches_the_next_turn(tmp_path, memory):
     channel = RecordingChannel()
     await app.assistant.handle(Inbound(Identity("telegram", "42", "42"), "やあ"), channel)
     assert channel.sent == ["ニュース読んでたね"]
-    system = llm.requests[-1]["messages"][0]["content"]
-    assert "WHAT YOU LAST SAW ON THE OWNER'S SCREEN" in system and "reading the news" in system
+    live = live_context(llm.requests[-1])
+    assert "WHAT YOU LAST SAW ON THE OWNER'S SCREEN" in live and "reading the news" in live
 
 
 async def test_screen_command_turns_glances_off_and_forgets(tmp_path, memory):

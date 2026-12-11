@@ -31,10 +31,6 @@ except ModuleNotFoundError:  # Policy helpers remain importable without the SDK.
     _DINGTALK_AVAILABLE = False
 
 
-def _csv_env(name: str) -> set[str]:
-    return {item.strip() for item in os.getenv(name, "").split(",") if item.strip()}
-
-
 def dingtalk_identity(
     sender_corp_id: str,
     sender_staff_id: str,
@@ -49,21 +45,6 @@ def dingtalk_identity(
     return PlatformIdentity("dingtalk", stable_id, display_name.strip() or stable_id)
 
 
-def dingtalk_message_allows(
-    *, conversation_type: str, is_in_at_list: bool, group_mode: str
-) -> bool:
-    mode = group_mode.strip().casefold()
-    if mode not in {"mentions", "all", "disabled"}:
-        raise ValueError("DINGTALK_GROUP_MODE must be mentions, all, or disabled")
-    if str(conversation_type) == "1":
-        return True
-    if mode == "all":
-        return True
-    if mode == "disabled":
-        return False
-    return bool(is_in_at_list)
-
-
 @dataclass(frozen=True, slots=True)
 class DingTalkInbound:
     message_id: str
@@ -72,7 +53,6 @@ class DingTalkInbound:
     conversation_id: str
     conversation_type: str
     text: str
-    is_in_at_list: bool
     session_webhook: str
     session_webhook_expired_time: int
     sender_staff_id: str
@@ -91,16 +71,15 @@ def parse_dingtalk_message(message: Any) -> DingTalkInbound | None:
     )
     conversation_id = str(getattr(message, "conversation_id", "") or "")
     webhook = str(getattr(message, "session_webhook", "") or "")
-    if not identity.platform_user_id or not conversation_id or not webhook:
+    if not identity.user_id or not conversation_id or not webhook:
         return None
     return DingTalkInbound(
         message_id=str(getattr(message, "message_id", "") or ""),
-        user_key=identity.platform_user_id,
+        user_key=identity.user_id,
         display_name=identity.display_name,
         conversation_id=conversation_id,
         conversation_type=str(getattr(message, "conversation_type", "") or ""),
         text=str(text_content or "").strip(),
-        is_in_at_list=bool(getattr(message, "is_in_at_list", False)),
         session_webhook=webhook,
         session_webhook_expired_time=int(
             getattr(message, "session_webhook_expired_time", 0) or 0
@@ -121,10 +100,6 @@ class DingTalkAdapter(_ChatbotHandler):
         super().__init__()
         self.runtime = runtime
         self.dispatcher = DebouncedDispatcher(runtime)
-        self.group_mode = os.getenv("DINGTALK_GROUP_MODE", "mentions").casefold()
-        dingtalk_message_allows(
-            conversation_type="1", is_in_at_list=False, group_mode=self.group_mode
-        )
         self.allowed_users = whitelist_values("dingtalk", "DINGTALK_ALLOWED_USERS")
         self.allowed_conversations = whitelist_values(
             "dingtalk", "DINGTALK_ALLOWED_CONVERSATIONS"
@@ -140,13 +115,7 @@ class DingTalkAdapter(_ChatbotHandler):
             and message.conversation_id not in self.allowed_conversations
         ):
             return False
-        if not dingtalk_message_allows(
-            conversation_type=message.conversation_type,
-            is_in_at_list=message.is_in_at_list,
-            group_mode=self.group_mode,
-        ):
-            return False
-        return True
+        return message.conversation_type == "1"
 
     async def _session_for_send(self) -> Any:
         if self._session is None:

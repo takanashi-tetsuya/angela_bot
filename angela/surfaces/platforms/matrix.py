@@ -46,29 +46,6 @@ def matrix_identity(user_id: str, display_name: str = "") -> PlatformIdentity:
     return PlatformIdentity("matrix", user_id.strip(), display_name or user_id.strip())
 
 
-def matrix_room_allows(
-    *, room_is_group: bool, body: str, bot_user_id: str, mode: str
-) -> bool:
-    """Apply the configured group-room response policy."""
-
-    normalized = mode.strip().casefold()
-    if normalized not in {"direct", "mentions", "all"}:
-        raise ValueError("MATRIX_ROOM_MODE must be direct, mentions, or all")
-    if not room_is_group or normalized == "all":
-        return True
-    if normalized == "direct":
-        return False
-    return bot_user_id.casefold() in body.casefold()
-
-
-def _csv_env(name: str) -> set[str]:
-    return {
-        value.strip()
-        for value in os.getenv(name, "").split(",")
-        if value.strip()
-    }
-
-
 def _matrix_room_is_group(room: Any) -> bool:
     """Treat only an established two-member room as a direct conversation.
 
@@ -95,14 +72,6 @@ class MatrixAdapter:
         self.runtime = runtime
         self.dispatcher = DebouncedDispatcher(runtime)
         self.started_at_ms = int(time.time() * 1000)
-        self.room_mode = os.getenv("MATRIX_ROOM_MODE", "direct").strip().casefold()
-        # Validate at startup instead of silently ignoring all rooms later.
-        matrix_room_allows(
-            room_is_group=False,
-            body="",
-            bot_user_id=str(client.user_id or ""),
-            mode=self.room_mode,
-        )
         self.allowed_rooms = whitelist_values("matrix", "MATRIX_ALLOWED_ROOMS")
         self.allowed_users = whitelist_values("matrix", "MATRIX_ALLOWED_USERS")
         client.add_event_callback(self._on_text, RoomMessageText)
@@ -124,26 +93,7 @@ class MatrixAdapter:
         startup_skew = int(os.getenv("MATRIX_STARTUP_EVENT_SKEW_MS", "5000"))
         if not replay and timestamp and timestamp < self.started_at_ms - startup_skew:
             return False
-        room_is_group = _matrix_room_is_group(room)
-        if (
-            room_is_group
-            and self.room_mode.strip().casefold() == "mentions"
-            and self._has_structured_mention(event)
-        ):
-            return True
-        return matrix_room_allows(
-            room_is_group=room_is_group,
-            body=body,
-            bot_user_id=str(self.client.user_id),
-            mode=self.room_mode,
-        )
-
-    def _has_structured_mention(self, event: Any) -> bool:
-        source = getattr(event, "source", {}) or {}
-        content = source.get("content", {}) if isinstance(source, dict) else {}
-        mentions = content.get("m.mentions", {}) if isinstance(content, dict) else {}
-        user_ids = mentions.get("user_ids", []) if isinstance(mentions, dict) else []
-        return str(self.client.user_id or "") in user_ids
+        return not _matrix_room_is_group(room) and self.runtime.assistant.is_owner("matrix", sender)
 
     def _identity(self, room: Any, event: Any) -> PlatformIdentity:
         sender = str(event.sender)
@@ -153,14 +103,12 @@ class MatrixAdapter:
             display_name = sender
         return matrix_identity(sender, display_name)
 
-    def _strip_mention(self, body: str) -> str:
-        bot_user_id = str(self.client.user_id or "")
-        if bot_user_id and bot_user_id.casefold() in body.casefold():
-            start = body.casefold().find(bot_user_id.casefold())
-            body = body[:start] + body[start + len(bot_user_id) :]
-        return body.lstrip(" :,-\t")
-
     async def _send_text(self, room_id: str, text: str) -> None:
+        room = self.client.rooms.get(room_id)
+        if room is None or _matrix_room_is_group(room) or not any(
+            self.runtime.assistant.is_owner("matrix", uid) for uid in room.users
+        ):
+            raise RuntimeError("Matrix room is no longer private")
         limit = int(os.getenv("MATRIX_MESSAGE_LIMIT", "12000"))
         for chunk in split_message(text, limit):
             response = await self.client.room_send(
@@ -180,8 +128,6 @@ class MatrixAdapter:
         body = str(event.body or "").strip()
         if not body or not self._accept_event(room, event, body):
             return
-        if _matrix_room_is_group(room) and self.room_mode.casefold() == "mentions":
-            body = self._strip_mention(body)
         identity = self._identity(room, event)
         room_id = str(room.room_id)
         self.dispatcher.submit(
@@ -263,6 +209,8 @@ class MatrixAdapter:
             return
         if self.allowed_rooms and room.room_id not in self.allowed_rooms:
             logger.warning("拒绝自动加入未在 MATRIX_ALLOWED_ROOMS 中的房间：%s", room.room_id)
+            return
+        if not self.runtime.assistant.is_owner("matrix", str(event.sender)):
             return
         response = await self.client.join(room.room_id)
         logger.info("Matrix 邀请处理结果（%s）：%s", room.room_id, response)

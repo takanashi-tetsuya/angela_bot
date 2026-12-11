@@ -124,6 +124,7 @@ class DebouncedDispatcher:
     def __init__(self, runtime: AdapterRuntime, wait_seconds: float | None = None) -> None:
         self.runtime = runtime
         self.wait_seconds = runtime.debounce_seconds if wait_seconds is None else wait_seconds
+        self._queued: set[tuple[str, str]] = set()
         self._pending: dict[tuple[str, str], _Batch] = {}
         self._tasks: dict[tuple[str, str], asyncio.Task[None]] = {}
 
@@ -139,7 +140,8 @@ class DebouncedDispatcher:
         if not clean and not images:
             return False
         event_key = f"{event_scope or conversation_key}:{event_id}" if event_id else None
-        if event_key and assistant.s.history.seen(identity.platform, event_key):
+        if event_key and ((identity.platform, event_key) in self._queued
+                          or assistant.s.history.seen(identity.platform, event_key)):
             log.info("ignored a repeated %s event", identity.platform)
             return False
         key = (identity.key, conversation_key)
@@ -151,6 +153,7 @@ class DebouncedDispatcher:
             batch.texts.append(clean)
         batch.images.extend(Image(data, mime) for data, mime in images or ())
         if event_key:
+            self._queued.add((identity.platform, event_key))
             batch.events.append(event_key)
         batch.identity, batch.channel, batch.on_delivered = identity, channel, on_delivered
         batch.revision += 1
@@ -172,9 +175,10 @@ class DebouncedDispatcher:
                     await assistant.handle(inbound, batch.channel)
                 except Exception:
                     log.exception("turn on %s failed", batch.identity.platform)
-                    for event in batch.events:
-                        assistant.s.history.forget_event(batch.identity.platform, event)
                     continue
+                finally:
+                    for event in batch.events:
+                        self._queued.discard((batch.identity.platform, event))
                 if batch.on_delivered is not None:
                     batch.on_delivered()
         finally:
@@ -188,3 +192,4 @@ class DebouncedDispatcher:
         await asyncio.gather(*tasks, return_exceptions=True)
         self._tasks.clear()
         self._pending.clear()
+        self._queued.clear()

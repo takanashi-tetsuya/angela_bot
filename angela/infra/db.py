@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
 from importlib import resources
 from pathlib import Path
 
@@ -28,10 +29,16 @@ class Database:
             version = int(script.name.split("_", 1)[0])
             if version <= current:
                 continue
+            sql = script.read_text(encoding="utf-8")
             with self.conn:
-                self.conn.execute("BEGIN")
-                self.conn.executescript(script.read_text(encoding="utf-8"))
-                self.conn.execute(f"PRAGMA user_version={version}")
+                self.conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version={version};")
+
+    @contextmanager
+    def transaction(self):
+        """Group synchronous changes. Never hold a transaction across an await."""
+        with self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
+            yield
 
     def execute(self, sql: str, params: tuple | dict = ()) -> sqlite3.Cursor:
         return self.conn.execute(sql, params)

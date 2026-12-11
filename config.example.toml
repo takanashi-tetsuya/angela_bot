@@ -66,6 +66,7 @@ resume_minutes = 30      # a turn cut off by a restart continues if it started l
 # ---- Angela's own time ---------------------------------------------------
 [mind]
 enabled = true
+psychology = true           # mood and relationship cues in chat and reflection
 reflection_minutes = 120     # reflect at least this often
 idle_minutes = 20            # and once you have been quiet this long after talking
 quiet_hours = "23:00-08:00"
@@ -126,3 +127,7 @@ enabled = ["telegram"]
 restricted = ["qq", "wecom", "dingtalk", "lark"]
 # Replies on these platforms are reviewed by a model before they are sent.
 reviewed = ["qq"]
+
+# Optional private documents, searched only on request.
+# [memory.libraries.books]
+# path = "data/books"

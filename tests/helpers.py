@@ -10,6 +10,16 @@ def build_app(config: Config, llm: FakeLLM, memory: FakeMemory | None = None) ->
     return build(config, memory=memory or FakeMemory(), llm=llm)  # type: ignore[arg-type]
 
 
+def live_context(request: dict) -> str:
+    """Read only the fresh context, never match a quote in the conversation itself."""
+    latest = next(m for m in reversed(request["messages"]) if m["role"] == "user")
+    content = latest["content"]
+    text = content[0]["text"] if isinstance(content, list) else content
+    data, marker, _ = text.partition("\n</context>\n\n")
+    assert marker and data.startswith("<context>\n")
+    return data.removeprefix("<context>\n")
+
+
 def png(width: int = 4, height: int = 3) -> bytes:
     """A small but valid RGB PNG, built without Pillow."""
     import struct

@@ -22,16 +22,18 @@ def memory_tools(memory: MemoryService, writer: MemoryWriter | None = None) -> l
         return ToolResult(as_json([{"id": i.id, "memory": i.text, "score": None if i.score is None else round(i.score, 3)} for i in items])
                           if items else "nothing relevant remembered")
 
-    async def remember(args: dict, _: ToolContext) -> ToolResult:
+    async def remember(args: dict, context: ToolContext) -> ToolResult:
         fact = str(args["fact"]).strip()
         metadata = {"source": "owner_asked", "said_at": clock.iso(clock.utcnow())}
+        if context.message_id:
+            metadata["source_message_ids"] = str(context.message_id)
         try:
             await memory.remember(fact, metadata)
         except Exception as exc:  # noqa: BLE001 - keep it for a later retry
             if writer is None:
                 raise
             log.warning("remember failed, queued for retry: %s", exc)
-            writer.fact(fact, "owner_asked")
+            writer.fact(fact, metadata)
             return ToolResult("queued: memory is busy, it will be saved shortly")
         return ToolResult("remembered")
 

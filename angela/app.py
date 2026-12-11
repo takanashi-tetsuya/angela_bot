@@ -8,6 +8,7 @@ from contextlib import AsyncExitStack
 from dataclasses import dataclass
 
 from angela.config import Config
+from angela.conversation.agent import SEND_MESSAGE
 from angela.conversation.assistant import Assistant, Services
 from angela.conversation.context import ContextManager
 from angela.conversation.events import EventStore
@@ -20,6 +21,7 @@ from angela.memory import MemoryService
 from angela.memory.notes import NotesStore
 from angela.memory.service import Mem0Memory
 from angela.memory.writer import MemoryWriter
+from angela.mind.psychology import Psychology
 from angela.mind.scheduler import Mind
 from angela.mind.store import MindStore
 from angela.perception import build_screen_reader, screen_tools
@@ -30,6 +32,7 @@ from angela.sandbox.podman import PodmanRunner
 from angela.sandbox.service import Sandbox, Workspace
 from angela.sandbox.tools import sandbox_tools
 from angela.tools import ToolRegistry
+from angela.tools.knowledge import knowledge_tool
 from angela.tools.memory_tools import history_tools, memory_tools, note_tools
 from angela.tools.schedule import schedule_tools
 from angela.tools.weather import weather_tools
@@ -64,10 +67,13 @@ def build(config: Config, *, memory: MemoryService | None = None, llm: LLM | Non
     notes = NotesStore(db)
     writer = MemoryWriter(db, memory, slot, config.memory)
     tools = ToolRegistry()
+    tools.add(SEND_MESSAGE)
+    if config.memory.libraries:
+        tools.add(knowledge_tool({name: config.path(lib.path) for name, lib in config.memory.libraries.items()}))
     tools.extend(memory_tools(memory, writer))
     tools.extend(note_tools(notes))
     tools.extend(history_tools(history, events, zone))
-    tools.extend(schedule_tools(store, zone))
+    tools.extend(schedule_tools(store, zone, config.tools))
     if config.tools.web:
         tools.extend(web_tools())
     if config.tools.weather:
@@ -85,6 +91,7 @@ def build(config: Config, *, memory: MemoryService | None = None, llm: LLM | Non
         tools.extend(screen_tools(screen, store))
     services = Services(config=config, persona=load_persona(config.persona), llm=llm, memory=memory,
                         history=history, mind=store, tools=tools, notifier=Notifier(config.mind.notify_platform),
+                        psychology=Psychology(store, history, zone) if config.mind.psychology else None,
                         events=events, context=ContextManager(db, llm, history, events, config.conversation, zone),
                         notes=notes, writer=writer, slot=slot, sandbox=sandbox, screen=screen)
     assistant = Assistant(services)

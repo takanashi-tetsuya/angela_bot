@@ -41,7 +41,7 @@ def old_bot(home, *, now):
             kind TEXT NOT NULL DEFAULT 'research', origin TEXT NOT NULL DEFAULT 'owner')""")
         work = [
             ("w1", "歯医者の予約を思い出させる", 300, t + 3600, "active", "reminder", "owner"),
-            ("w2", "期限切れのリマインダー", 300, t - 3600, "active", "dialogue_reminder", "self"),
+            ("w2", "期限切れのリマインダー", 0, t - 3600, "active", "dialogue_reminder", "self"),
             ("w3", "Check the Godot release notes", 86400, t + 600, "active", "research", "owner"),
             ("w4", "paused research", 86400, t + 600, "paused", "research", "owner"),
             ("w5", "finished", 86400, t + 600, "done", "research", "owner"),
@@ -57,17 +57,16 @@ def test_old_conversation_tasks_and_words_come_over_once(tmp_path):
     config = make_config(tmp_path / "new")
 
     dry = migrate(config, old, dry_run=True)
-    assert (dry.messages, dry.tasks, dry.owner_words) == (4, 2, 2) and dry.backup is None
+    assert (dry.messages, dry.tasks, dry.owner_words) == (4, 3, 2) and dry.backup is None
     assert not (config.data_dir / "backups").exists()
 
     report = migrate(config, old)
     assert report.problems == []
-    assert (report.messages, report.tasks, report.owner_words) == (4, 2, 2)
+    assert (report.messages, report.tasks, report.owner_words) == (4, 3, 2)
     assert report.backup and report.backup.is_file()
     assert any("cleared" in item for item in report.skipped)
     assert any("forget" in item for item in report.skipped)
     assert any("passed" in item and "期限切れ" in item for item in report.skipped)
-    assert any("paused" in item for item in report.skipped)
 
     db = Database(config.data_dir / "angela.sqlite")
     messages = [(r["role"], r["text"], r["platform"]) for r in db.all("SELECT * FROM messages ORDER BY id")]
@@ -75,7 +74,8 @@ def test_old_conversation_tasks_and_words_come_over_once(tmp_path):
                         ("user", "来週京都に行く", "desktop"), ("assistant", "いいね", "desktop")]
     said_at = clock.parse(db.one("SELECT at FROM messages WHERE id = 1")["at"])
     assert abs((said_at - (now - timedelta(seconds=3001))).total_seconds()) < 1
-    tasks = {r["kind"]: r for r in db.all("SELECT * FROM tasks WHERE created_by != 'system'")}
+    assert db.one("SELECT status FROM tasks WHERE text = 'paused research'")["status"] == "paused"
+    tasks = {r["kind"]: r for r in db.all("SELECT * FROM tasks WHERE status = 'pending'")}
     assert tasks["reminder"]["text"] == "歯医者の予約を思い出させる" and tasks["reminder"]["interval_seconds"] is None
     assert tasks["research"]["interval_seconds"] == 86400 and tasks["research"]["status"] == "pending"
     queued = [json.loads(r["payload"]) for r in db.all("SELECT payload FROM memory_queue")]
@@ -84,7 +84,7 @@ def test_old_conversation_tasks_and_words_come_over_once(tmp_path):
     db.close()
 
     again = migrate(config, old)
-    assert (again.messages, again.tasks, again.owner_words, again.already) == (0, 0, 0, 4)
+    assert (again.messages, again.tasks, again.owner_words, again.already) == (0, 0, 0, 5)
 
 
 def test_conversation_is_not_imported_after_newer_messages(tmp_path):
@@ -97,7 +97,7 @@ def test_conversation_is_not_imported_after_newer_messages(tmp_path):
                (clock.iso(now),))
     db.close()
     report = migrate(config, old)
-    assert report.messages == 0 and report.tasks == 2
+    assert report.messages == 0 and report.tasks == 3
     assert any("out of order" in problem for problem in report.problems)
 
 

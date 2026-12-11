@@ -8,11 +8,9 @@ from datetime import datetime, timedelta
 from angela.infra import clock
 from angela.infra.db import Database
 
-KINDS = ("reminder", "research", "reflection", "glance")
+WORK_KINDS = ("reminder", "research", "text", "public_search", "weather")
 SYSTEM_KINDS = ("reflection", "glance")
-
-
-ACTIVE = ("pending", "running", "waiting")
+MAX_FOLLOWUPS = 8
 # Wait this long before each delivery retry; the last value repeats until a day has passed.
 RETRY_MINUTES = (1, 5, 15, 60)
 GIVE_UP_AFTER = timedelta(hours=24)
@@ -32,19 +30,32 @@ class ScheduledTask:
     draft: str
     last_result: str
     last_error: str
+    checkpoint: str
+    runs: int
 
     def describe(self, zone) -> str:
         when = self.next_run_at.astimezone(zone).strftime("%Y-%m-%d %H:%M")
         repeat = f", every {self.interval_seconds // 60} min" if self.interval_seconds else ""
         state = f" [{self.status}, try {self.attempts + 1}]" if self.status == "waiting" else ""
+        if self.status == "paused":
+            state = " [paused]"
         return f"#{self.id} {self.kind} at {when}{repeat}{state}: {self.text}"
+
+    def intention(self, zone) -> str:
+        when = self.next_run_at.astimezone(zone).strftime("%m-%d %H:%M")
+        progress = f" · {self.checkpoint[:80]}" if self.checkpoint else ""
+        return f"#{self.id} open intention, revisit {when}: {self.text[:120]}{progress}"
+
+    def details(self, zone) -> str:
+        progress = self.checkpoint or self.draft or self.last_result
+        return f"{self.describe(zone)}\n{self.status} · {self.runs} 回\n{progress}\n{self.last_error}".strip()
 
 
 def _task(row) -> ScheduledTask:
     return ScheduledTask(row["id"], row["kind"], row["text"], clock.parse(row["next_run_at"]),
                          row["interval_seconds"], row["created_by"], row["status"], row["attempts"],
                          clock.parse(row["due_at"]) if row["due_at"] else None, row["draft"],
-                         row["last_result"], row["last_error"])
+                         row["last_result"], row["last_error"], row["checkpoint"], row["runs"])
 
 
 def retry_delay(attempts: int) -> timedelta:
@@ -52,21 +63,21 @@ def retry_delay(attempts: int) -> timedelta:
 
 
 class MindStore:
-    """Task states: pending -> running -> completed, or -> waiting (retry later) -> ... -> failed.
-
-    A one-time task is completed only once its message reached the owner. A repeating task
-    goes back to pending for its next occurrence.
-    """
+    """Pause preserves the current draft and checkpoint. Cancel is terminal."""
 
     def __init__(self, db: Database) -> None:
         self.db = db
-        # Called with the id of a task the owner (or Angela) cancelled, so work in progress on it stops.
+        # Both pause and cancel interrupt work in progress.
         self.cancel_listeners: list[Callable[[int], None]] = []
 
     # tasks
     def add_task(self, kind: str, text: str, run_at: datetime, *, interval_seconds: int | None = None,
                  created_by: str = "owner") -> ScheduledTask:
-        if kind not in KINDS:
+        if not text.strip() or len(text) > 2000:
+            raise ValueError("expected a task of 1 to 2000 characters")
+        if created_by == "angela" and self._followups_full():
+            raise ValueError("too many active follow-ups")
+        if kind not in (SYSTEM_KINDS if created_by == "system" else WORK_KINDS):
             raise ValueError(f"unknown task kind {kind}")
         if interval_seconds is not None and interval_seconds < 60:
             raise ValueError("a repeating task needs an interval of at least one minute")
@@ -82,8 +93,12 @@ class MindStore:
             raise KeyError(task_id)
         return _task(row)
 
-    def active_tasks(self, *, include_system: bool = False) -> list[ScheduledTask]:
-        sql = "SELECT * FROM tasks WHERE status IN ('pending', 'running', 'waiting')"
+    def _followups_full(self) -> bool:
+        return sum(t.created_by == "angela" for t in self.active_tasks()) >= MAX_FOLLOWUPS
+
+    def active_tasks(self, *, include_system: bool = False, include_paused: bool = False) -> list[ScheduledTask]:
+        states = "'pending', 'running', 'waiting'" + (", 'paused'" if include_paused else "")
+        sql = f"SELECT * FROM tasks WHERE status IN ({states})"
         if not include_system:
             sql += " AND created_by != 'system'"
         return [_task(row) for row in self.db.all(sql + " ORDER BY next_run_at")]
@@ -109,7 +124,8 @@ class MindStore:
         """pending/waiting -> running. None when the task was cancelled, finished or taken meanwhile."""
         cursor = self.db.execute(
             "UPDATE tasks SET status = 'running', due_at = COALESCE(due_at, next_run_at), updated_at = ?"
-            " WHERE id = ? AND status IN ('pending', 'waiting')", (clock.iso(now), task.id))
+            " WHERE id = ? AND next_run_at = ? AND status IN ('pending', 'waiting')",
+            (clock.iso(now), task.id, clock.iso(task.next_run_at)))
         return self.task(task.id) if cursor.rowcount else None
 
     def is_running(self, task_id: int) -> bool:
@@ -125,15 +141,15 @@ class MindStore:
                         " next_run_at = ?, updated_at = ? WHERE id = ? AND status = 'running'",
                         (clock.iso(now), clock.iso(now), task.id))
 
-    def complete(self, task: ScheduledTask, result: str, now: datetime) -> None:
-        if task.interval_seconds:
-            self.db.execute(
-                "UPDATE tasks SET status = 'pending', next_run_at = ?, attempts = 0, due_at = NULL, draft = '',"
-                " last_result = ?, last_error = '', updated_at = ? WHERE id = ? AND status = 'running'",
-                (clock.iso(self._next_occurrence(task, now)), result[:500], clock.iso(now), task.id))
-        else:
-            self.db.execute("UPDATE tasks SET status = 'completed', last_result = ?, last_error = '', updated_at = ?"
-                            " WHERE id = ? AND status = 'running'", (result[:500], clock.iso(now), task.id))
+    def complete(self, task: ScheduledTask, result: str, now: datetime, *,
+                 checkpoint: str = "", revisit: datetime | None = None) -> None:
+        next_run = revisit or (self._next_occurrence(task, now) if task.interval_seconds else None)
+        self.db.execute(
+            "UPDATE tasks SET status = ?, next_run_at = ?, attempts = 0, due_at = NULL, draft = '',"
+            " last_result = ?, last_error = '', checkpoint = ?, runs = runs + 1, updated_at = ?"
+            " WHERE id = ? AND status = 'running'",
+            ("pending" if next_run else "completed", clock.iso(next_run or task.next_run_at), result[:500],
+             checkpoint[:1000], clock.iso(now), task.id))
 
     def retry(self, task: ScheduledTask, error: str, now: datetime) -> str:
         """Delivery or work failed: wait and try again, or give up a day after the task came due."""
@@ -173,17 +189,35 @@ class MindStore:
     def _next_occurrence(self, task: ScheduledTask, now: datetime) -> datetime:
         step = timedelta(seconds=task.interval_seconds or 0)
         next_run = task.due_at or task.next_run_at
-        while next_run <= now:
-            next_run += step
+        if next_run <= now:
+            next_run += ((now - next_run) // step + 1) * step
         return next_run
 
     def cancel_task(self, task_id: int) -> bool:
-        cursor = self.db.execute("UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE id = ?"
-                                 " AND created_by != 'system' AND status IN ('pending', 'running', 'waiting')",
-                                 (clock.iso(clock.utcnow()), task_id))
+        return self._stop(task_id, "cancelled")
+
+    def pause_task(self, task_id: int) -> bool:
+        return self._stop(task_id, "paused")
+
+    def _stop(self, task_id: int, status: str) -> bool:
+        cursor = self.db.execute(
+            "UPDATE tasks SET status = ?, updated_at = ? WHERE id = ? AND created_by != 'system'"
+            " AND (status IN ('pending', 'running', 'waiting') OR (status = 'paused' AND ? = 'cancelled'))",
+            (status, clock.iso(clock.utcnow()), task_id, status))
         if cursor.rowcount:
             for listener in self.cancel_listeners:
                 listener(task_id)
+        return cursor.rowcount > 0
+
+    def resume_task(self, task_id: int) -> bool:
+        row = self.db.one("SELECT created_by FROM tasks WHERE id = ? AND status = 'paused'", (task_id,))
+        if not row or (row["created_by"] == "angela" and self._followups_full()):
+            return False
+        now = clock.iso(clock.utcnow())
+        cursor = self.db.execute(
+            "UPDATE tasks SET status = CASE WHEN attempts > 0 THEN 'waiting' ELSE 'pending' END,"
+            " next_run_at = MAX(next_run_at, ?), due_at = NULL, updated_at = ?"
+            " WHERE id = ? AND status = 'paused' AND created_by != 'system'", (now, now, task_id))
         return cursor.rowcount > 0
 
     def system_task(self, kind: str) -> ScheduledTask | None:

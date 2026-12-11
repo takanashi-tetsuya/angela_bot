@@ -18,6 +18,9 @@ class ToolContext:
     # The owner's words that started this run; the Guardian judges authorization from them.
     owner_request: str
     background: bool = False
+    send: Callable[[str], Awaitable[str]] | None = None
+    blocked: frozenset[str] = frozenset()
+    message_id: int | None = None
 
 
 Handler = Callable[[dict[str, Any], ToolContext], Awaitable[ToolResult]]
@@ -64,8 +67,11 @@ class ToolRegistry:
         for tool in tools:
             self.add(tool)
 
-    def schemas(self, *, background: bool = False) -> list[dict[str, Any]]:
-        return [tool.schema() for tool in self.tools.values() if tool.background or not background]
+    def schemas(self, *, background: bool = False, blocked: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
+        # Keep the shared tools in the same prefix for chat and background jobs.
+        ordered = sorted(self.tools.values(), key=lambda tool: (not tool.background, tool.name))
+        return [tool.schema() for tool in ordered
+                if tool.name not in blocked and (tool.background or not background)]
 
     def has_side_effects(self, name: str) -> bool:
         tool = self.tools.get(name)
@@ -73,7 +79,7 @@ class ToolRegistry:
 
     async def call(self, name: str, arguments: dict[str, Any], context: ToolContext) -> ToolResult:
         tool = self.tools.get(name)
-        if tool is None or (context.background and not tool.background):
+        if tool is None or name in context.blocked or (context.background and not tool.background):
             return ToolResult(f"error: tool {name!r} is not available")
         if "_invalid_json" in arguments:
             return ToolResult("error: arguments were not valid JSON")

@@ -35,16 +35,17 @@ class MemoryWriter:
         self._wake = asyncio.Event()
 
     # ---- enqueue ------------------------------------------------------------
-    def owner_said(self, text: str, platform: str) -> None:
+    def owner_said(self, text: str, platform: str, *, message_id: int | None = None) -> None:
         text = text.strip()
         if not text:
             return
-        self._enqueue("owner_words", {"text": text, "platform": platform, "at": clock.iso(clock.utcnow())})
+        self._enqueue("owner_words", {"text": text, "platform": platform, "at": clock.iso(clock.utcnow()),
+                                     "message_id": message_id})
         if self.pending_count() >= self.config.batch_size:
             self._wake.set()
 
-    def fact(self, text: str, source: str) -> None:
-        self._enqueue("fact", {"text": text.strip(), "source": source, "at": clock.iso(clock.utcnow())})
+    def fact(self, text: str, metadata: dict[str, str]) -> None:
+        self._enqueue("fact", {"text": text.strip(), "metadata": metadata})
         self._wake.set()
 
     def _enqueue(self, kind: str, payload: dict[str, Any]) -> None:
@@ -92,11 +93,15 @@ class MemoryWriter:
             messages = [{"role": "user", "content": p["text"]} for p in payloads]
             metadata = {"source": "owner_words", "said_from": payloads[0]["at"], "said_to": payloads[-1]["at"],
                         "platforms": ",".join(sorted({p["platform"] for p in payloads}))}
+            # Batch provenance stays in storage. It never adds text to the normal chat prompt.
+            ids = [str(p["message_id"]) for p in payloads if p.get("message_id")]
+            if ids:
+                metadata["source_message_ids"] = ",".join(ids)
             written += await self._attempt(batch, self.memory.ingest(messages, metadata))
         for row in (row for row in rows if row["kind"] == "fact"):
             payload = json.loads(row["payload"])
-            written += await self._attempt(
-                [row], self.memory.remember(payload["text"], {"source": payload["source"], "said_at": payload["at"]}))
+            metadata = payload.get("metadata") or {"source": payload["source"], "said_at": payload["at"]}
+            written += await self._attempt([row], self.memory.remember(payload["text"], metadata))
         return written
 
     async def _attempt(self, rows, coroutine) -> int:

@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from angela.config import default_home, load_config
+from angela.config import Config, default_home, load_config
 from angela.infra.logging import setup as setup_logging
 
 EXTRA_MODULES = {"telegram": "telegram", "qq": "qqbot_agent_sdk", "discord": "discord", "slack": "slack_bolt",
@@ -45,17 +45,26 @@ def main(argv: list[str] | None = None) -> int:
         report = run_migration(config, options.old_home, dry_run=options.dry_run)
         print("\n".join(report.lines(options.dry_run)))
         return 1 if report.problems else 0
-    from angela.app import build, serve
+    return run(config, console=options.command == "console", desktop=options.command == "desktop")
 
-    app = build(config)
+
+def run(config: Config, *, console: bool, desktop: bool) -> int:
+    from angela.app import build, serve
+    from angela.local.servers import local_models
+
+    binary = None
+    if config.managed_models:
+        from angela.local.media import prepare
+        binary = prepare(config, desktop=desktop)
     try:
-        return asyncio.run(serve(app, console=options.command == "console", desktop=options.command == "desktop"))
+        with local_models(config, binary) as active:
+            return asyncio.run(serve(build(active), console=console, desktop=desktop))
     except KeyboardInterrupt:
         return 130
 
 
-def setup(home: Path) -> int:
-    for example, target in (("config.example.toml", "config.toml"), (".env.example", ".env")):
+def setup(home: Path, *, template: str = "config.example.toml", pull: bool = True) -> int:
+    for example, target in ((template, "config.toml"), (".env.example", ".env")):
         source, destination = home / example, home / target
         if not destination.exists() and source.is_file():
             shutil.copy2(source, destination)
@@ -68,7 +77,7 @@ def setup(home: Path) -> int:
     except Exception as exc:  # noqa: BLE001
         print(f"edit config.toml next: {exc}")
         return 1
-    if config.sandbox.enabled:
+    if pull and config.sandbox.enabled:
         if shutil.which(config.sandbox.podman) is None:
             print("the sandbox is enabled but podman is not installed")
             return 1
@@ -93,9 +102,14 @@ def check(config) -> int:
         installed = module is not None and importlib.util.find_spec(module) is not None
         print(f"platform {name}: {'ok' if installed else 'MISSING, install angela[' + name + ']'}")
         problems += not installed
-        if key not in ("whatsapp", "messenger") and not config.owner.ids.get(key):
+        if not config.owner.ids.get(key):
             print(f"  no owner id for {name}: add it under [owner.ids] or Angela will ignore every message there")
             problems += 1
+    for name, library in config.memory.libraries.items():
+        path = config.path(library.path)
+        found = path.exists() and not path.is_symlink()
+        print(f"library {name}: {'ok' if found else 'MISSING'}")
+        problems += not found
     if config.voice.engine != "off" or config.voice.microphone:
         from angela.voice import build_engine, build_recognizer
 

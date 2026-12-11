@@ -125,7 +125,7 @@ def latest_note(store: MindStore, now: datetime, max_age: timedelta) -> tuple[da
 
 
 def context_line(store: MindStore, config: Config, now: datetime) -> str:
-    """Angela's latest note about the screen for the system prompt, or "" when there is none or it is stale."""
+    """Angela's latest note about the screen for the current turn, or "" when there is none or it is stale."""
     if not config.perception.enabled:
         return ""
     note = latest_note(store, now, timedelta(minutes=max(30, 2 * config.perception.watch_minutes)))

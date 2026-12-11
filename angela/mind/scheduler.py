@@ -1,6 +1,6 @@
 """Angela's own clock, running on the same agent core as owner turns.
 
-The Mind runs due tasks (reminders, research, reflection, screen glances),
+The Mind runs due tasks (reminders, research, follow-ups, reflection, screen glances),
 resumes owner turns cut off by a restart, and reflects once the owner has gone
 quiet after talking. Every model call it makes is background work: it waits
 while the owner is talking and gives way when the owner starts, then picks up
@@ -13,17 +13,19 @@ for up to a day, keeping the composed message so the work is not redone.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from angela.conversation.agent import REFLECT
+from angela.conversation.agent import END_WAKE, REFLECT
 from angela.conversation.commands import mind_enabled
 from angela.domain import Action, Emotion, Reply
 from angela.infra import clock
 from angela.infra.slot import Preempted
 from angela.llm import LLMError
 from angela.perception import screen
+from angela.tools import ToolContext
 
 from .store import ScheduledTask
 
@@ -41,13 +43,15 @@ MAX_SLEEP_SECONDS = 60
 RECENT_CHAT_GRACE = timedelta(minutes=30)
 LAST_REFLECTION_KEY = "last_reflection_at"
 
-REMINDER = ("A reminder the owner asked for is due now: {text!r}. Write the message that reminds them of it, "
-            "in your voice, and finish with `respond`.")
+FOLLOW_UP = """Revisit this open question: {goal!r}. Prior progress: {progress!r}.
+Take one useful step. Finish with end_wake: checkpoint the facts and what remains, set next_minutes only for a
+specific reason to revisit, and leave message empty unless there is something new worth sharing. Never send a guess."""
 RESEARCH = ("Scheduled research the owner asked for is due now: {text!r}. Research it with your tools, then finish "
             "with `respond` and a brief report of what you found, with sources.")
 REFLECTION = """Time to reflect privately ({reason}).
 Look over the recent conversation, your notes, your earlier thoughts and the time of day. You may use tools: check
 memories, update or add working notes (mark guesses as inferred), or look something up that the owner was curious about.
+If an unanswered question has a concrete next step, schedule one text follow-up. Avoid duplicating active tasks.
 Then call `reflect` with one short private thought (in {language}): what you noticed, what to follow up on, or how you feel.
 Only if there is a natural, concrete reason to reach out now (a follow-up on something the owner mentioned, a kind word
 at a fitting moment), also write the message you would send, in {language} and in your voice; otherwise leave `message`
@@ -67,10 +71,11 @@ class Mind:
         self.s.mind.cancel_listeners.append(self.on_cancel)
 
     def on_cancel(self, task_id: int) -> None:
-        self._cancelled.add(task_id)
-        job = self._jobs.get(task_id)
-        if job is not None:
+        if job := self._jobs.get(task_id):
+            self._cancelled.add(task_id)
             job.cancel()
+        elif self.s.mind.task(task_id).status == "cancelled":
+            self._drop(self.s.mind.task(task_id))
 
     async def _cancellable(self, task_id: int, awaitable):
         """Run the work on a task so that cancelling the task stops it; raises TaskCancelled then."""
@@ -88,6 +93,8 @@ class Mind:
     def _drop(self, task: ScheduledTask) -> None:
         """The task was cancelled while it ran: close its turn and send nothing."""
         self._cancelled.discard(task.id)
+        if self.s.mind.task(task.id).status == "paused":
+            return  # resume from this turn's tool journal
         if turn := self.s.events.running_for_task(task.id):
             self.s.events.finish(turn.id, "cancelled")
         log.info("task %s was cancelled while it ran; nothing was sent", task.id)
@@ -169,7 +176,13 @@ class Mind:
         task = started
         self._cancelled.discard(task.id)
         try:
-            if task.kind in ("reminder", "research"):
+            if task.kind == "text":
+                if not mind_enabled(self.assistant):
+                    self.s.mind.requeue(task, now + timedelta(minutes=5))
+                    return
+                await self._cancellable(task.id, self._follow_up(task))
+                return
+            if task.kind in ("reminder", "research", "public_search", "weather"):
                 await self._message_task(task)
                 return
             if task.kind == "glance":
@@ -189,53 +202,69 @@ class Mind:
             return
         except Exception as exc:  # noqa: BLE001 - one failed task must not stop the clock
             log.exception("task %s failed", task.id)
+            if task.created_by != "system":
+                self.s.mind.retry(task, str(exc), clock.utcnow())
+                return
             result = f"error: {exc}"
         self.s.mind.complete(task, result, clock.utcnow())
 
+    async def _follow_up(self, task: ScheduledTask) -> None:
+        instruction = FOLLOW_UP.format(goal=task.text, progress=task.checkpoint)
+        async with self.s.slot.background_job():
+            result = await self.assistant.background_turn(instruction, task_id=task.id, final=END_WAKE)
+        if not self.s.mind.is_running(task.id):
+            return
+        progress = str(result.final.get("checkpoint") or result.text or "").strip()
+        if not progress:
+            raise ValueError("missing follow-up checkpoint")
+        minutes = int(result.final.get("next_minutes") or 0)
+        now = clock.utcnow()
+        revisit = now + timedelta(minutes=max(5, min(10080, minutes))) if minutes > 0 else None
+        message = str(result.final.get("message") or "").strip()
+        status = "progress saved"
+        if message and mind_enabled(self.assistant):
+            status += await self._reach_out(message)
+        self.s.mind.complete(task, status, now, checkpoint=progress, revisit=revisit)
+
     async def _message_task(self, task: ScheduledTask) -> None:
-        """Compose (once) and deliver a reminder or research report; finished only when it arrived."""
+        """Keep the same draft across delivery retries."""
         draft = task.draft
         if not draft:
-            instruction = (REMINDER if task.kind == "reminder" else RESEARCH).format(text=task.text)
-            try:
-                result = await self._cancellable(task.id, self._compose(instruction, task.id))
-                draft = result.reply.text
-            except TaskCancelled:
-                self._drop(task)
-                return
-            except Preempted:
-                log.info("task %s gave way to the owner; it continues afterwards", task.id)
-                self.s.mind.requeue(task, clock.utcnow())
-                return
-            except (LLMError, Exception) as exc:  # noqa: BLE001
-                if task.kind == "research":
-                    outcome = self.s.mind.retry(task, f"could not research: {exc}", clock.utcnow())
-                    log.warning("research task %s failed (%s): %s", task.id, outcome, exc)
-                    return
-                log.warning("reminder %s: model unavailable, sending its text: %s", task.id, exc)
-                draft = ""
-            draft = draft or (task.text if task.kind == "reminder" else "")
+            draft = await self._cancellable(task.id, self._compose(task))
             if not draft:
-                self.s.mind.retry(task, "the model wrote nothing", clock.utcnow())
-                return
+                raise ValueError("no result")
             if not self.s.mind.save_draft(task.id, draft):
                 self._drop(task)
                 return
-        if not self.s.mind.is_running(task.id):  # cancelled after the draft was written
-            self._drop(task)
-            return
         emotion, action = (Emotion.NEUTRAL, Action.REMIND) if task.kind == "reminder" else (Emotion.HAPPY, Action.SPEAK)
-        platform = await self.assistant.deliver(Reply(draft, emotion, action))
+        platform = await self.assistant.deliver(Reply(draft, emotion, action), task_id=task.id)
         now = clock.utcnow()
         if platform:
-            self.s.mind.complete(task, f"delivered via {platform}", now)
+            self.s.mind.complete(task, f"delivered via {platform}", now, checkpoint=draft)
         else:
             outcome = self.s.mind.retry(task, "no app could reach the owner", now)
             log.warning("task %s not delivered; now %s", task.id, outcome)
 
-    async def _compose(self, instruction: str, task_id: int):
+    async def _compose(self, task: ScheduledTask) -> str:
+        if task.kind == "reminder":
+            return task.text
         async with self.s.slot.background_job():
-            return await self.assistant.background_turn(instruction, task_id=task_id)
+            if task.kind == "research":
+                result = await self.assistant.background_turn(RESEARCH.format(text=task.text), task_id=task.id)
+                return result.reply.text
+            tool, key = ("web_search", "query") if task.kind == "public_search" else ("get_weather", "location")
+            answer = await self.s.tools.call(tool, {key: task.text}, ToolContext("background", "", background=True))
+            if answer.content.startswith("error:"):
+                raise ValueError(answer.content)
+            if answer.content == "no results":
+                return f"{task.text} の検索結果はなかったよ。"
+            data = json.loads(answer.content)
+            if task.kind == "public_search":
+                return "\n\n".join(f"{r['title']}\n{r['excerpt'][:200]}\n{r['url']}" for r in data[:3])
+            current = data["now"]
+            lines = [f"{data['place']} · {current['weather']} · {current['temperature_c']} °C"]
+            lines.extend(f"{d['date']}  {d['min_c']}–{d['max_c']} °C  降水確率 {d['rain_chance']}%" for d in data["days"])
+            return "\n".join([*lines, "Open-Meteo · https://open-meteo.com/"])
 
     # ---- system work ------------------------------------------------------------
     async def glance(self) -> str:
@@ -276,7 +305,7 @@ class Mind:
 
     async def _reach_out(self, message: str) -> str:
         now = clock.utcnow()
-        if not self.outreach_allowed(now):
+        if not mind_enabled(self.assistant) or not self.outreach_allowed(now):
             return "; message held by outreach limits"
         platform = await self.assistant.deliver(Reply(message, Emotion.SOFT, Action.SPEAK))
         if platform:

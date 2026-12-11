@@ -157,7 +157,7 @@ async def test_budget_exhaustion_answers_every_call_and_still_replies(tmp_path, 
     channel = await say(app, "first")
     assert channel.sent == ["いいよ"]
     final_step = llm.requests[1]
-    assert [t["function"]["name"] for t in final_step["tools"]] == ["respond"]
+    assert [t["function"]["name"] for t in final_step["tools"]] == ["end_turn", "respond"]
     await say(app, "second")
     for request in llm.requests:
         assert unanswered(request["messages"]) == set()

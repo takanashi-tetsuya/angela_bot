@@ -195,9 +195,10 @@ class EventStore:
             if message["role"] == "assistant":
                 calls = []
                 for call in message.get("tool_calls") or ():
-                    if call["function"]["name"] == final_tool:
+                    if call["function"]["name"] in {final_tool, "end_turn", "end_wake", "send_message"}:
                         dropped.add(call["id"])
                     else:
+                        dropped.discard(call["id"])
                         calls.append(call)
                 if calls:
                     messages.append({"role": "assistant", "content": message.get("content"), "tool_calls": calls})

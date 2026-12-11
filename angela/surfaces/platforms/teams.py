@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import re
 from contextlib import suppress
 from typing import Any
 
@@ -29,14 +28,6 @@ except ModuleNotFoundError:  # Keep Activity policy helpers testable without SDK
     _TeamsApp = None  # type: ignore[assignment]
     _teams_cloud_from_name = None  # type: ignore[assignment]
     _TEAMS_AVAILABLE = False
-
-
-def _csv_env(name: str) -> set[str]:
-    return {
-        value.strip()
-        for value in os.getenv(name, "").split(",")
-        if value.strip()
-    }
 
 
 def _positive_int_env(name: str, default: str, *, maximum: int | None = None) -> int:
@@ -127,83 +118,6 @@ def teams_conversation_type(activity: Any) -> str:
     return "unknown"
 
 
-def teams_message_allows(
-    *, conversation_type: str, mentioned: bool, mode: str
-) -> bool:
-    """Apply a second, local guard around Teams' default @mention delivery."""
-
-    normalized_mode = mode.strip().casefold()
-    if normalized_mode not in {"direct", "mentions", "all"}:
-        raise ValueError("TEAMS_GROUP_MODE must be direct, mentions, or all")
-    normalized_type = (
-        conversation_type.strip().casefold().replace("_", "").replace("-", "")
-    )
-    if normalized_type in {"personal", "direct", "oneonone", "1:1"}:
-        return True
-    if normalized_mode == "direct":
-        return False
-    if normalized_mode == "mentions":
-        return mentioned
-    return True
-
-
-def teams_bot_is_mentioned(activity: Any) -> bool:
-    recipient = _field(activity, "recipient", default={})
-    bot_id = str(_field(recipient, "id", default="") or "")
-    if not bot_id:
-        return False
-    for entity in _field(activity, "entities", default=[]) or []:
-        if str(_field(entity, "type", default="") or "").casefold() != "mention":
-            continue
-        mentioned = _field(entity, "mentioned", default={})
-        if str(_field(mentioned, "id", default="") or "") == bot_id:
-            return True
-    return False
-
-
-def strip_teams_bot_mention(text: str, activity: Any) -> str:
-    """Remove only mention entities that resolve to this Activity's recipient bot."""
-
-    result = str(text or "")
-    recipient = _field(activity, "recipient", default={})
-    bot_id = str(_field(recipient, "id", default="") or "")
-    for entity in _field(activity, "entities", default=[]) or []:
-        if str(_field(entity, "type", default="") or "").casefold() != "mention":
-            continue
-        mentioned = _field(entity, "mentioned", default={})
-        if not bot_id or str(_field(mentioned, "id", default="") or "") != bot_id:
-            continue
-        entity_text = str(_field(entity, "text", default="") or "")
-        if entity_text:
-            result = re.sub(re.escape(entity_text), "", result, flags=re.IGNORECASE)
-            continue
-        # Some clients omit entity.text.  Remove an exact canonical tag using
-        # the mentioned account name, never a generic <at> tag that could
-        # belong to a different participant in the same message.
-        mention_name = str(
-            _field(mentioned, "name", default="")
-            or _field(recipient, "name", default="")
-            or ""
-        ).strip()
-        if mention_name:
-            result = re.sub(
-                rf"<at>\s*{re.escape(mention_name)}\s*</at>",
-                "",
-                result,
-                flags=re.IGNORECASE,
-            )
-    return result.lstrip(" :,-\t")
-
-
-def teams_conversation_key(
-    identity: PlatformIdentity,
-    conversation_id: str,
-    thread_id: str = "",
-) -> str:
-    target = f"{conversation_id}:{thread_id}" if thread_id else conversation_id
-    return f"{identity.key}/{target}"
-
-
 class TeamsAdapter:
     """Thin boundary around Microsoft's official ``microsoft-teams-apps`` SDK."""
 
@@ -211,10 +125,6 @@ class TeamsAdapter:
         self.app = app
         self.runtime = runtime
         self.dispatcher = DebouncedDispatcher(runtime)
-        self.group_mode = os.getenv("TEAMS_GROUP_MODE", "mentions").strip().casefold()
-        teams_message_allows(
-            conversation_type="personal", mentioned=False, mode=self.group_mode
-        )
         self.allowed_users = whitelist_values("teams", "TEAMS_ALLOWED_USERS")
         self.allowed_tenants = whitelist_values("teams", "TEAMS_ALLOWED_TENANTS")
         self.allowed_conversations = whitelist_values(
@@ -256,12 +166,7 @@ class TeamsAdapter:
             logger.warning("忽略缺少 conversation ID 的 Teams Activity")
             return
         conversation_type = teams_conversation_type(activity)
-        mentioned = teams_bot_is_mentioned(activity)
-        if not teams_message_allows(
-            conversation_type=conversation_type,
-            mentioned=mentioned,
-            mode=self.group_mode,
-        ):
+        if conversation_type not in {"personal", "direct", "oneonone", "1:1"}:
             return
 
         try:
@@ -275,7 +180,7 @@ class TeamsAdapter:
         if self.allowed_users and not {
             sender_id,
             aad_object_id,
-            identity.platform_user_id,
+            identity.user_id,
         }.intersection(self.allowed_users):
             logger.warning("忽略不在 TEAMS_ALLOWED_USERS 中的消息：%s", identity.key)
             return
@@ -289,28 +194,15 @@ class TeamsAdapter:
             return
 
         text = str(_field(activity, "text", default="") or "").strip()
-        if mentioned:
-            text = strip_teams_bot_mention(text, activity)
         if not text:
             return
-
-        # Teams channel replies carry reply_to_id.  Group chats and personal
-        # chats are flat, so their debounce key remains the conversation ID.
-        thread_id = ""
-        if conversation_type in {"channel", "team", "teams"}:
-            thread_id = str(
-                _field(activity, "reply_to_id", "replyToId", "id", default="")
-                or ""
-            ).strip()
 
         async def send_text(reply: str) -> None:
             for chunk in split_message(reply, self.message_limit):
                 await ctx.send(chunk)
 
         self.dispatcher.submit(
-            conversation_key=teams_conversation_key(
-                identity, conversation_id, thread_id
-            ),
+            conversation_key=f"{identity.key}/{conversation_id}",
             identity=identity,
             text=text,
             send_text=send_text,

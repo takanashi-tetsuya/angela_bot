@@ -34,7 +34,8 @@ class OwnerConfig(_Model):
     @classmethod
     def _listify(cls, value: object) -> object:
         if isinstance(value, dict):
-            return {k: [str(v)] if isinstance(v, (str, int)) else [str(i) for i in v] for k, v in value.items()}
+            return {k.replace("-", "_"): [str(i).strip() for i in ([v] if isinstance(v, (str, int)) else v)
+                                           if str(i).strip()] for k, v in value.items()}
         return value
 
     @field_validator("timezone")
@@ -117,7 +118,12 @@ class EmbedderConfig(_Model):
         return os.environ.get(self.api_key_env, "") if self.api_key_env else ""
 
 
+class Library(_Model):
+    path: str = Field(min_length=1)
+
+
 class MemoryConfig(_Model):
+    libraries: dict[str, Library] = Field(default_factory=dict)
     embedder: EmbedderConfig
     recall_limit: int = Field(default=6, ge=0, le=30)
     min_score: float = Field(default=0.3, ge=0, le=1)
@@ -150,6 +156,7 @@ def _clock(value: str) -> time:
 
 class MindConfig(_Model):
     enabled: bool = True
+    psychology: bool = True
     # Reflect at least this often, and also once the owner has been quiet for idle_minutes after talking.
     reflection_minutes: int = Field(default=120, ge=10)
     idle_minutes: int = Field(default=20, ge=0, le=1440)
@@ -254,6 +261,11 @@ class PlatformsConfig(_Model):
     # Platforms whose outgoing replies get a model review before delivery.
     reviewed: list[str] = Field(default_factory=lambda: ["qq"])
 
+    @field_validator("enabled", "restricted", "reviewed")
+    @classmethod
+    def _canonical(cls, names: list[str]) -> list[str]:
+        return list(dict.fromkeys(name.replace("-", "_") for name in names))
+
 
 class Config(_Model):
     home: Path
@@ -269,6 +281,11 @@ class Config(_Model):
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
     perception: PerceptionConfig = Field(default_factory=PerceptionConfig)
     platforms: PlatformsConfig = Field(default_factory=PlatformsConfig)
+
+    @property
+    def managed_models(self) -> bool:
+        return (self.memory.embedder.base_url == "managed"
+                or any(route.base_url == "managed" for route in self.models.routes.values()))
 
     @property
     def data_dir(self) -> Path:

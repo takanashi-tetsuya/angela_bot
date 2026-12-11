@@ -9,7 +9,7 @@ from angela.tools import Tool
 from angela.tools.base import params
 
 from .conftest import FakeLLM, RecordingChannel, respond
-from .helpers import build_app
+from .helpers import build_app, live_context
 
 
 class Inbox:
@@ -80,10 +80,10 @@ async def test_old_cut_off_turn_is_reported_on_the_next_message(config, memory):
     assert app.assistant.resumable_turns(clock.utcnow()) == []
     assert app.assistant.s.events.turn(turn.id).status == "interrupted"
     await app.assistant.handle(Inbound(Identity("telegram", "42"), "おはよう"), RecordingChannel())
-    system = llm.requests[0]["messages"][0]["content"]
-    assert "cut off by a restart" in system and "send_mail" in system
+    live = live_context(llm.requests[0])
+    assert "cut off by a restart" in live and "send_mail" in live
     await app.assistant.handle(Inbound(Identity("telegram", "42"), "ありがとう"), RecordingChannel())
-    assert "cut off by a restart" not in llm.requests[1]["messages"][0]["content"]
+    assert "cut off by a restart" not in live_context(llm.requests[1])
 
 
 async def test_every_step_of_a_turn_is_recorded(config, memory):

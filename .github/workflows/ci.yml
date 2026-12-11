@@ -13,15 +13,14 @@ jobs:
         include:
           # The core alone: every optional import must stay optional.
           - name: core
-            extras: dev
-          # The extras the owner runs: real Pillow, Telegram and the desktop D-Bus bridge.
+            extras: --extra dev
+          # Load all messaging SDKs together so conflicting dependencies surface here.
           - name: extras
-            extras: dev,telegram,desktop,perception
+            extras: --all-extras
     name: test (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - run: uv venv -p 3.12
-      - run: uv pip install -e ".[${{ matrix.extras }}]"
+      - run: uv sync --locked --python 3.12 ${{ matrix.extras }}
       - run: .venv/bin/ruff check angela tests
       - run: .venv/bin/python -m pytest -q -m "not e2e"

@@ -6,6 +6,8 @@ logs/
 *.sqlite*
 *.db
 
+.cache/
+
 # Model weights
 *.gguf
 *.safetensors

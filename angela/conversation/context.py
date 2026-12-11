@@ -1,7 +1,7 @@
 """What the model sees of the conversation, sized in tokens against the real context window.
 
-The prompt is the system prompt (with the summary of older conversation), the raw
-messages since that summary, and the current turn. Recent turns also show their tool
+The prompt is the fixed system message, the summary of older conversation, the raw
+messages since that summary, and the current turn with its live data. Recent turns also show their tool
 calls and results again. When the prompt passes ``compact_at`` of the window, older
 messages are folded into a new summary, which is stored; the raw messages stay in
 the database and the model can still find them with ``search_history``.
@@ -9,7 +9,6 @@ the database and the model can still find them with ``search_history``.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,6 +20,7 @@ from angela.llm.tokens import estimate_messages, estimate_text
 
 from .events import RESULT_ID, EventStore, pair_tool_calls, read_hint
 from .history import History, Row
+from .prompt import REQUEST_CHARS, history_message
 
 log = logging.getLogger(__name__)
 
@@ -32,10 +32,10 @@ MESSAGE_CUTS = ((2000, 1000), (800, 400), (300, 100))
 # A single message is cut to this many characters when it is folded into the summary.
 LINE_CHARS = 4000
 CHUNK_MARGIN = 1.3
-# Marks the message that starts the current turn (the owner's message or a background instruction).
-# Keys starting with "_" never reach the server.
-CURRENT = "_current"
-LEFT_OUT = ("\n\n(Some earlier messages were left out of this request to fit the context window. "
+BACKGROUND_HISTORY = 20
+# The assistant's running summary is part of history, after the template's system and tools.
+SUMMARY = "_summary"
+LEFT_OUT = ("(Some earlier messages were left out of this request to fit the context window. "
             "Find them with search_history or search_tool_results.)")
 
 SUMMARIZE = """You maintain the running summary of a long conversation between the owner and their assistant, Angela.
@@ -68,40 +68,44 @@ class ContextManager:
             return None  # /clear came after it
         return Summary(int(row["upto_message_id"]), row["text"])
 
-    def _raw(self, before: int | None) -> list[Row]:
-        summary = self.summary()
-        start = max(self.history.floor(), summary.upto if summary else 0)
-        return self.history.rows(start, before)
+    def _raw(self, before: int | None, summary: Summary | None) -> list[Row]:
+        return self.history.rows(summary.upto if summary else self.history.floor(), before)
 
-    def conversation(self, before: int | None = None) -> tuple[str, list[dict[str, Any]]]:
-        """The summary text and the messages since it, with recent tool work shown again."""
+    def conversation(self, system: str, before: int | None = None, *, background: bool = False) -> list[dict[str, Any]]:
+        """Keep the system and summary first. Only replay messages newer than the summary."""
+        messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
         summary = self.summary()
-        rows = self._raw(before)
+        if summary:
+            label = "EARLIER CONVERSATION (summary, use search_history for originals)\n"
+            messages.append({"role": "assistant", "content": label + summary.text, SUMMARY: True})
+        if background:
+            recent = self.history.recent(BACKGROUND_HISTORY, after=summary.upto if summary else 0)
+            messages.extend(history_message(item, self.zone) for item in recent)
+            return messages
+
+        rows = self._raw(before, summary)
         newest_turns = [row.turn_id for row in reversed(rows) if row.message.role == "assistant" and row.turn_id]
         keep = set(list(dict.fromkeys(newest_turns))[: self.config.tool_trace_turns])
-        messages: list[dict[str, Any]] = []
         for row in rows:
             item = row.message
             if item.role == "assistant" and row.turn_id in keep:
                 messages.extend(self.events.trace(row.turn_id))
-            stamp = item.at.astimezone(self.zone).strftime("%m-%d %H:%M")
-            prefix = f"[{stamp} via {item.platform}] " if item.role == "user" else ""
-            messages.append({"role": item.role, "content": prefix + item.text})
-        return (summary.text if summary else ""), messages
+                keep.discard(row.turn_id)
+            messages.append(history_message(item, self.zone))
+        return messages
 
     # ---- sizing -----------------------------------------------------------
     def window(self) -> int:
         return self.llm.context_window("chat")
 
-    async def build(self, system: Callable[[str], str], current: list[dict[str, Any]],
+    async def build(self, system: str, current: dict[str, Any],
                     tools: list[dict[str, Any]], *, before: int | None = None,
                     owner_message_id: int | None = None) -> list[dict[str, Any]]:
         """System prompt, conversation and current messages: compacted when past ``compact_at`` of the window,
         then held to the hard limit by ``fit``."""
         limit = min(int(self.window() * self.config.compact_at), self.budget())
         for attempt in range(3):
-            summary, conversation = self.conversation(before)
-            messages = [{"role": "system", "content": system(summary)}, *conversation, *current]
+            messages = [*self.conversation(system, before), current]
             if await self.llm.count_tokens("chat", messages, tools) <= limit:
                 break
             if attempt == 2 or not await self.compact(
@@ -135,7 +139,7 @@ class ContextManager:
             return messages
         whole = messages
         for head, tail in MESSAGE_CUTS:
-            messages = [self._cut_owner_message(m, owner_message_id, head, tail) if m.get(CURRENT) else m
+            messages = [self._cut_owner_message(m, owner_message_id, head, tail) if REQUEST_CHARS in m else m
                         for m in whole]
             if await self._fits(messages, tools):
                 return messages
@@ -154,51 +158,64 @@ class ContextManager:
 
     def _cut_owner_message(self, message: dict[str, Any], message_id: int | None,
                            head: int, tail: int) -> dict[str, Any]:
-        content = message.get("content")
-        if not isinstance(content, str) or len(content) <= head + tail + 100:
+        length = message[REQUEST_CHARS]
+        if length <= head + tail + 100:
             return message
+        content = message["content"]
+        full = content[0]["text"] if isinstance(content, list) else content
+        text = full[-length:]
         where = (f"read it with read_full(source='message', id={message_id})" if message_id
                  else "it is saved in the conversation history")
-        cut = len(content) - head - tail
-        return {**message, "content": (f"{content[:head]}\n[... {cut} characters of the owner's message were cut to fit the context "
-                                       f"window; the full text is saved, {where}]\n{content[-tail:]}")}
+        cut = length - head - tail
+        shortened = (f"{text[:head]}\n[... {cut} characters of the request were cut to fit the context "
+                     f"window; the full text is saved, {where}]\n{text[-tail:]}")
+        full = full[:-length] + shortened
+        updated = [{**content[0], "text": full}, *content[1:]] if isinstance(content, list) else full
+        return {**message, "content": updated, REQUEST_CHARS: len(shortened)}
 
     async def _leave_out_oldest(self, messages: list[dict[str, Any]],
                                 tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Drop whole exchanges, oldest first, keeping the system prompt, the owner's current message and the
         newest step. An exchange is a user message, or an assistant message with the results of its calls."""
-        system, rest = messages[0], messages[1:]
+        has_summary = len(messages) > 1 and messages[1].get(SUMMARY)
+        rest = messages[2:] if has_summary else messages[1:]
         units: list[list[dict[str, Any]]] = []
         for message in rest:
             if message.get("role") == "tool" and units:
                 units[-1].append(message)
             else:
                 units.append([message])
-        starts = [i for i, unit in enumerate(units) if unit[0].get(CURRENT)]
+        starts = [i for i, unit in enumerate(units) if REQUEST_CHARS in unit[0]]
         steps = [i for i, unit in enumerate(units) if unit[0].get("role") == "assistant" and len(unit) > 1]
         protected = {len(units) - 1, *starts[-1:], *(i for i in steps[-1:] if not starts or i > starts[-1])}
         removable = [i for i in range(len(units)) if i not in protected]
-        dropped: set[int] = set()
+        if not removable:
+            return messages
+
+        # Never edit the system prompt to signal a shortened history.
+        note = messages[1]["content"] if has_summary else ""
+        if not note.endswith(LEFT_OUT):
+            note = (note + "\n\n" if note else "") + LEFT_OUT
+        prefix = [messages[0], {"role": "assistant", "content": note, SUMMARY: True}]
+        candidate = messages
         step = max(1, len(removable) // 8)
-        while removable:
-            dropped.update(removable[:step])
-            removable = removable[step:]
-            kept = [m for i, unit in enumerate(units) if i not in dropped for m in unit]
-            candidate = [{**system, "content": str(system.get("content") or "") + LEFT_OUT}, *kept]
+        for start in range(0, len(removable), step):
+            for i in removable[start:start + step]:
+                units[i] = []
+            candidate = [*prefix, *(m for unit in units for m in unit)]
             if await self._fits(candidate, tools):
-                return candidate
-        kept = [m for i, unit in enumerate(units) if i not in dropped for m in unit]
-        return [{**system, "content": str(system.get("content") or "") + (LEFT_OUT if dropped else "")}, *kept]
+                break
+        return candidate
 
     # ---- compaction ---------------------------------------------------------
     async def compact(self, before: int | None = None, *, keep: int | None = None) -> bool:
         """Fold all but the newest ``keep`` raw messages into the summary. Returns False if nothing moved."""
         keep = self.config.keep_recent_messages if keep is None else keep
-        rows = self._raw(before)
+        previous = self.summary()
+        rows = self._raw(before, previous)
         fold = rows[: max(0, len(rows) - keep)]
         if not fold:
             return False
-        previous = self.summary()
         lines = []
         for row in fold:
             stamp = row.message.at.astimezone(self.zone).strftime("%Y-%m-%d %H:%M")

@@ -77,15 +77,6 @@ def google_chat_identity(
     )
 
 
-def google_chat_space_allows(*, is_direct: bool, mode: str) -> bool:
-    normalized = mode.strip().casefold()
-    if normalized not in {"direct", "mentions"}:
-        raise ValueError("GOOGLE_CHAT_SPACE_MODE must be direct or mentions")
-    # Chat interaction endpoints deliver group MESSAGE events only when the
-    # app was invoked (normally @mentioned or called by a command).
-    return is_direct or normalized == "mentions"
-
-
 class GoogleChatOidcVerifier:
     """Verify the endpoint-URL OIDC mode documented for Google Chat apps."""
 
@@ -189,7 +180,6 @@ class GoogleChatAdapter:
         allowed_users: set[str] | None = None,
         allowed_spaces: set[str] | None = None,
         allowed_domains: set[str] | None = None,
-        space_mode: str = "direct",
         message_limit: int = 8_000,
         max_body_bytes: int = 1_048_576,
     ):
@@ -199,8 +189,6 @@ class GoogleChatAdapter:
         self.app_scope = app_scope.strip()
         if not self.app_scope:
             raise ValueError("Google Chat app scope is required")
-        google_chat_space_allows(is_direct=True, mode=space_mode)
-        self.space_mode = space_mode.strip().casefold()
         self.allowed_users = set(allowed_users or ())
         self.allowed_spaces = set(allowed_spaces or ())
         self.allowed_domains = set(allowed_domains or ())
@@ -262,11 +250,7 @@ class GoogleChatAdapter:
             or (self.allowed_domains and domain_id not in self.allowed_domains)
         ):
             return None
-        space_type = str(space.get("type", "")).upper()
-        is_direct = space_type in {"DM", "DIRECT_MESSAGE"}
-        if not google_chat_space_allows(
-            is_direct=is_direct, mode=self.space_mode
-        ):
+        if str(space.get("spaceType") or space.get("type")).upper() not in {"DM", "DIRECT_MESSAGE"}:
             return None
         text = str(message.get("argumentText") or message.get("text") or "").strip()
         if not text:
@@ -394,7 +378,6 @@ async def start_google_chat_adapter(
             allowed_domains=whitelist_values(
                 "google_chat", "GOOGLE_CHAT_ALLOWED_DOMAINS"
             ),
-            space_mode=os.getenv("GOOGLE_CHAT_SPACE_MODE", "direct"),
             message_limit=message_limit,
             max_body_bytes=max_body_bytes,
         )
