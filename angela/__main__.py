@@ -71,7 +71,7 @@ def setup(home: Path) -> int:
 def check(config) -> int:
     problems = 0
     print(f"home: {config.home}")
-    for task in ("chat", "fast", "memory", "guardian"):
+    for task in ("chat", "fast", "memory", "guardian", "vision"):
         print(f"model {task}: " + " -> ".join(f"{r.model} @ {r.base_url}" for r in config.models.chain(task)))
     print(f"embedder: {config.memory.embedder.model} ({config.memory.embedder.dims} dims)")
     if config.sandbox.enabled:
@@ -87,6 +87,21 @@ def check(config) -> int:
         if key not in ("whatsapp", "messenger") and not config.owner.ids.get(key):
             print(f"  no owner id for {name}: add it under [owner.ids] or Angela will ignore every message there")
             problems += 1
+    if config.voice.engine != "off" or config.voice.microphone:
+        from angela.voice import build_engine, build_recognizer
+
+        for label, part in (("voice", build_engine(config)), ("microphone", build_recognizer(config))):
+            if part is not None:
+                problem = part.problem()
+                print(f"{label}: {problem or 'ok'}")
+                problems += problem is not None
+    if config.perception.enabled:
+        vision = config.models.chain("vision")
+        capture = config.perception.capture[:1] or ["spectacle", "grim"]
+        tools = [name for name in capture if shutil.which(name)]
+        print("screen: vision " + (" -> ".join(r.model for r in vision) or "MISSING (set vision = true on a route)")
+              + ", capture " + (", ".join(tools) or "MISSING"))
+        problems += not vision or not tools
     print("owner ids: " + (", ".join(f"{k}={len(v)}" for k, v in config.owner.ids.items()) or "none"))
     return 1 if problems else 0
 

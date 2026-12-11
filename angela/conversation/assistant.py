@@ -11,6 +11,7 @@ from angela.infra import clock
 from angela.llm import LLM, LLMError
 from angela.memory import MemoryItem, MemoryService
 from angela.mind.store import MindStore
+from angela.perception import ScreenReader, screen
 from angela.persona.persona import Persona
 from angela.sandbox.approvals import Approval
 from angela.sandbox.service import Outcome, Sandbox
@@ -38,6 +39,7 @@ class Services:
     tools: ToolRegistry
     notifier: Notifier
     sandbox: Sandbox | None = None
+    screen: ScreenReader | None = None
 
 
 class Assistant:
@@ -89,7 +91,8 @@ class Assistant:
         context = prompt.TurnContext(
             now=now.astimezone(config.owner.zone), platform=platform, owner_name=config.owner.name,
             memories=tuple(memories), thoughts=tuple(self.s.mind.recent_thoughts(3)),
-            tasks=tuple(task.describe(config.owner.zone) for task in self.s.mind.active_tasks()))
+            tasks=tuple(task.describe(config.owner.zone) for task in self.s.mind.active_tasks()),
+            screen=screen.context_line(self.s.mind, config, now))
         stamp = now.astimezone(config.owner.zone).strftime("%m-%d %H:%M")
         messages = [
             {"role": "system", "content": prompt.system_prompt(self.s.persona, context)},

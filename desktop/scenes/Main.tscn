@@ -1,4 +1,4 @@
-[gd_scene load_steps=15 format=3]
+[gd_scene load_steps=14 format=3]
 
 [ext_resource type="Script" path="res://scripts/DesktopWindow.gd" id="1"]
 [ext_resource type="PackedScene" path="res://scenes/Avatar.tscn" id="2"]
@@ -9,7 +9,6 @@
 
 [ext_resource type="Script" path="res://scripts/DesktopMotion.gd" id="7"]
 
-[ext_resource type="Script" path="res://scripts/ToolArguments.gd" id="ToolArgs"]
 [ext_resource type="Script" path="res://scripts/WaylandInputRegion.gd" id="InputRegion"]
 
 [ext_resource type="PackedScene" path="res://scenes/MotionDebugPanel.tscn" id="Debug"]
@@ -101,6 +100,3 @@ script = ExtResource("7")
 
 [node name="WaylandInputRegion" type="Node" parent="."]
 script = ExtResource("InputRegion")
-
-[node name="ToolArguments" type="ConfirmationDialog" parent="."]
-script = ExtResource("ToolArgs")

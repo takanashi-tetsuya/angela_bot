@@ -36,7 +36,7 @@ func _process(_delta: float) -> void:
 		if now < _retry_at:
 			return
 		_peer = WebSocketPeer.new()
-		var features := "X-Angela-Features: avatar.behavior, speech.performance, voice.segment.v1, autonomy.v1, autonomy.speech-status.v1, mind.board.v1"
+		var features := "X-Angela-Features: avatar.behavior, speech.performance, voice.segment.v1, autonomy.v1, autonomy.speech-status.v1"
 		if preload("res://scripts/VoiceControls.gd").input_experiment_enabled():
 			features += ", voice.live.v2"
 		_peer.handshake_headers = PackedStringArray([features])

@@ -83,3 +83,25 @@ async def test_mind_off_skips_reflection(config, memory):
     app = build_app(config, FakeLLM(), memory)
     app.assistant.s.mind.set_setting("mind_enabled", "0")
     assert (await app.mind.reflect()).startswith("skipped")
+
+
+def test_migration_keeps_tasks_and_allows_glances(tmp_path):
+    import sqlite3
+    from importlib import resources
+
+    from angela.infra.db import Database
+
+    path = tmp_path / "old.sqlite"
+    conn = sqlite3.connect(path)
+    conn.executescript(resources.files("angela.infra.migrations").joinpath("001_initial.sql").read_text())
+    conn.execute("INSERT INTO tasks(kind, text, next_run_at, created_by, created_at) "
+                 "VALUES ('reminder', 'call mom', '2026-12-12T00:00:00+00:00', 'owner', '2026-12-11T00:00:00+00:00')")
+    conn.execute("PRAGMA user_version=1")
+    conn.commit()
+    conn.close()
+    db = Database(path)
+    assert db.one("SELECT text FROM tasks")["text"] == "call mom"
+    db.execute("INSERT INTO tasks(kind, text, next_run_at, created_by, created_at) "
+               "VALUES ('glance', 'glance', '2026-12-12T00:00:00+00:00', 'system', '2026-12-11T00:00:00+00:00')")
+    assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    db.close()

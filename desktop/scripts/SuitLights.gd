@@ -4,11 +4,9 @@ extends RefCounted
 var lights: Array[BaseMaterial3D] = []
 var _colors: Array[Color] = []
 var _last_level := -1.0
-var pmx_materials
 
 
-func _init(meshes: Array[MeshInstance3D], appearance = null) -> void:
-	pmx_materials = appearance
+func _init(meshes: Array[MeshInstance3D]) -> void:
 	for mesh in meshes:
 		for surface in mesh.mesh.get_surface_count():
 			var source := mesh.get_active_material(surface) as BaseMaterial3D
@@ -21,7 +19,7 @@ func _init(meshes: Array[MeshInstance3D], appearance = null) -> void:
 
 
 func has_indicators() -> bool:
-	return not lights.is_empty() or (pmx_materials != null and pmx_materials.controls.has(pmx_materials.LIGHT))
+	return not lights.is_empty()
 
 
 func update(clock: float, deployed: float) -> void:
@@ -30,8 +28,6 @@ func update(clock: float, deployed: float) -> void:
 	if absf(level - _last_level) < 0.015:
 		return
 	_last_level = level
-	if pmx_materials:
-		pmx_materials.set_automatic_light(level)
 	for i in lights.size():
 		var c := _colors[i]
 		lights[i].albedo_color = Color(c.r, c.g * (1.0 - 0.23 * level), c.b * (1.0 - 0.43 * level), c.a)

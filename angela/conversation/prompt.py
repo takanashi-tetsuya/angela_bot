@@ -34,6 +34,7 @@ class TurnContext:
     memories: tuple[MemoryItem, ...] = ()
     thoughts: tuple[str, ...] = ()
     tasks: tuple[str, ...] = ()
+    screen: str = ""
 
 
 def system_prompt(persona: Persona, context: TurnContext) -> str:
@@ -51,6 +52,9 @@ def system_prompt(persona: Persona, context: TurnContext) -> str:
                      + "\n".join(f"- {text}" for text in context.thoughts))
     if context.tasks:
         parts.append("SCHEDULED TASKS\n" + "\n".join(f"- {text}" for text in context.tasks))
+    if context.screen:
+        parts.append("WHAT YOU LAST SAW ON THE OWNER'S SCREEN (your own glance; mention it only if it fits)\n"
+                     + context.screen)
     return "\n\n".join(parts)
 
 

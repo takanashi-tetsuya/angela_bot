@@ -11,6 +11,7 @@ from angela.conversation.commands import mind_enabled
 from angela.domain import Action, Emotion, Reply
 from angela.infra import clock
 from angela.llm import LLMError
+from angela.perception import screen
 
 from .store import ScheduledTask
 
@@ -50,7 +51,9 @@ class Mind:
         self._wake.set()
 
     async def run(self) -> None:
-        self.s.mind.ensure_reflection(self.s.config.mind.reflection_minutes, clock.utcnow())
+        now = clock.utcnow()
+        self.s.mind.ensure_system_task("reflection", self.s.config.mind.reflection_minutes, now)
+        self.s.mind.ensure_system_task("glance", self.s.config.perception.watch_minutes if self.s.screen else 0, now)
         while True:
             now = clock.utcnow()
             for task in self.s.mind.due_tasks(now):
@@ -75,12 +78,29 @@ class Mind:
                     f"Scheduled research the owner asked for is due now: {task.text!r}. Research it with your "
                     "tools, then report what you found, briefly, with sources.",
                     fallback="") or "undelivered"
+            elif task.kind == "glance":
+                result = await self.glance()
             else:
                 result = await self.reflect()
         except Exception as exc:  # noqa: BLE001 - one failed task must not stop the clock
             log.exception("task %s failed", task.id)
             result = f"error: {exc}"
         self.s.mind.finish_run(task, result[:500], now)
+
+    async def glance(self) -> str:
+        """Look at the screen once and keep a one- or two-sentence note; nothing is said to the owner."""
+        if self.s.screen is None or not screen.watching(self.s.mind):
+            return "skipped: not watching"
+        now = clock.utcnow()
+        if self.s.config.mind.is_quiet(now.astimezone(self.s.config.owner.zone).time()):
+            return "skipped: quiet hours"
+        try:
+            note = await self.s.screen.describe(sentences=2)
+        except (OSError, TimeoutError, LLMError) as exc:
+            return f"error: {exc}"
+        if note:
+            screen.remember(self.s.mind, note, now)
+        return "noted"
 
     async def reflect(self) -> str:
         if not mind_enabled(self.assistant):
@@ -89,7 +109,8 @@ class Mind:
         now = clock.utcnow()
         context = prompt.TurnContext(now=now.astimezone(config.owner.zone), platform="reflection",
                                      owner_name=config.owner.name,
-                                     thoughts=tuple(self.s.mind.recent_thoughts(5)))
+                                     thoughts=tuple(self.s.mind.recent_thoughts(5)),
+                                     screen=screen.context_line(self.s.mind, config, now))
         language = self.s.persona.reply_language
         messages = [
             {"role": "system", "content": prompt.system_prompt(self.s.persona, context)},

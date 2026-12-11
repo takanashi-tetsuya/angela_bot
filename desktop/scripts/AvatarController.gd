@@ -75,7 +75,7 @@ func _ready() -> void:
 	local_pose.model = model
 	local_pose.set_performance(motion)
 	model.skeleton.add_child(local_pose)
-	local_pose.suit_lights = SuitLights.new(model.meshes, model.pmx_materials)
+	local_pose.suit_lights = SuitLights.new(model.meshes)
 	_sync_behavior()
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--action="):
@@ -128,6 +128,10 @@ func set_action(action: String) -> void:
 	if motion.has_base(action):
 		_target_action = action
 		_apply_motion()
+
+
+func target_action() -> String:
+	return _target_action
 
 
 func set_window_walking(active: bool) -> void:

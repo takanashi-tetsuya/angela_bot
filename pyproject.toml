@@ -19,6 +19,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+perception = ["Pillow>=10,<13"]
+desktop = ["dbus-next>=0.2.3,<0.3; sys_platform == 'linux'"]
 dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.6"]
 telegram = ["python-telegram-bot>=22.8,<23"]
 qq = ["qqbot-agent-sdk>=1.2,<2"]
@@ -42,7 +44,8 @@ angela = "angela.__main__:main"
 include = ["angela", "angela.*"]
 
 [tool.setuptools.package-data]
-"angela" = ["persona/*.toml", "sandbox/guardian_prompts/*.md", "infra/migrations/*.sql"]
+"angela" = ["persona/*.toml", "sandbox/guardian_prompts/*.md", "infra/migrations/*.sql",
+            "surfaces/desktop/kwin/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

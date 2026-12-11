@@ -28,10 +28,6 @@ theme_override_colors/font_color = Color(0.65, 0.78, 0.83, 1)
 theme_override_font_sizes/font_size = 13
 text = "離線"
 
-[node name="Tools" type="MenuButton" parent="Layout/Header"]
-text = "工具"
-disabled = true
-
 [node name="Close" type="Button" parent="Layout/Header"]
 text = "×"
 tooltip_text = "收起對話框"

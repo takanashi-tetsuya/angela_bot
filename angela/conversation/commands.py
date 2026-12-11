@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from angela.perception import screen
+
 if TYPE_CHECKING:
     from .assistant import Assistant
 
@@ -15,6 +17,7 @@ HELP = """使えるコマンド:
 /approvals 確認待ちの操作
 /approve <ID> ・ /deny <ID> 操作を許可・拒否
 /mind on|off 自分から話しかけるかどうか
+/screen on|off ときどき画面をのぞくかどうか
 /status 状態"""
 
 
@@ -81,6 +84,16 @@ async def run(assistant: Assistant, line: str, platform: str) -> str:
             return "自分からも話しかけるね。" if arg == "on" else "しばらく自分からは話しかけないでおくね。"
         state = "オン" if mind_enabled(assistant) else "オフ"
         return f"今は{state}だよ。/mind on か /mind off で切り替えられるよ。"
+    if name == "/screen":
+        if s.screen is None or not s.config.perception.watch_minutes:
+            return "画面をのぞく機能は今使っていないよ（config.toml の [perception]）。"
+        if arg in ("on", "off"):
+            s.mind.set_setting(screen.WATCH_KEY, "1" if arg == "on" else "0")
+            if arg == "off":
+                s.mind.set_setting(screen.NOTE_KEY, "")
+            return "ときどき画面をのぞくね。" if arg == "on" else "画面はのぞかないでおくね。前に見たメモも消したよ。"
+        state = "オン" if screen.watching(s.mind) else "オフ"
+        return f"今は{state}だよ。/screen on か /screen off で切り替えられるよ。"
     if name == "/status":
         models = ", ".join(route.model for route in s.config.models.chain("chat"))
         sandbox = "オン" if s.sandbox is not None else "オフ"

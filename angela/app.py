@@ -17,6 +17,7 @@ from angela.memory import MemoryService
 from angela.memory.service import Mem0Memory
 from angela.mind.scheduler import Mind
 from angela.mind.store import MindStore
+from angela.perception import build_screen_reader, screen_tools
 from angela.persona.persona import load_persona
 from angela.sandbox.approvals import ApprovalStore
 from angela.sandbox.guardian import Guardian
@@ -65,9 +66,14 @@ def build(config: Config, *, memory: MemoryService | None = None, llm: LLM | Non
         sandbox = Sandbox(PodmanRunner(config.sandbox, workspace), Guardian(llm, config.sandbox),
                           ApprovalStore(db), Workspace(workspace))
         tools.extend(sandbox_tools(sandbox))
+    screen = build_screen_reader(config, llm)
+    if screen is not None:
+        if problem := screen.problem():
+            log.warning("screen perception is on but cannot work: %s", problem)
+        tools.extend(screen_tools(screen, store))
     services = Services(config=config, persona=load_persona(config.persona), llm=llm, memory=memory,
                         history=History(db), mind=store, tools=tools,
-                        notifier=Notifier(config.mind.notify_platform), sandbox=sandbox)
+                        notifier=Notifier(config.mind.notify_platform), sandbox=sandbox, screen=screen)
     assistant = Assistant(services)
     return App(config, db, llm, assistant, Mind(assistant))
 
@@ -97,9 +103,12 @@ async def serve(app: App, *, console: bool = False, desktop: bool = False) -> in
             if desktop:
                 from angela.surfaces.desktop.launcher import run_godot
                 from angela.surfaces.desktop.server import DesktopServer
+                from angela.voice import build_engine, build_recognizer
 
                 token = secrets.token_urlsafe(32)
-                server = DesktopServer(app.assistant, token, app.config.desktop.host, app.config.desktop.port)
+                server = DesktopServer(app.assistant, token, app.config.desktop.host, app.config.desktop.port,
+                                       engine=build_engine(app.config), recognizer=build_recognizer(app.config),
+                                       wander_minutes=app.config.desktop.wander_minutes)
                 port = await server.start()
                 stack.push_async_callback(server.close)
                 exit_code = await run_godot(app.config, port, token)

@@ -2,17 +2,22 @@
 
 Angela 是只服務一位主人的個人助理與桌面角色。她在桌面（Godot）和各聊天平台上是同一個人：同一段對話、同一份記憶、同一個排程。
 
-> 這是 `rewrite/v2` 分支：從空目錄完全重構。語音、螢幕感知和桌面 UI 整理屬於下一階段，見文末。
+> 這是 `rewrite/v2` 分支：從空目錄完全重構。
 
 ## 架構
 
 ```
 聊天平台 ×14 ─┐                       ┌─ 工具：搜尋、網頁、天氣、記憶、排程
 桌面 (Godot) ─┼─► Assistant（單一對話）─► AgentLoop ─┤
-終端機 ───────┘        │                  └─ 沙盒：Podman ＋ Guardian 自動複核
+終端機 ───────┘        │                  ├─ 沙盒：Podman ＋ Guardian 自動複核
+                       │                  └─ 看畫面（選用）
                        ├─ History（SQLite，所有平台共用一段）
                        ├─ Mem0 記憶（內嵌 Qdrant）
-                       └─ Mind：提醒、定時研究、反思與主動訊息
+                       └─ Mind：提醒、定時研究、反思、主動訊息、瞄一眼畫面
+
+桌面伺服器 ─┬─ 語音：Stellar 或 qwen_tts（同一介面）、麥克風（whisper-cli，選用）
+            ├─ 閒時走動
+            └─ 啟動器：Wayland 透明覆蓋（原生輸入區域 ＋ KWin 置頂／視線／走路），失敗就開一般視窗
 ```
 
 - **一個行程、一個設定檔、一個資料庫。** `config.toml` 放設定，`.env` 放密鑰和各平台選項，`data/angela.sqlite` 放所有狀態，遷移以編號 SQL 檔管理。
@@ -20,6 +25,9 @@ Angela 是只服務一位主人的個人助理與桌面角色。她在桌面（G
 - **一位主人。** 每個平台只接受 `[owner.ids]` 裡的帳號，其他人一律忽略。
 - **人設保持日語，其餘提示詞用英語。** 人設在 `angela/persona/angela.toml`，回覆給主人用日語。
 - **敏感話題過濾。** `qq`、`wecom`、`dingtalk`、`lark` 的訊息先經話題過濾；QQ 的回覆再經模型審核，不明確放行就不送出。
+- **語音（選用）。** `[voice] engine` 選 `stellar` 或 `qwen`，桌面的「朗讀」打開後逐句合成、邊合成邊播放，嘴型跟著音量動。`microphone = true` 時桌面出現麥克風，講話會打斷她正在準備的回覆。
+- **螢幕感知（選用）。** `[perception] enabled = true` 後，你請她看畫面時她會截圖交給 vision 路線描述；`watch_minutes` 大於 0 時她會定時瞄一眼，只留一兩句文字筆記放進下一輪的背景，截圖用完即刪。`/screen off` 隨時關掉並清掉筆記。
+- **桌面。** 在 Wayland 上是透明覆蓋：只有她身體的像素接收滑鼠；KDE 上還會置頂、眼睛跟著游標、閒時左右走幾步。其他環境或原生擴充編譯失敗時改開一般視窗。角色只吃 GLB／VRM。
 - **沙盒。** Angela 可以執行命令和寫檔，全部在無網路、無權限的 rootless Podman 容器裡，只有 `/workspace` 會保留。每個動作先由 Guardian（Codex 的審核政策）評估，放行才執行；被拒或審核失敗時交給主人用 `/approve` 或 `/deny` 決定，桌面會跳出確認視窗。
 
 ## 目錄
@@ -35,7 +43,9 @@ angela/
   tools/          搜尋、網頁、天氣、記憶、排程
   sandbox/        Podman、Guardian、待確認操作
   mind/           排程器與反思
-  surfaces/       console、desktop（WebSocket ＋ Godot 啟動器）、platforms（14 個平台）
+  voice/          TTS 引擎（Stellar、qwen_tts）、語音辨識、逐句切分
+  perception/     截圖與畫面描述
+  surfaces/       console、desktop（WebSocket、語音、Godot 啟動器、KWin 腳本）、platforms（14 個平台）
 desktop/          Godot 專案
 tests/
 ```
@@ -53,14 +63,16 @@ uv pip install -e ".[telegram]"      # 依需要加 qq、discord、slack…
 .venv/bin/angela check
 .venv/bin/angela run                 # 只跑聊天平台
 .venv/bin/angela console             # 同時在終端機聊天
-.venv/bin/angela desktop             # 同時開啟桌面角色（需要 Godot 4）
+.venv/bin/angela desktop             # 同時開啟桌面角色（需要 Godot 4.7.2）
 ```
+
+桌面覆蓋模式需要 C++17 編譯器和 `libwayland-dev`，KDE 的 KWin 功能還需要 `uv pip install -e ".[desktop]"`。畫面縮圖需要 `".[perception]"`。
 
 開啟沙盒：在 `config.toml` 設 `[sandbox] enabled = true`，安裝 rootless Podman，再執行一次 `angela setup` 下載映像。
 
 ## 指令
 
-在任何平台輸入：`/help`、`/clear`、`/memory [關鍵字]`、`/forget <ID>`、`/tasks`、`/cancel <ID>`、`/approvals`、`/approve <ID>`、`/deny <ID>`、`/mind on|off`、`/status`。
+在任何平台輸入：`/help`、`/clear`、`/memory [關鍵字]`、`/forget <ID>`、`/tasks`、`/cancel <ID>`、`/approvals`、`/approve <ID>`、`/deny <ID>`、`/mind on|off`、`/screen on|off`、`/status`。
 
 ## 開發
 
@@ -70,9 +82,7 @@ uv pip install -e ".[dev,telegram]"
 .venv/bin/python -m pytest -q
 ```
 
-## 下一階段
+## 之後
 
-- 語音：Stellar 與 qwen_tts 共用一個 TTS 介面，麥克風作為選用功能。
-- 螢幕感知與自主行走，作為選用模組。
-- 桌面：KDE Wayland 透明覆蓋模式與 KWin 通道（目前先開一般視窗），移除舊選單和 PMX 載入，改為離線轉成 GLB／VRM。
 - 舊資料遷移（之後再處理，必要時手動）。
+- PMX 角色請先離線轉成 GLB／VRM。

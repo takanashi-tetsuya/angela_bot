@@ -7,7 +7,8 @@ from datetime import datetime, timedelta
 from angela.infra import clock
 from angela.infra.db import Database
 
-KINDS = ("reminder", "research", "reflection")
+KINDS = ("reminder", "research", "reflection", "glance")
+SYSTEM_KINDS = ("reflection", "glance")
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,10 +86,16 @@ class MindStore:
                                  (task_id,))
         return cursor.rowcount > 0
 
-    def ensure_reflection(self, minutes: int, now: datetime) -> None:
-        row = self.db.one("SELECT id FROM tasks WHERE kind = 'reflection' AND created_by = 'system' AND active = 1")
-        if row is None:
-            self.add_task("reflection", "reflect", now + timedelta(minutes=minutes),
+    def ensure_system_task(self, kind: str, minutes: int, now: datetime) -> None:
+        """Keep exactly one repeating system task of this kind; minutes == 0 retires it."""
+        if kind not in SYSTEM_KINDS:
+            raise ValueError(f"{kind} is not a system task")
+        row = self.db.one("SELECT id FROM tasks WHERE kind = ? AND created_by = 'system' AND active = 1", (kind,))
+        if minutes <= 0:
+            if row is not None:
+                self.db.execute("UPDATE tasks SET active = 0 WHERE id = ?", (row["id"],))
+        elif row is None:
+            self.add_task(kind, kind, now + timedelta(minutes=minutes),
                           interval_seconds=minutes * 60, created_by="system")
         else:
             self.db.execute("UPDATE tasks SET interval_seconds = ? WHERE id = ?", (minutes * 60, row["id"]))

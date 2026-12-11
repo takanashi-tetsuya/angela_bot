@@ -64,7 +64,7 @@ class RouteConfig(_Model):
         return os.environ.get(self.api_key_env, "") if self.api_key_env else ""
 
 
-Task = Literal["chat", "fast", "memory", "guardian"]
+Task = Literal["chat", "fast", "memory", "guardian", "vision"]
 
 
 class ModelsConfig(_Model):
@@ -83,7 +83,9 @@ class ModelsConfig(_Model):
         return self
 
     def chain(self, task: Task) -> list[RouteConfig]:
-        return [self.routes[name] for name in self.tasks.get(task) or self.tasks["chat"]]
+        routes = [self.routes[name] for name in self.tasks.get(task) or self.tasks["chat"]]
+        # Images only go to routes that declare they can read them.
+        return [route for route in routes if route.vision] if task == "vision" else routes
 
 
 class EmbedderConfig(_Model):
@@ -161,6 +163,54 @@ class DesktopConfig(_Model):
     # Godot 4 editor binary, and an optional GLB or VRM avatar file.
     godot: str = "godot"
     avatar: str = ""
+    # On KDE Plasma Wayland: a borderless, click-through overlay that stays on top
+    # and can walk along the desktop. Elsewhere, or when it cannot start, a normal window.
+    overlay: bool = True
+    # Follow the pointer across the whole screen (KDE overlay only).
+    screen_gaze: bool = True
+    # Take a short walk now and then while idle: a random wait in [min, max] minutes. [] turns it off.
+    wander_minutes: list[float] = Field(default_factory=lambda: [4.0, 12.0])
+
+    @field_validator("wander_minutes")
+    @classmethod
+    def _valid_wander(cls, value: list[float]) -> list[float]:
+        if value and (len(value) != 2 or not 0.5 <= value[0] <= value[1] <= 240):
+            raise ValueError("wander_minutes must be [] or [min, max] with 0.5 <= min <= max <= 240")
+        return value
+
+
+class VoiceConfig(_Model):
+    """Spoken replies on the desktop, and optional microphone input."""
+
+    # "stellar" (the local emotion voice pack), "qwen" (the qwen_tts command) or "off".
+    engine: Literal["off", "stellar", "qwen"] = "off"
+    stellar_dir: str = "local_assets/voice/stellar"
+    qwen_binary: str = ".cache/voice/qwen3-tts/qwen_tts"
+    # Directory of the engine's presets; empty means the binary's own directory.
+    qwen_assets: str = ""
+    qwen_model: str = ".cache/voice/qwen3-tts/qwen3-tts-0.6b"
+    # Optional speaker embedding (.bin). Empty uses the built-in Japanese voice.
+    qwen_speaker: str = ""
+    # Set for a fine-tuned CustomVoice model that should use only the speaker embedding.
+    qwen_xvector_only: bool = False
+    qwen_device: Literal["cpu", "cuda"] = "cpu"
+    # Microphone input on the desktop, recognized locally with whisper.cpp.
+    microphone: bool = False
+    whisper_binary: str = "whisper-cli"
+    whisper_model: str = "data/models/whisper/ggml-small-q5_1.bin"
+    # A smaller model for the live captions while you speak; empty uses whisper_model.
+    whisper_preview_model: str = "data/models/whisper/ggml-tiny-q5_1.bin"
+
+
+class PerceptionConfig(_Model):
+    """Optional screen awareness. Screenshots go only to routes with ``vision = true``."""
+
+    enabled: bool = False
+    # Capture command with {output} for the PNG path. Empty tries spectacle (KDE), then grim.
+    capture: list[str] = Field(default_factory=list)
+    # Glance at the screen every N minutes and keep a one-line note; 0 means only when asked.
+    watch_minutes: int = Field(default=0, ge=0, le=1440)
+    max_width: int = Field(default=1280, ge=320, le=3840)
 
 
 class PlatformsConfig(_Model):
@@ -182,6 +232,8 @@ class Config(_Model):
     tools: ToolsConfig = Field(default_factory=ToolsConfig)
     sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
     desktop: DesktopConfig = Field(default_factory=DesktopConfig)
+    voice: VoiceConfig = Field(default_factory=VoiceConfig)
+    perception: PerceptionConfig = Field(default_factory=PerceptionConfig)
     platforms: PlatformsConfig = Field(default_factory=PlatformsConfig)
 
     @property
