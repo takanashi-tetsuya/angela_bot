@@ -1,0 +1,42 @@
+# ./start manages both local servers. No API keys or messaging credentials needed.
+[owner]
+timezone = "Asia/Tokyo"
+[owner.ids]
+# telegram = "123456789"
+
+[platforms]
+enabled = []
+
+[models.routes.local]
+base_url = "managed"
+model = "local"
+vision = true
+context_window = 16384
+timeout_seconds = 300
+
+[models.tasks]
+chat = ["local"]
+
+[memory]
+plan_recall = false
+
+[memory.embedder]
+base_url = "managed"
+model = "embedding"
+dims = 1024
+
+[voice]
+engine = "qwen"
+qwen_resident = true
+microphone = false
+
+[logging]
+api_requests = false
+
+[tools]
+web = true
+weather = true
+
+# Optional private documents, searched only on request.
+# [memory.libraries.books]
+# path = "data/books"

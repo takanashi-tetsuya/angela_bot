@@ -1,37 +1,137 @@
-schema_version = 1
+# Angela configuration. Secrets (API keys, bot tokens) go in .env, never here.
 
-[models]
-mode = "auto"
-# For GPT-5.4 → GPT-5.4 mini with OPENAI_API_KEY in .env:
-# mode = "configured"
-# profile = "config/openai.toml"
-# For desktop without cloud models, use mode = "local".
-# For an existing local llama-server, use these instead:
-# mode = "configured"
-# profile = "qwen4.local.toml"
-# Copy services/core/chatbot/config/qwen4_loopback.example.toml to that path.
+persona = "angela"          # built-in persona name, or a path to a .toml persona file
 
-[memory]
-# Local lexical vectors need neither model weights nor credentials.
-embedding = "lexical"
-# embedding = "bge-m3"
+[owner]
+name = ""                   # what Angela calls you; empty lets the persona decide
 timezone = "Asia/Tokyo"
+# Your own account ID on each platform. Messages from anyone else are ignored.
+# QQ IDs include the scene, for example "c2c:YOUR_OPENID".
+[owner.ids]
+telegram = []
+# qq = ["c2c:..."]
+# discord = ["123456789012345678"]
 
-# [memory.libraries.my_documents]
-# path = "data/libraries/my_documents.jsonl"
-# readers = ["telegram:123456789", "desktop:local"]
+# ---- models -------------------------------------------------------------
+# Every route speaks the OpenAI-compatible /chat/completions protocol with tool calls.
+[models.routes.main]
+base_url = "https://api.openai.com/v1"
+model = "gpt-5.1"
+api_key_env = "OPENAI_API_KEY"
+vision = true
+context_window = 400000
+max_output_tokens = 4096    # the reply's limit: kept free in the window and sent with each request
+output_tokens_param = "max_completion_tokens"   # OpenAI's reasoning models reject max_tokens
 
-[platforms.telegram]
+[models.routes.local]
+base_url = "http://127.0.0.1:8080/v1"
+model = "local"
+timeout_seconds = 300
+context_window = 131072     # what llama-server was started with (-c 131072)
+max_output_tokens = 4096
+tokenize_url = "http://127.0.0.1:8080/tokenize"   # exact token counts; leave out to estimate
+
+# Each task lists routes in order; the next is tried when one fails.
+# Tasks left out fall back to the chat list.
+[models.tasks]
+chat = ["main", "local"]
+fast = ["main"]          # memory lookup planning, conversation summaries, QQ outbound review
+memory = ["main"]        # Mem0 fact extraction
+guardian = ["main"]      # sandbox risk review
+vision = ["main"]        # screen perception; only routes with vision = true are used
+
+# ---- memory (Mem0 with an embedded Qdrant under data/memory) -------------
+[memory]
+recall_limit = 6
+min_score = 0.3
+plan_recall = true       # the fast model writes up to 3 searches from the recent conversation each turn
+batch_size = 6           # the owner's words go to Mem0 in batches, when no owner turn is running
+batch_seconds = 90
+
+[memory.embedder]
+base_url = "https://api.openai.com/v1"
+model = "text-embedding-3-small"
+dims = 1536
+api_key_env = "OPENAI_API_KEY"
+
+[conversation]
+max_tool_steps = 8
+debounce_seconds = 2.0
+compact_at = 0.7         # summarize older messages once the prompt passes 70% of the context window
+keep_recent_messages = 12
+tool_trace_turns = 3     # recent turns whose tool calls and results stay visible
+notes_tokens = 1500      # budget for working notes in every prompt
+resume_minutes = 30      # a turn cut off by a restart continues if it started less than this ago
+
+# ---- Angela's own time ---------------------------------------------------
+[mind]
+enabled = true
+psychology = true           # mood and relationship cues in chat and reflection
+reflection_minutes = 120     # reflect at least this often
+idle_minutes = 20            # and once you have been quiet this long after talking
+quiet_hours = "23:00-08:00"
+max_daily_outreach = 3
+outreach_cooldown_minutes = 180
+notify_platform = "telegram"   # where proactive messages go when the desktop is closed
+
+[tools]
+web = true
+weather = true
+default_location = ""
+
+# ---- sandbox: commands and files run in rootless Podman, reviewed by Guardian
+[sandbox]
 enabled = false
-bot_token_env = "TELEGRAM_BOT_TOKEN"
-whitelist_enabled = true
-# For single-owner Core, set allowed_users = ["123456789"] and
-# ANGELA_TELEGRAM_MIND_USER_ID=123456789 in .env (your actual numeric ID).
-allowed_users = []
+image = "docker.io/library/python:3.12-slim"
+workspace = "data/workspace"
+network = false
+timeout_seconds = 120
+memory = "1g"
+cpus = 1.0
 
-[platforms.qq]
+[desktop]
+host = "127.0.0.1"
+port = 41321
+godot = "godot"
+avatar = ""                 # the Angela .pmx, a .glb or a .vrm file; empty tries assets/characters/.../アンジェラ.pmx,
+                            # then assets/characters/Angela-Balzac.vrm
+overlay = true              # transparent overlay on a Wayland session (KDE adds keep-above, gaze and walking);
+                            # falls back to a normal window elsewhere or when the native extension cannot be built
+screen_gaze = true          # follow the pointer with her eyes (KDE only)
+wander_minutes = [4, 12]    # take a few steps every 4 to 12 minutes when idle; [] turns it off
+
+# ---- voice (optional) ------------------------------------------------------
+[voice]
+engine = "off"              # "stellar", "qwen" or "off"
+stellar_dir = "assets/voice/stellar"
+qwen_binary = "assets/voice/qwen3-tts/qwen_tts"
+qwen_model = "assets/voice/qwen3-tts/qwen3-tts-0.6b"
+qwen_speaker = ""           # saved voice file, emotion pack directory, or empty for ono_anna
+qwen_resident = true        # preload the bundled CPU model on desktop startup
+qwen_device = "cpu"         # or "cuda"
+microphone = false          # talk to her on the desktop (needs whisper-cli and a ggml model)
+whisper_binary = "whisper-cli"
+whisper_model = "assets/models/whisper/ggml-small-q5_1.bin"
+whisper_preview_model = "assets/models/whisper/ggml-tiny-q5_1.bin"
+
+[logging]
+api_requests = false        # print full model request JSON, including conversation and images
+
+# ---- screen perception (optional) ----------------------------------------
+# Screenshots go only to a vision route and are deleted right after; only her text note is kept.
+[perception]
 enabled = false
-app_id_env = "QQ_APP_ID"
-client_secret_env = "QQ_CLIENT_SECRET"
-whitelist_enabled = true
-allowed_users = []
+capture = []                # e.g. ["spectacle", "-b", "-n", "-f", "-o", "{output}"]; empty tries spectacle, then grim
+watch_minutes = 0           # glance every N minutes and keep a short note; 0 = only when you ask her to look
+max_width = 1280            # downscale before sending (needs the "perception" extra)
+
+[platforms]
+enabled = ["telegram"]
+# Messages on these platforms are checked for listed sensitive topics first.
+restricted = ["qq", "wecom", "dingtalk", "lark"]
+# Replies on these platforms are reviewed by a model before they are sent.
+reviewed = ["qq"]
+
+# Optional private documents, searched only on request.
+# [memory.libraries.books]
+# path = "data/books"

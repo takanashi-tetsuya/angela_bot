@@ -1,30 +1,26 @@
-name: Check Angela
+name: ci
 
-on: [push, pull_request]
-
-permissions:
-  contents: read
+on:
+  push:
+  pull_request:
 
 jobs:
-  linux:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The core alone: every optional import must stay optional.
+          - name: core
+            extras: --extra dev
+          # Load all messaging SDKs together so conflicting dependencies surface here.
+          - name: extras
+            extras: --all-extras
+    name: test (${{ matrix.name }})
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          persist-credentials: false
-      - name: Start a clean checkout without model credentials
-        shell: bash
-        run: |
-          ./start --no-models --headless --quit-after 120 2>&1 | tee "$RUNNER_TEMP/angela-start.log"
-          rg -q 'Offline demo' "$RUNNER_TEMP/angela-start.log"
-          if rg -n 'ERROR:' "$RUNNER_TEMP/angela-start.log"; then exit 1; fi
-      - name: Run the public test suite
-        shell: bash
-        run: |
-          export UV_CACHE_DIR="$PWD/.cache/bootstrap/uv-cache"
-          export UV_PYTHON_INSTALL_DIR="$PWD/.cache/bootstrap/python"
-          uv_bin=$(command -v uv || printf '%s' "$PWD/.cache/bootstrap/uv-0.13.9/uv")
-          "$uv_bin" sync --locked --extra dev
-          export GODOT_BIN="$PWD/.cache/bootstrap/godot-4.7.2/godot"
-          .venv/bin/python -m pytest
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --python 3.12 ${{ matrix.extras }}
+      - run: .venv/bin/ruff check angela tests
+      - run: .venv/bin/python -m pytest -q -m "not e2e"

@@ -5,6 +5,5 @@
 *.rng text eol=lf
 *.sh text eol=lf
 /start text eol=lf
-/packages/plugins/voice/assets/*/*.bin binary
 # Preserve the byte-for-byte TEI Consortium schema.
 packages/plugins/memory/schemas/tei_p5/tei_all.rng -whitespace

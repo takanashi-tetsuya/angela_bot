@@ -3,27 +3,27 @@ requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "angela-chatbot"
-version = "0.0.1"
+name = "angela"
+version = "2.0.0.dev0"
+description = "Angela: a single-owner personal assistant with a Godot desktop body"
 readme = "README.md"
 license = "AGPL-3.0-only"
-license-files = ["LICENSE", "THIRD_PARTY_NOTICES", "licenses/*.txt", "third_party/codex/LICENSE", "third_party/codex/NOTICE"]
-description = "Angela chatbot with a Godot desktop client and memory, psychology and voice plugins"
-requires-python = ">=3.12,<3.13"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES", "licenses/*.txt"]
+requires-python = ">=3.12,<3.14"
 dependencies = [
-    "colorlog>=6.8", "google-genai>=0.1", "httpx>=0.28,<1", "jsonschema>=4.23",
-    "numpy>=2,<3", "pydantic>=2,<3", "python-dotenv>=1", "PyYAML>=6,<7", "referencing>=0.28.4,<1",
-    "python-telegram-bot[job-queue]>=22.8,<23", "qqbot-agent-sdk>=1.2,<2",
-    "websockets>=15,<16", "dbus-next>=0.2.3,<0.3; sys_platform == 'linux'",
-    "scipy>=1.14,<2", "tiktoken>=0.8,<1", "lxml>=5,<7", "mem0ai==2.2.1",
+    "httpx>=0.28,<1",
+    "pydantic>=2.7,<3",
+    "websockets>=13,<18",
+    "mem0ai==2.2.1",
+    "lxml>=5,<7",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
-custom-tokenizer = ["transformers==4.57.6", "sentencepiece>=0.2,<0.3"]
-adapters = [
-    "angela-chatbot[discord,slack,teams,lark,wecom,dingtalk,line,whatsapp,messenger,google-chat,xmpp,matrix]",
-]
+perception = ["Pillow>=10,<13"]
+desktop = ["dbus-next>=0.2.3,<0.3; sys_platform == 'linux'"]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.6"]
+telegram = ["python-telegram-bot>=22.8,<23"]
+qq = ["qqbot-agent-sdk>=1.2,<2"]
 discord = ["discord.py>=2.7,<3"]
 slack = ["aiohttp>=3.14,<4", "slack-bolt>=1.30,<2", "slack-sdk>=3.44,<4"]
 teams = ["microsoft-teams-api>=2.0.16,<3", "microsoft-teams-apps>=2.0.16,<3", "microsoft-teams-common>=2.0.16,<3"]
@@ -38,46 +38,26 @@ xmpp = ["slixmpp>=1.17,<2"]
 matrix = ["matrix-nio>=0.26,<0.27"]
 
 [project.scripts]
-angela-bot = "services.core.chatbot.__main__:main"
-angela-console = "services.core.chatbot.console:main"
-angela-tool-gateway = "services.tool_gateway.server:serve_stdio"
-angela-agent = "services.orchestrator.__main__:main"
-angela-core = "services.core.agent:main"
-angela-desktop = "apps.desktop.launcher:main"
-sennmem = "packages.plugins.memory.__main__:main"
-
-[tool.uv.sources]
-mem0ai = { path = "third_party/mem0", editable = true }
-
-[tool.setuptools]
-include-package-data = false
-
-[tool.setuptools.data-files]
-"share/angela/sandbox" = ["infra/sandbox/Containerfile", "infra/sandbox/run_tests.py"]
-"share/angela/kwin" = ["infra/kwin/angela.kwinrule"]
+angela = "angela.__main__:main"
 
 [tool.setuptools.packages.find]
-include = [
-    "apps", "apps.desktop", "services", "services.*", "packages", "packages.*",
-]
-namespaces = false
+include = ["angela", "angela.*"]
 
 [tool.setuptools.package-data]
-"packages.plugins.voice" = ["assets/*/*.bin"]
-"services.core.chatbot" = ["config/*.toml", "prompts/*.toml"]
-"apps.desktop" = [
-    "project.godot", "playground/**/*", "scenes/**/*", "scripts/**/*", "shaders/**/*", "addons/**/*", "assets/animations/*", "assets/audio/**/*", "assets/characters/placeholder/*", "native/*",
-]
-"packages.protocol" = ["*.schema.json"]
-"services.tool_gateway" = ["policies/*.yaml"]
-"services.orchestrator" = ["*.service.in"]
-"services.desktop_bridge" = ["kwin/*.js"]
-"packages.plugins.memory" = [
-    "README.md", "config/*.example.toml", "config/answer_growth.toml", "config/l1_seed_terms_v3.toml",
-    "config/system_prompt_config.toml", "configs/*.json", "examples/*.json",
-    "prompts/*.txt", "prompts/tei_stream/*.txt", "schemas/tei_p5/*.rng", "schemas/tei_p5/PROVENANCE.json",
-]
+"angela" = ["voice/*.c", "persona/*.toml", "sandbox/guardian_prompts/*.md", "infra/migrations/*.sql",
+            "surfaces/desktop/kwin/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 addopts = "-q"
+markers = ["e2e: talks to a real model server; skipped unless ANGELA_E2E_BASE_URL is set"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]

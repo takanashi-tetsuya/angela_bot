@@ -1,0 +1,63 @@
+[gd_scene load_steps=2 format=3]
+
+[sub_resource type="StyleBoxFlat" id="Bubble"]
+bg_color = Color(0.105, 0.14, 0.19, 0.97)
+corner_radius_top_left = 14
+corner_radius_top_right = 14
+corner_radius_bottom_right = 14
+corner_radius_bottom_left = 14
+content_margin_left = 12.0
+content_margin_top = 9.0
+content_margin_right = 12.0
+content_margin_bottom = 9.0
+
+[node name="ChatBubble" type="PanelContainer"]
+theme_override_styles/panel = SubResource("Bubble")
+
+[node name="Layout" type="VBoxContainer" parent="."]
+theme_override_constants/separation = 5
+
+[node name="Header" type="HBoxContainer" parent="Layout"]
+
+[node name="Title" type="Label" parent="Layout/Header"]
+size_flags_horizontal = 3
+text = "Angela"
+
+[node name="Status" type="Label" parent="Layout/Header"]
+theme_override_colors/font_color = Color(0.65, 0.78, 0.83, 1)
+theme_override_font_sizes/font_size = 13
+text = "離線"
+
+[node name="Quit" type="Button" parent="Layout/Header"]
+text = "退出"
+tooltip_text = "退出 Angela 並停止一起啟動的服務"
+accessibility_name = "退出 Angela"
+
+[node name="Close" type="Button" parent="Layout/Header"]
+text = "×"
+tooltip_text = "收起對話框"
+accessibility_name = "收起對話框"
+
+[node name="Message" type="RichTextLabel" parent="Layout"]
+size_flags_vertical = 3
+selection_enabled = true
+scroll_following = true
+
+[node name="Feedback" type="RichTextLabel" parent="Layout"]
+visible = false
+custom_minimum_size = Vector2(0, 38)
+theme_override_colors/default_color = Color(0.76, 0.85, 0.89, 1)
+theme_override_font_sizes/normal_font_size = 14
+selection_enabled = true
+
+[node name="Composer" type="HBoxContainer" parent="Layout"]
+
+[node name="Input" type="LineEdit" parent="Layout/Composer"]
+size_flags_horizontal = 3
+placeholder_text = "傳訊息給 Angela…"
+max_length = 8192
+editable = false
+
+[node name="Send" type="Button" parent="Layout/Composer"]
+text = "送出"
+disabled = true

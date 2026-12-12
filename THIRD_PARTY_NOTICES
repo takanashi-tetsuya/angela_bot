@@ -1,70 +1,39 @@
-The SENNMEM two-layer graph implementation and the Aevnema chatbot and
-psychology implementations originate in the SENNMEM project.
-The imported Aevnema checkout identified its upstream snapshot as
-ec599e2f1412f0032ca69bbdd5e41254abae6ebe. The working copy included
-subsequent local changes. The project copyright holder has authorized
-the release of these contributions under AGPL-3.0-only.
+Angela is released under AGPL-3.0-only (see LICENSE).
 
-The separately installed BAAI/bge-m3 model is distributed
-under the MIT license declared in its model card. The workspace uses a local FP16
-GGUF conversion of its dense encoder with llama.cpp. The TEI P5 schema
-has its own provenance in packages/plugins/memory/schemas/tei_p5/PROVENANCE.json.
+The chat platform transports, web search, page reader and mainland topic
+filter were carried over from the Aevnema chatbot, which originates in the
+SENNMEM project (upstream snapshot ec599e2f1412f0032ca69bbdd5e41254abae6ebe,
+with later local changes). The project copyright holder has authorized the
+release of these contributions under AGPL-3.0-only.
 
-The TEI import pipeline incorporates bounded streaming design from RootMem.
-Its original AGPL-3.0 license is retained in licenses/RootMem-AGPL-3.0.txt.
+Long-term memory uses Mem0 OSS 2.2.1 (Apache-2.0), installed from PyPI, with
+its embedded Qdrant client (Apache-2.0).
+https://github.com/mem0ai/mem0
+https://github.com/qdrant/qdrant-client
 
-Mem0 OSS 2.2.1 is vendored under third_party/mem0 under Apache-2.0.
-See third_party/mem0/LICENSE and third_party/mem0/PROVENANCE.md.
+The sandbox reviewer uses two prompt files copied unmodified from openai/codex,
+tag rust-v0.166.0 (6ff1e1ca3b30fc8b914720681fcf5fe62e95f856):
+codex-rs/prompts/templates/guardian/policy_template.md and policy.md, now in
+angela/sandbox/guardian_prompts/. Its output schema follows
+codex-rs/ext/guardian-reviewer/src/assessment.rs. Apache-2.0; the license is
+in licenses/Codex-Apache-2.0.txt.
+OpenAI Codex. Copyright 2025 OpenAI. https://github.com/openai/codex
+
+Sandbox commands run in a separately installed rootless Podman, by default
+with the official Python 3.12 slim Debian image. The image retains the
+notices and licenses of its packages.
+https://podman.io/
+https://github.com/docker-library/python
+
+Weather data comes from the Open-Meteo API (CC BY 4.0 data).
+https://open-meteo.com/
 
 The desktop client runs in a separately installed Godot Engine (MIT).
 https://godotengine.org/license/
 
-Source checkout setup can download uv from Astral's official releases.
-uv is dual-licensed under Apache-2.0 and MIT.
-https://github.com/astral-sh/uv
-
-The bundled observatory.glb is a project-created placeholder. The original
-Angela PMX, its textures and the optional Angela-Balzac.vrm are supplied
-locally by the user. Their original character and model terms apply.
-The distribution includes the runtime adapter for the Angela PMX.
-
-Local speech support invokes the separately installed whisper.cpp (MIT) and
-eSpeak NG (GPL-3.0-or-later). The local multilingual quantized Whisper model
-is distributed separately by ggerganov/whisper.cpp under the model card's MIT
-license. The Python distribution does not bundle those executables or weights.
-https://github.com/ggml-org/whisper.cpp
-https://huggingface.co/ggerganov/whisper.cpp
-https://github.com/espeak-ng/espeak-ng
-
-Desktop voice activity detection optionally loads the system's WebRTC Audio
-Processing library. The WebRTC VAD uses the BSD-3-Clause license; the system
-package retains the notices of its components. No library binary is bundled.
-https://gitlab.freedesktop.org/pulseaudio/webrtc-audio-processing
-
-The development-test sandbox runs a separately installed rootless Podman
-and uses the official Python 3.12 slim Debian container image. The image
-retains the notices and licenses of its constituent packages.
-https://podman.io/
-https://github.com/docker-library/python
-
-Japanese desktop speech uses a separately installed Open JTalk and HTS engine
-(BSD-3-Clause), the NAIST Japanese dictionary (BSD-3-Clause), and the NIT
-ATR503 M001 voice released by the HTS Working Group under CC BY 3.0.
-Voice copyright 2003–2012 Nagoya Institute of Technology, Department of
-Computer Science, and 2003–2008 Tokyo Institute of Technology,
-Interdisciplinary Graduate School of Science and Engineering. The voice is
-used for generic Japanese synthesis and is not a recording of the character
-or its actors. Engine, dictionary and voice packages retain their licenses.
-https://open-jtalk.sourceforge.net/
-https://hts-engine.sourceforge.net/
-https://creativecommons.org/licenses/by/3.0/
-
-The Linux sandbox and Guardian reviewer sources in third_party/codex are from
-openai/codex, rust-v0.166.0 (6ff1e1ca3b30fc8b914720681fcf5fe62e95f856).
-Their Apache-2.0 license and upstream NOTICE are retained in that directory.
-The Guardian adapter includes the upstream assessment parser and uses bindings
-for three enum definitions from codex-protocol. The Codex executable is
-installed separately. https://github.com/openai/codex
+The bundled placeholder character is a project-created asset. The original
+Angela model files and the optional Angela-Balzac.vrm are supplied locally by
+the user; their original character and model terms apply.
 
 The desktop motion pack assets/animations/quaternius.motion.json contains
 six retargeted clips from Quaternius' Universal Animation Library [Standard],
@@ -74,28 +43,16 @@ tracks and selecting upper-body masks. Character meshes are separate assets.
 https://quaternius.com/packs/universalanimationlibrary.html
 https://creativecommons.org/publicdomain/zero/1.0/
 
-The native voice backend invokes gabriele-mastrapasqua/qwen3-tts
-(MIT) and the separately downloaded Qwen3-TTS-12Hz-0.6B-CustomVoice
-(Apache-2.0). The optional timbre conversion backend uses the RVC Project's
-Retrieval-based-Voice-Conversion-WebUI (MIT). Model downloads and inference
-assets retain their respective terms. The privately supplied LunaJP checkpoint
-and retrieval index have no license file in the supplied archive. These files
-and their synthetic training audio are kept outside the distribution. The
-project-supplied Luna speaker and emotion vectors are bundled under
-packages/plugins/voice/assets with the operator's authorization.
+The optional ./start launcher fetches external runtimes and model weights on
+first use. The pinned versions and digests live in angela/local/assets.py.
+Upstream projects and model cards provide their respective terms.
+
+https://github.com/astral-sh/uv
+https://github.com/godotengine/godot
+https://github.com/ggml-org/llama.cpp
+https://github.com/ggml-org/whisper.cpp
 https://github.com/gabriele-mastrapasqua/qwen3-tts
+https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF
+https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF
 https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice
-https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI
-
-The local chat and screen observer use the Q4_K_M language weights and Q8_0
-vision projector from Qwen/Qwen3-VL-4B-Instruct-GGUF (Apache-2.0, revision
-1cd86afb9a95c410a6038ab3b40d8b578c892266). The installer verifies both
-downloads. Inference uses a separately installed llama.cpp server (MIT).
-https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/tree/1cd86afb9a95c410a6038ab3b40d8b578c892266
-https://github.com/ggml-org/llama.cpp/blob/master/LICENSE
-
-KDE/XDG Desktop Portal, PipeWire and the system GStreamer installation
-provide the user-authorized frame source. Their packages retain their
-upstream notices.
-https://github.com/PipeWire/pipewire/blob/master/COPYING
-https://gstreamer.freedesktop.org/documentation/frequently-asked-questions/licensing.html
+https://huggingface.co/ggerganov/whisper.cpp
