@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from contextlib import AsyncExitStack
 
 from angela.domain import Reply
 
@@ -91,20 +92,23 @@ async def start_telegram_adapter(runtime: AdapterRuntime) -> None:
     if not token:
         raise ValueError("TELEGRAM_BOT_TOKEN must be configured")
     application = ApplicationBuilder().token(token).build()
+    updater = application.updater
+    if updater is None:
+        raise RuntimeError("Telegram updater is unavailable")
     adapter = TelegramAdapter(runtime, application)
     application.add_handler(MessageHandler(filters.TEXT | filters.PHOTO, adapter.on_message))
     notifier = runtime.assistant.s.notifier
-    async with application:
+    async with application, AsyncExitStack() as cleanup:
+        cleanup.push_async_callback(adapter.dispatcher.close)
         await application.start()
-        if application.updater is None:
-            raise RuntimeError("Telegram updater is unavailable")
-        await application.updater.start_polling(drop_pending_updates=False)
-        notifier.register_push("telegram", adapter.push)
-        logger.info("Telegram is connected")
+        cleanup.push_async_callback(application.stop)
         try:
+            await updater.start_polling(drop_pending_updates=False)
+            notifier.register_push("telegram", adapter.push)
+            logger.info("Telegram is connected")
             await asyncio.Event().wait()
         finally:
             notifier.unregister_push("telegram")
-            await adapter.dispatcher.close()
-            await application.updater.stop()
-            await application.stop()
+            # The updater may already be running if startup was interrupted.
+            if updater.running:
+                await updater.stop()

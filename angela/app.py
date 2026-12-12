@@ -146,6 +146,9 @@ async def serve(app: App, *, console: bool = False, desktop: bool = False) -> in
                 await asyncio.gather(*tasks)
         finally:
             for task in tasks:
-                task.cancel()
+                # Cancelling gather() already cancelled its children. A second cancel
+                # would interrupt their cleanup, leaving Telegram's long poll open.
+                if not task.cancelling():
+                    task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
     return exit_code
